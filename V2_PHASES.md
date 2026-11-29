@@ -4767,3 +4767,68 @@ rather than twice.
 an admin touching anything; the invite they redeem carries the event; the
 resulting member holds their own RSVP for that dinner; `event_guest_links`
 records which user the link produced; and the attendee list counts them once.
+
+### v2-52 — Enabling push can report success and subscribe nothing
+
+**Status:** Not started
+**Found:** 2026-11-29, seeding the DinnerBears import rehearsal. Three attempts
+to enable push on an iOS home-screen PWA produced no row and no error; the
+fourth, minutes later, worked. The difference was elapsed time, not anything
+Rob did.
+
+The service worker is registered with
+`registrationStrategy: 'registerWhenStable:30000'` (`app.config.ts:29-32`), so
+it is not available immediately after launch — it registers when the app goes
+stable, or 30 seconds in, whichever comes first. Until then
+`swPush.isEnabled` is `false`, and `requestSubscription()`
+**returns silently** rather than failing:
+
+```ts
+if (!this.swPush.isEnabled || !vapidPublicKey) return;   // push.service.ts:38
+```
+
+Both call sites treat that quiet return as success
+(`profile-notifications.component.ts:342-343` and
+`profile-settings.component.ts:769`):
+
+```ts
+await this.pushService.requestSubscription();
+this.snackBar.open('Push notifications enabled!', 'OK', { duration: 3000 });
+```
+
+So a member who taps Enable in the first seconds after opening the app is told
+push is on, no subscription is created, and nothing anywhere records a problem.
+They then do not get notifications and have no reason to try again — the app
+already told them it worked. This is the same silence the cutover smoke test is
+built around, except it is ours rather than the import's.
+
+**Confirmed against this repo at `8ea5f08`**, read-only. Verified on v1 stage by
+observation and on this repo by reading; the code is identical in both.
+
+| Claim | Verified |
+| --- | --- |
+| SW is not ready at launch | `app.config.ts:29-32`, `registerWhenStable:30000` |
+| A missing SW returns quietly | `push.service.ts:38` |
+| Both call sites claim success anyway | `profile-notifications.component.ts:342`, `profile-settings.component.ts:769` |
+| VAPID absence takes the same path | same line — an unconfigured deployment also reports success |
+
+**Fix shape.** Have `requestSubscription()` throw a distinguishable error
+instead of returning (`SW_NOT_READY`, `PUSH_UNCONFIGURED`), and have the
+handlers either await readiness — `swPush.isEnabled` resolves once the worker
+registers — or say "still starting up, try again in a moment". A success
+message should only follow a POST the server accepted.
+
+#### Two smaller things found alongside it
+
+**Turning push off is a no-op.** `unsubscribe()` locates the current
+subscription with `requestSubscription({ serverPublicKey: '' })`
+(`push.service.ts:51-55`); an empty key cannot resolve it, so the call rejects,
+`.catch(() => null)` returns `null`, and the method returns before unsubscribing
+or sending the DELETE. The row stays on the server and the browser keeps its
+subscription. On iOS the only way out is deleting the home-screen app.
+
+**`manifest.webmanifest` is served as `application/octet-stream`**, on both
+stage deployments, where it should be `application/manifest+json`. iOS accepted
+it, so this is not the cause of anything above, but it is a one-line nginx fix
+and the wrong type is the kind of thing a future browser version stops
+tolerating.
