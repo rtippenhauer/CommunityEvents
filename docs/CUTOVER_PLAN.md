@@ -1418,6 +1418,77 @@ not to change hosts, not by anything stage can show.
    community has `feature_cities` on, so every member, venue and upcoming event
    should already carry a city.
 
+### Preserving v1 event ids — delete, reset, import (2026-11-29)
+
+**Every link in every email DinnerBears has ever sent is `${appUrl}/events/${event.id}`.**
+Ids are not preserved by the import: the `IdMap` throws the source id away and
+records `oldId -> newId` so foreign keys can be rewritten. Which means that
+after a plain import, those links point somewhere else.
+
+Found on stage, and the failure has two shapes with very different costs:
+
+| | Link resolves to | Member sees |
+|---|---|---|
+| Id belongs to another tenant | refused by tenant scoping | "Event not found" -- honest |
+| Id belongs to a **different event in the same tenant** | a valid row | the **wrong dinner**, silently |
+
+The first is what stage produced, because the `events` table already held root
+and demo rows so the import started high. **Production is the dangerous case:**
+`communityevents` is nearly empty, so imported events take the same low ids v1
+used and belong to the same tenant -- scoping cannot refuse them.
+
+**The fix is procedural, not code.** The import inserts in source id order, so
+an empty table with a reset counter reproduces v1's numbering exactly:
+
+1. Delete the tenant (suspend -> delete -> retype the domain). Its events go
+   with it.
+2. Delete any remaining rows in `events`, then
+   `ALTER TABLE <db>.events AUTO_INCREMENT = 0;` -- `DELETE` never lowers the
+   counter, and `TRUNCATE` cannot run against a table with inbound FKs.
+3. Import.
+
+**Verified on stage 2026-11-29**: tenant 42, ids 1-11, all eleven matching v1 on
+title and date. A run without step 2 produced 12-22 -- contiguous, aligned with
+nothing.
+
+**The invariant this depends on, and it must be checked against production:**
+
+```sql
+SELECT MIN(id) lo, MAX(id) hi, COUNT(*) n,
+       (MAX(id)-MIN(id)+1) = COUNT(*) AS gapless
+FROM dinnerbears.events;
+```
+
+`gapless = 1` and `lo = 1` or the trick is **unsafe**: one hard-deleted event
+leaves a hole, every id after it shifts by one, and the result is the
+wrong-dinner case the whole exercise exists to avoid. If production has gaps,
+the import must write explicit ids instead -- which also makes the intent
+explicit rather than inferred from insert order.
+
+Verify afterwards rather than assuming:
+
+```sql
+SELECT v1.id, (v1.title = v2.title AND v1.event_date = v2.event_date) AS matched
+FROM dinnerbears.events v1
+LEFT JOIN communityevents.events v2 ON v2.id = v1.id AND v2.tenant_id = <id>
+ORDER BY v1.id;
+```
+
+**Only `events` needs this.** v1 emitted `/announcements/${a.id}` and
+`/members/${user.id}` once each, and `/locations/${filename}` is an image path,
+not a route. Preserving user ids would mean renumbering around the root
+tenant's real accounts, which cannot be deleted, for one rarely-used link.
+
+**What id alignment fixes for free:** `notifications.action_url` is copied
+verbatim by the import and holds `/events/<v1 id>`, so aligned ids make those
+correct with no remapping. And `parseEventUid` already accepts v1's
+`dinnerbears-event-N@dinnerbears.com`, so an RSVP reply to a **pre-cutover
+invite** parses and now resolves to the right dinner.
+
+**What it does not fix:** outbound UIDs still use the v2 format, so a member's
+existing invite entry is not updated -- they get a second one beside it. Lost
+RSVPs were the fear; duplicates are the reality. See the deferred section.
+
 ### Repeat these three on production day anyway
 
 With the rehearsal keeping `stage.dinnerbears.com`, these are no longer
