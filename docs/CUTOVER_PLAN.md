@@ -95,6 +95,10 @@ now wrong rather than merely unnecessary.
 
 ### The cutover sequence
 
+**To execute it, use `docs/CUTOVER_RUNBOOK.md`** — the copy-pasteable commands,
+the SQL with expected values, and the test pass. What follows here is the shape
+and the reasoning; the runbook is what you work from on the day.
+
 Traffic moves to v2 **before** the import, deliberately: nothing can then be
 written to v1 that the import would miss. The cost is that the outage spans the
 import plus the Google and Brevo setup rather than seconds, which for a dinner
