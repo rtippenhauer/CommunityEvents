@@ -52,7 +52,6 @@ import { PrismaClient } from '@prisma/client';
 import { secretEncryptionExtension } from './database/prisma/secret-encryption.extension';
 import { tenantScopeExtension } from './database/prisma/tenant-scope.extension';
 import { normalizeTenantDomain } from './common/utils/tenant-domain.util';
-import { runUnscoped } from './common/tenant/tenant-store';
 import { formatExclusions, formatRunReport } from './import/report';
 import { formatPreflight, preflight } from './import/preflight';
 import { runImport } from './import/runner';
@@ -182,40 +181,6 @@ async function main(): Promise<void> {
           'or written. Resolve each error above — every one of them is a column or table ' +
           'whose handling nobody has decided.',
       );
-    }
-
-    // `--preserve-event-ids` writes v1's event ids unchanged. The reasoning is
-    // in `eventsPlan`; the precondition is here.
-    //
-    // An explicit id collides with any row that already holds it, and `id` is a
-    // primary key, so the question is not "does this tenant have events" but
-    // "does the table" — another community's dinners occupy ids too. Hence the
-    // unscoped count: the scoping extension would otherwise answer for the
-    // tenant being created, which has none by definition, so the check would
-    // pass and the insert would still collide.
-    //
-    // Checked on a dry run as well as a live one. A dry run that passes where
-    // the real run would fail is worse than no check: it is the reassurance
-    // without the guarantee.
-    if (preserveEventIds) {
-      const existing = await runUnscoped('import preflight: events id space must be free', () =>
-        prisma.events.count(),
-      );
-      if (existing > 0) {
-        throw new Error(
-          `--preserve-event-ids writes v1's event ids unchanged, but the target's events table ` +
-            `already holds ${existing} row(s), so the insert would collide. Nothing was read or ` +
-            'written.\n\n' +
-            'If those rows are a previous attempt at this same import, delete them and re-run. ' +
-            'Do NOT reset AUTO_INCREMENT afterwards — it is no longer part of the procedure, ' +
-            'because the ids are written explicitly and MySQL raises the counter past the ' +
-            'highest one on its own.\n\n' +
-            'If they belong to another community, this flag cannot be used against this ' +
-            'deployment. Re-run without it and accept renumbering — but read what that costs in ' +
-            "`eventsPlan` first, because it is not only dead links: an RSVP reply to one of v1's " +
-            'invites would be filed against whichever dinner now holds that id.',
-        );
-      }
     }
 
     const report = await runImport(prisma, source, {

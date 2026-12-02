@@ -1169,4 +1169,115 @@ describe('DinnerBears import (e2e)', () => {
       );
     }, 60_000);
   });
+
+  describe('with --preserve-event-ids', () => {
+    // These exist because the guard they cover was first written in the import
+    // script's own main(), where no test can reach it: it shipped with a lazy
+    // Prisma promise outside its runUnscoped callback, passed typecheck and
+    // 1,866 other tests, and failed on the first real invocation with "No
+    // tenant context for events.count". Moving it into runImport is what makes
+    // it testable, so the tests belong here.
+
+    /**
+     * No `dinnerbears` tenant, but one event in the table belonging to someone
+     * else.
+     *
+     * Both halves matter. Leave a tenant behind and the duplicate-target check
+     * refuses first, so the test passes for the wrong reason; truncate without
+     * re-seeding and the table is empty, so the guard has nothing to find and
+     * the test passes for no reason at all. The first draft of these two did
+     * the former and asserted on an error about tenant #2.
+     */
+    async function neighbourEventOnly(): Promise<void> {
+      await truncateAllTables(prisma);
+      await runUnscoped('restoring the root marker for this spec', async () =>
+        prisma.tenants.updateMany({
+          where: { id: TEST_TENANT_ID },
+          data: { rootMarker: true, isRoot: true },
+        }),
+      );
+      await runWithTenant(TEST_TENANT_ID, async () => {
+        const city = await seedCity(prisma, { name: 'Neighbour City' });
+        const author = await seedUser(prisma, city.id, {
+          email: 'neighbour-guard@example.test',
+        });
+        const location = await seedLocation(prisma, city.id);
+        await prisma.events.create({
+          data: {
+            cityId: city.id,
+            locationId: location.id,
+            locationName: location.name,
+            locationAddress: '3 Neighbour St',
+            title: "Another community's dinner",
+            eventDate: new Date('2026-05-01T00:00:00Z'),
+            eventTime: new Date('1970-01-01T18:00:00Z'),
+            status: EventStatus.PUBLISHED,
+            createdById: author.id,
+          },
+        });
+      });
+    }
+
+    it('refuses when the events table already holds another community\'s row', async () => {
+      // `id` is a primary key, so the id space is deployment-wide: a check
+      // scoped to the tenant being created would find nothing, pass, and let
+      // the insert collide. This is the assertion that the count is unscoped --
+      // the part that is easy to get wrong and impossible to see in review.
+      await neighbourEventOnly();
+
+      await expect(importOnce({ preserveEventIds: true })).rejects.toThrow(
+        /--preserve-event-ids.*already holds 1 row/s,
+      );
+    }, 60_000);
+
+    it('runs the guard on a dry run too, not only on a live import', async () => {
+      // A dry run that passes where the real run would fail is worse than no
+      // check: it is the reassurance without the guarantee. The cutover is
+      // rehearsed with exactly this invocation, so it has to hold.
+      await neighbourEventOnly();
+
+      await expect(importOnce({ dryRun: true, preserveEventIds: true })).rejects.toThrow(
+        /--preserve-event-ids/,
+      );
+    }, 60_000);
+
+    it('writes v1 ids unchanged once the id space is free', async () => {
+      // The whole point, and the thing a dry run can never show: ids are
+      // assigned only on a real write.
+      //
+      // The source event is moved to a deliberately high id first. It is the
+      // only event in the fixture, so a renumbering import would give it id 1
+      // -- which means asserting it came across as 500 cannot pass by
+      // coincidence. Left at its natural id of 1 this test would be vacuous:
+      // preserved and renumbered are the same number.
+      //
+      // Its RSVPs and comments are orphaned by the move and get reported as
+      // skipped, which is irrelevant here and is why nothing below asserts on
+      // counts.
+      const HIGH_ID = 500;
+      await source.update('events', eventId, { id: HIGH_ID });
+
+      try {
+        await truncateAllTables(prisma);
+        await runUnscoped('restoring the root marker for this spec', async () =>
+          prisma.tenants.updateMany({
+            where: { id: TEST_TENANT_ID },
+            data: { rootMarker: true, isRoot: true },
+          }),
+        );
+
+        const report = await importOnce({ preserveEventIds: true });
+
+        const events = await runWithTenant(report.tenantId as number, async () =>
+          prisma.events.findMany({ select: { id: true }, orderBy: { id: 'asc' } }),
+        );
+
+        expect(events.map((e) => e.id)).toEqual([HIGH_ID]);
+      } finally {
+        // Restored even on failure: a later spec inheriting a moved fixture
+        // fails somewhere unrelated and reads as a real regression.
+        await source.update('events', HIGH_ID, { id: eventId });
+      }
+    }, 60_000);
+  });
 });

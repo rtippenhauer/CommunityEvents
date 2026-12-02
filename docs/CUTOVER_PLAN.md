@@ -19,9 +19,47 @@ mostly not code.
 
 ## Read this first — the rehearsal checklist (2026-12-01)
 
-Target: **production cutover Wednesday**, one more full stage rehearsal before
-it. This section is the running order and what is still unproven. Detail for
-each item is further down; this is the part that is easy to lose.
+Target: **production cutover the weekend of 2026-12-05**, one full stage
+rehearsal before it. Moved off Wednesday on 2026-12-01 — the dinner is
+Wednesday, and two latent defects surfaced in one evening of real use (see
+"What the first attempt found"), neither of which any test suite had caught.
+This section is the running order and what is still unproven. Detail for each
+item is further down; this is the part that is easy to lose.
+
+**The deployed images currently have a BROKEN `--preserve-event-ids` guard.**
+Stage and prod both run `2a9630a`, whose guard throws `No tenant context for
+events.count` before doing anything. The flag is unusable until `:v2-stage` is
+rebuilt and re-promoted. Nothing else is affected, and both deployments are
+otherwise healthy.
+
+### What the first attempt found (2026-12-01)
+
+Two defects, both latent, both invisible to 1,866 passing tests, both found
+within minutes of real use. Neither was in the feature being shipped.
+
+**1. A rebuild broke stage and production simultaneously.** Both crash-looped
+on `This database holds secrets encrypted under key(s) 71c3cef9, but no key is
+available`. The key file was present and the volume was mounted — it was
+unreadable. `adduser -S nestjs` takes the next free system uid rather than a
+pinned one, so the uid belongs to the base image; `node:20-alpine` moved a user
+in ahead of it and `nestjs` shifted 101 → 102, orphaning a `600` key file
+written by the old uid. The Dockerfile's `chown` runs at build time and can
+never reach a bind mount, so it had always been decorative. Fixed in
+`docker/entrypoint.sh`, which now re-asserts ownership at boot as root.
+
+**The lesson for cutover day: do not rebuild between the stage rehearsal and
+the production import.** Promote the digest that was rehearsed. This is exactly
+what `promote-v2-prod.sh` was designed to prevent, and it has now been
+demonstrated rather than merely argued — from a commit that touched nothing but
+an import script.
+
+**2. The new guard was written in an untestable place and shipped broken.** It
+lived in the import script's `main()`, which no test can reach: it passed
+typecheck and the whole suite, then threw `No tenant context for events.count`
+on first use, because `runUnscoped(reason, () => prisma.events.count())` builds
+a lazy Prisma promise inside the context and runs it after the context has
+gone. Moved into `runImport`, where the e2e suite covers it. **A precondition
+that only exists in a CLI entry point is not covered by anything.**
 
 ### Settled since the last rehearsal
 

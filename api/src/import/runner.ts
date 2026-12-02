@@ -117,6 +117,42 @@ export async function createTenant(
     );
   }
 
+  // `--preserve-event-ids` writes v1's event ids unchanged, so the id space has
+  // to be free. `id` is a primary key, which makes the question "does the TABLE
+  // hold rows", not "does this tenant" -- another community's dinners occupy
+  // ids too. Hence runUnscoped: the scoping extension would otherwise answer
+  // for the tenant being created, find none by definition, pass, and let the
+  // insert collide anyway.
+  //
+  // `async` on the callback is load-bearing. A Prisma promise is lazy, so a
+  // plain `() => prisma.events.count()` builds the query inside the context and
+  // runs it once runUnscoped has returned, which throws "No tenant context for
+  // events.count" instead of answering.
+  //
+  // Checked before the dry-run return, deliberately: a dry run that passes
+  // where the real run would fail is worse than no check at all.
+  if (options.preserveEventIds) {
+    const existingEvents = await runUnscoped(
+      'import preflight: the events id space must be free',
+      async () => prisma.events.count(),
+    );
+    if (existingEvents > 0) {
+      throw new Error(
+        `Refusing to import: --preserve-event-ids writes v1's event ids unchanged, but the ` +
+          `target's events table already holds ${existingEvents} row(s), so the insert would ` +
+          'collide.\n\n' +
+          'If those rows are a previous attempt at this same import, delete them and re-run. Do ' +
+          'NOT reset AUTO_INCREMENT afterwards — it is no longer part of the procedure, because ' +
+          'the ids are written explicitly and MySQL raises the counter past the highest one on ' +
+          'its own.\n\n' +
+          'If they belong to another community, this flag cannot be used against this ' +
+          "deployment. Re-run without it and accept renumbering — but read what that costs in " +
+          '`eventsPlan` first: it is not only dead links, because an RSVP reply to one of v1\'s ' +
+          'invites would be filed against whichever dinner now holds that id.',
+      );
+    }
+  }
+
   if (options.dryRun) {
     // Nothing is written, so there is no id. The runner reads this as "report
     // counts only", and every write path asserts on it rather than trusting the
