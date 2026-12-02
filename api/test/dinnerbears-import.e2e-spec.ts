@@ -480,7 +480,11 @@ describe('DinnerBears import (e2e)', () => {
 
   /** The import, with the tenant torn down first so each run starts clean. */
   async function importOnce(
-    overrides: { dryRun?: boolean; withEmailCredentials?: boolean } = {},
+    overrides: {
+      dryRun?: boolean;
+      withEmailCredentials?: boolean;
+      preserveEventIds?: boolean;
+    } = {},
   ): Promise<RunReport> {
     const reader = await SourceReader.open(source.url);
     try {
@@ -489,6 +493,10 @@ describe('DinnerBears import (e2e)', () => {
         domain: DOMAIN,
         dryRun: overrides.dryRun ?? false,
         withEmailCredentials: overrides.withEmailCredentials ?? false,
+        // Off by default, matching the CLI: this suite's deployment already
+        // holds another tenant's event, so renumbering is the only thing that
+        // can work here — which is the constraint the flag exists to respect.
+        preserveEventIds: overrides.preserveEventIds ?? false,
       });
     } finally {
       await reader.close();

@@ -27,6 +27,18 @@
  *                              on stage, where the point is that it cannot mail
  *                              real members. See docs/CUTOVER_PLAN.md — this is
  *                              not the only guard, and deliberately so.
+ *   --preserve-event-ids       Write v1's `events.id` values unchanged instead
+ *                              of letting auto-increment assign new ones.
+ *                              Default OFF, because renumbering is correct for
+ *                              any ordinary import. Needed for DinnerBears
+ *                              because an event id is in the URL of every
+ *                              invite v1 ever sent and inside the iCal UID that
+ *                              comes back on an RSVP reply, so renumbering
+ *                              files replies against the wrong dinner rather
+ *                              than merely breaking links. Requires the
+ *                              target's `events` table to be globally empty;
+ *                              refused otherwise, on a dry run too. See
+ *                              `eventsPlan` and docs/CUTOVER_PLAN.md.
  *
  * Deliberately a manually-triggered script taking an explicit connection string
  * rather than anything that runs at boot (REQ-IMPORT-01.1). It is the
@@ -40,6 +52,7 @@ import { PrismaClient } from '@prisma/client';
 import { secretEncryptionExtension } from './database/prisma/secret-encryption.extension';
 import { tenantScopeExtension } from './database/prisma/tenant-scope.extension';
 import { normalizeTenantDomain } from './common/utils/tenant-domain.util';
+import { runUnscoped } from './common/tenant/tenant-store';
 import { formatExclusions, formatRunReport } from './import/report';
 import { formatPreflight, preflight } from './import/preflight';
 import { runImport } from './import/runner';
@@ -84,9 +97,11 @@ async function main(): Promise<void> {
   const dryRun = argv.includes('--dry-run');
   const explain = argv.includes('--explain');
   const withEmailCredentials = argv.includes('--with-email-credentials');
+  const preserveEventIds = argv.includes('--preserve-event-ids');
 
   const unknown = argv.filter(
-    (arg) => !['--dry-run', '--explain', '--with-email-credentials'].includes(arg),
+    (arg) =>
+      !['--dry-run', '--explain', '--with-email-credentials', '--preserve-event-ids'].includes(arg),
   );
   if (unknown.length > 0) {
     // Refused rather than ignored: a mistyped `--dry-run` that is silently
@@ -169,11 +184,46 @@ async function main(): Promise<void> {
       );
     }
 
+    // `--preserve-event-ids` writes v1's event ids unchanged. The reasoning is
+    // in `eventsPlan`; the precondition is here.
+    //
+    // An explicit id collides with any row that already holds it, and `id` is a
+    // primary key, so the question is not "does this tenant have events" but
+    // "does the table" — another community's dinners occupy ids too. Hence the
+    // unscoped count: the scoping extension would otherwise answer for the
+    // tenant being created, which has none by definition, so the check would
+    // pass and the insert would still collide.
+    //
+    // Checked on a dry run as well as a live one. A dry run that passes where
+    // the real run would fail is worse than no check: it is the reassurance
+    // without the guarantee.
+    if (preserveEventIds) {
+      const existing = await runUnscoped('import preflight: events id space must be free', () =>
+        prisma.events.count(),
+      );
+      if (existing > 0) {
+        throw new Error(
+          `--preserve-event-ids writes v1's event ids unchanged, but the target's events table ` +
+            `already holds ${existing} row(s), so the insert would collide. Nothing was read or ` +
+            'written.\n\n' +
+            'If those rows are a previous attempt at this same import, delete them and re-run. ' +
+            'Do NOT reset AUTO_INCREMENT afterwards — it is no longer part of the procedure, ' +
+            'because the ids are written explicitly and MySQL raises the counter past the ' +
+            'highest one on its own.\n\n' +
+            'If they belong to another community, this flag cannot be used against this ' +
+            'deployment. Re-run without it and accept renumbering — but read what that costs in ' +
+            "`eventsPlan` first, because it is not only dead links: an RSVP reply to one of v1's " +
+            'invites would be filed against whichever dinner now holds that id.',
+        );
+      }
+    }
+
     const report = await runImport(prisma, source, {
       slug,
       domain,
       dryRun,
       withEmailCredentials,
+      preserveEventIds,
     });
     console.log(formatRunReport(report));
 

@@ -17,6 +17,135 @@ mostly not code.
 
 ---
 
+## Read this first — the rehearsal checklist (2026-12-01)
+
+Target: **production cutover Wednesday**, one more full stage rehearsal before
+it. This section is the running order and what is still unproven. Detail for
+each item is further down; this is the part that is easy to lose.
+
+### Settled since the last rehearsal
+
+**Production event ids are NOT gapless** — measured 2026-12-01:
+`lo = 1, hi = 89, n = 36, gapless = 0`. So the AUTO_INCREMENT procedure that
+worked on stage **cannot be used on production**: insert order would number 36
+dinners 1..36 against real ids spread over 1..89, and ids agree only up to the
+first gap. That is the wrong-dinner case, not the dead-link case, because
+`parseEventUid` accepts v1's UID format and an RSVP reply would be filed
+against whichever dinner now holds that id.
+
+**Fixed in code instead.** `--preserve-event-ids` writes v1's ids unchanged;
+see "Preserving v1 event ids" below for the flag, its guard and what replaces
+the AUTO_INCREMENT step. **Do not reset AUTO_INCREMENT any more** — MySQL
+raises the counter past the highest imported id on its own, and resetting it is
+now wrong rather than merely unnecessary.
+
+### The cutover sequence
+
+Traffic moves to v2 **before** the import, deliberately: nothing can then be
+written to v1 that the import would miss. The cost is that the outage spans the
+import plus the Google and Brevo setup rather than seconds, which for a dinner
+club is the right trade. Do it at a dead hour.
+
+| # | Step | Why it is where it is |
+|---|---|---|
+| 1 | Delete all rows from v2's `events` | `--preserve-event-ids` refuses to run against a non-empty table |
+| 2 | Flip NPM to v2 — **outage starts** | No further writes to v1, so nothing is lost |
+| 3 | Let v1 run one dispatcher cycle, re-check the queue | Catches whatever a cron queued in the last few minutes |
+| 4 | **Stop the v1 app container** | Kills its dispatcher and crons; the import reads the *database*, which stays up |
+| 5 | Run the import with `--preserve-event-ids` | |
+| 6 | Log in with the **existing v1 password** | `password_hash` is copied; there is nothing to reset |
+| 7 | Google OAuth, then Brevo (key + enable) | `tenant_secrets` is not imported; `email_provider_config` is, with the key withheld |
+| 8 | Mail self-test, and reply to it | The only thing that proves all five legs |
+| 9 | `curl -i -X POST .../api/v1/calendar/rsvp-reply` → **401** | Catches a secret mismatch or a `www` redirect |
+| 10 | Confirm v1's queue is clear, then carry on testing | |
+
+**Drain the queue before step 2**, while the site is still live and it costs
+nothing. Step 3 only has to mop up. The gate is `due_now = 0` for `pending`:
+
+```sql
+SELECT status,
+       SUM(send_after IS NULL OR send_after <= NOW()) AS due_now,
+       SUM(send_after > NOW())                        AS scheduled_later,
+       COUNT(*)                                       AS total
+FROM dinnerbears.email_queue
+GROUP BY status;
+```
+
+Three traps in reading that:
+
+- **`scheduled_later` never drains.** The dispatcher ignores a pending row
+  whose `send_after` is in the future, so it holds the total above zero
+  permanently. Watch `due_now`, not `COUNT(*)`, and decide what those rows are
+  — they die at the import either way.
+- **`sending` needs ten minutes, not patience.** `STALE_CLAIM_MS` is 10 min; a
+  claimed row only returns to `pending` after that, then waits for the next
+  run. A row there may also have been delivered already, so re-sending it can
+  double-send.
+- **`failed` and `cancelled` are terminal.** Never retried, so v1 would not
+  have sent them either. Ignore them.
+- **Do not disable v1's email to stop new mail.** That stops the dispatcher, so
+  pending rows can never reach `sent` and the gate can never be met. Stopping
+  the container (step 4) does everything disabling was for, without the
+  deadlock.
+
+The queries above are written from **v2's** schema. v1 is a separate codebase
+and may have no `sending` state or no `send_after` at all — run it against
+`dinnerbears` early and adapt it, not at 9pm Wednesday.
+
+### Still unproven, in priority order
+
+1. **The queue drain and the container stop.** Steps 2–4 have never been
+   exercised. The claim that the import needs only the database — not the v1
+   app — is reasoned from `SourceReader` opening its own `mysql2` connection,
+   and has not been watched to work.
+2. **Old invite links.** Last rehearsal this failed with "Event not found".
+   The `matched = 1` query is necessary but is not the test; the test is
+   clicking a real link in a real old email and landing on the right dinner.
+3. **`--preserve-event-ids` against real data.** Unit-tested both ways; no
+   migration here is tested against populated data by the suite, so this one
+   is proven on stage or not at all.
+4. **Login after an import**, on the preserved hostname, with the imported v1
+   password rather than one reset by hand — that is what retires the old
+   "change the admin password" step.
+5. **Announcement push** shows the brand name, not the placeholder (`124a375`).
+6. **Host-bound items, all re-entered fresh:** mail self-test round trip, the
+   401 curl, Google OAuth by all three paths (fresh sign-in,
+   connect-while-signed-in, already-linked), push to an imported subscription,
+   calendar feed on a device.
+
+### Known defects — decide, do not fix
+
+- **`v2-53`, duplicate calendar entries.** Outbound UIDs use the v2 format, so
+  a member's existing invite entry is not updated: they get a second one
+  beside it. Worth seeing on a real phone so you know what members will see.
+  It is also why invites should **not** be re-sent at go-live — a resend
+  duplicates every upcoming event on every member's phone and fixes nothing,
+  since the reply path does not depend on it.
+- **`v2-54`, the email log does not survive the import.** Confirm you accept
+  losing v1's send history; the import is not re-runnable once prod is live.
+
+### Production prerequisites
+
+- A genuinely **read-only** MySQL user. `SourceReader.open` proves it against
+  the server, so a write-capable credential hard-fails the import.
+- `CLOUDFLARE_EMAIL_SECRET` on the v2 prod container **matching the Worker's**.
+  A mismatch 401s, and the Worker discards the mail with no bounce and nothing
+  in the app log.
+- **No Cloudflare change is required at go-live.** v2 prod stamps
+  `calendar@dinnerbears.com` as the invite ORGANIZER — the tenant's own
+  `mail_domain`, with the `calendar` local part because `APP_URL` is not a
+  stage host — which is the address the existing rule already routes. Moving
+  both addresses onto `communityevents_calendar` is still worth doing, because
+  that Worker has no hardcoded fallback host; it is tidiness, not a blocker.
+- `LEGAL_ENTITY_NAME` is deployment-wide and currently `Dinnerbear.Com LLC`.
+  Correct for DinnerBears, wrong for every other community on the deployment.
+  Not a blocker; go-live is when it becomes visible.
+- **A working shell that is not the Unraid web terminal.** It still closes
+  immediately (the nginx/nchan crash loop). Confirm SSH before Wednesday — the
+  console button will not be there if it is needed mid-cutover.
+
+---
+
 ## Why this is now urgent rather than eventual
 
 This repo forked from v1 at Phase 38 / v1.5.1 on **2026-08-08**. Since then v1
@@ -1437,21 +1566,16 @@ and demo rows so the import started high. **Production is the dangerous case:**
 `communityevents` is nearly empty, so imported events take the same low ids v1
 used and belong to the same tenant -- scoping cannot refuse them.
 
-**The fix is procedural, not code.** The import inserts in source id order, so
-an empty table with a reset counter reproduces v1's numbering exactly:
-
-1. Delete the tenant (suspend -> delete -> retype the domain). Its events go
-   with it.
-2. Delete any remaining rows in `events`, then
-   `ALTER TABLE <db>.events AUTO_INCREMENT = 0;` -- `DELETE` never lowers the
-   counter, and `TRUNCATE` cannot run against a table with inbound FKs.
-3. Import.
-
-**Verified on stage 2026-11-29**: tenant 42, ids 1-11, all eleven matching v1 on
-title and date. A run without step 2 produced 12-22 -- contiguous, aligned with
+**First attempt: procedural, and it is now retired.** The import inserts in
+source id order, so an empty table with a reset counter (`ALTER TABLE
+<db>.events AUTO_INCREMENT = 0`, since `DELETE` never lowers it and `TRUNCATE`
+cannot run against inbound FKs) reproduces v1's numbering exactly. **Verified on
+stage 2026-11-29**: tenant 42, ids 1-11, all eleven matching v1 on title and
+date; a run without the reset produced 12-22, contiguous and aligned with
 nothing.
 
-**The invariant this depends on, and it must be checked against production:**
+It worked on stage only because stage was gapless, which was luck. The invariant
+it rests on:
 
 ```sql
 SELECT MIN(id) lo, MAX(id) hi, COUNT(*) n,
@@ -1459,11 +1583,40 @@ SELECT MIN(id) lo, MAX(id) hi, COUNT(*) n,
 FROM dinnerbears.events;
 ```
 
-`gapless = 1` and `lo = 1` or the trick is **unsafe**: one hard-deleted event
-leaves a hole, every id after it shifts by one, and the result is the
-wrong-dinner case the whole exercise exists to avoid. If production has gaps,
-the import must write explicit ids instead -- which also makes the intent
-explicit rather than inferred from insert order.
+**Measured against production 2026-12-01: `lo = 1, hi = 89, n = 36,
+gapless = 0`.** 53 holes. Insert order would number those 36 dinners 1..36, so
+ids agree up to the first gap and silently diverge after it -- which is worse
+than wholesale breakage, because the early ones keep working and suggest the
+rest do too. The procedural trick is therefore **unusable on production** and
+the AUTO_INCREMENT step is gone from the running order.
+
+**The fix is `--preserve-event-ids`.** `eventsPlan`'s transform writes
+`id: Number(row['id'])` when the flag is set, which makes the `IdMap` an
+identity map for events, so every RSVP, comment, rating and guest link still
+resolves through the same code path. MySQL raises AUTO_INCREMENT past the
+highest imported id by itself, so **nothing is reset by hand** -- doing so now
+would be wrong, not merely redundant.
+
+Off by default, because renumbering is the correct default: an id is an internal
+handle, and a deployment already hosting a community has rows occupying the id
+space. Three things follow:
+
+- **The target's `events` table must be globally empty**, not merely empty for
+  the new tenant. `id` is a primary key, so another community's dinners collide
+  too. The script counts rows inside `runUnscoped` before reading anything --
+  the scoping extension would otherwise answer for the tenant being created,
+  which has none by definition, so the check would pass and the insert would
+  still collide.
+- **The guard runs on a dry run as well as a live one.** A dry run that passes
+  where the real run would fail is worse than no check.
+- **This flag can never be used on a deployment with a second community.** That
+  is the same one-off reasoning the whole import rests on; it is a constraint,
+  not a defect.
+
+The e2e suite deliberately imports into a deployment that already holds another
+tenant's event, so it exercises the default path. The flag is unit-tested both
+ways (`runner.spec.ts`), and like every data-moving change here it is proven
+against populated data by hand on stage or not at all.
 
 Verify afterwards rather than assuming:
 

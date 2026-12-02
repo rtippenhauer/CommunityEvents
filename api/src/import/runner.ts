@@ -31,6 +31,8 @@ export interface RunOptions {
   readonly domain: string;
   readonly dryRun: boolean;
   readonly withEmailCredentials: boolean;
+  /** See `TransformContext.preserveEventIds`. */
+  readonly preserveEventIds: boolean;
 }
 
 export interface TableResult {
@@ -168,6 +170,7 @@ export async function runImport(
       tenantId,
       ids,
       withEmailCredentials: options.withEmailCredentials,
+      preserveEventIds: options.preserveEventIds,
       note,
       dryRun: options.dryRun,
       fetch: (table, columns) => source.readAll(table, columns),
@@ -368,6 +371,7 @@ export function buildRow(
     tenantId: ctx.tenantId,
     ids: ctx.ids,
     withEmailCredentials: ctx.withEmailCredentials,
+    preserveEventIds: ctx.preserveEventIds,
     note: ctx.note,
   });
 
