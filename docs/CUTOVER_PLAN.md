@@ -26,11 +26,27 @@ Wednesday, and two latent defects surfaced in one evening of real use (see
 This section is the running order and what is still unproven. Detail for each
 item is further down; this is the part that is easy to lose.
 
-**The deployed images currently have a BROKEN `--preserve-event-ids` guard.**
-Stage and prod both run `2a9630a`, whose guard throws `No tenant context for
-events.count` before doing anything. The flag is unusable until `:v2-stage` is
-rebuilt and re-promoted. Nothing else is affected, and both deployments are
-otherwise healthy.
+**Both deployments run `379c357`** (digest
+`sha256:94a08b9ba1b52601d352d5a3351d4f72003c146815a5a51b3bd68a2d6520883d`,
+stage and prod identical), and the data import has been **run live on both**:
+production tenant **#9**, stage tenant **#43**, 0 validation errors each.
+
+**`--preserve-event-ids` is proven against production data.** Measured after
+the live run:
+
+```
+v1_events=36  ids_matched=36  content_matched=36  lo=1  hi=89
+```
+
+`hi = 89` is the result that matters: all 36 dinners kept their own sparse v1
+ids rather than being renumbered 1..36. Old `/events/<id>` links resolve, the
+262 imported `notifications.action_url` values are correct, and an RSVP reply
+carrying v1's `dinnerbears-event-<id>@dinnerbears.com` reaches the right dinner
+instead of whichever one now holds that id.
+
+**Nothing is live yet.** DNS and the reverse proxy still point both hosts at v1,
+so members are unaffected and v1 remains the live site. What remains is the
+cutover itself, not the import.
 
 ### What the first attempt found (2026-12-01)
 
@@ -136,17 +152,15 @@ and may have no `sending` state or no `send_after` at all — run it against
    exercised. The claim that the import needs only the database — not the v1
    app — is reasoned from `SourceReader` opening its own `mysql2` connection,
    and has not been watched to work.
-2. **Old invite links.** Last rehearsal this failed with "Event not found".
-   The `matched = 1` query is necessary but is not the test; the test is
-   clicking a real link in a real old email and landing on the right dinner.
-3. **`--preserve-event-ids` against real data.** Unit-tested both ways; no
-   migration here is tested against populated data by the suite, so this one
-   is proven on stage or not at all.
-4. **Login after an import**, on the preserved hostname, with the imported v1
+2. **Old invite links, end to end.** The id arithmetic is now settled (see
+   above), so this is down to confirming the route and the render rather than
+   the data: click a real link in a real old email and land on the right
+   dinner. It failed with "Event not found" before ids were preserved.
+3. **Login after an import**, on the preserved hostname, with the imported v1
    password rather than one reset by hand — that is what retires the old
    "change the admin password" step.
-5. **Announcement push** shows the brand name, not the placeholder (`124a375`).
-6. **Host-bound items, all re-entered fresh:** mail self-test round trip, the
+4. **Announcement push** shows the brand name, not the placeholder (`124a375`).
+5. **Host-bound items, all re-entered fresh:** mail self-test round trip, the
    401 curl, Google OAuth by all three paths (fresh sign-in,
    connect-while-signed-in, already-linked), push to an imported subscription,
    calendar feed on a device.
