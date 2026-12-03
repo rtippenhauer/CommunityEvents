@@ -4690,6 +4690,149 @@ e2e, asserted per recipient group (RSVP holders, auto-invited non-responders):
 Publish a dinner to yourself, move it a day — the entry should move in Google
 Calendar. Then cancel it — the entry should disappear or show as cancelled.
 
+### v2-51 — A guest who wants to join has nowhere to go
+
+**Status:** Not started
+**Reported:** by Rob, 2026-11-29, while seeding `stage.dinnerbears.com` for the
+DinnerBears import rehearsal. Deferred deliberately until after the cutover.
+
+A member shares a guest link for a dinner. The guest opens it, RSVPs, and the
+confirmation page offers a **Join** button — "Want to discover future dinners
+and join the group?". It is the one moment the app has a non-member who has
+just demonstrated interest and whose email address it already holds.
+
+**The button is a dead end.** It is a plain
+`<a href="/login">` — no invite token, no event, no email
+(`guest-rsvp/guest-rsvp.component.ts:138` and `:174`, on the `confirmed` and
+`used` states). Registration is invite-gated, so the guest lands on the login
+page, tries to sign up and is refused: `auth.service.ts:169` throws
+`no_invite` whenever no token is present and the caller is not the admin
+bootstrap. Nothing on the page explains why, and the guest has no way to ask.
+
+The only route through is for an admin to notice unaided and send a member
+invite by hand. That is what happened on stage on 2026-11-29 — invites 9 and 10
+in `dinnerbears_stage` were issued manually from the admin screen, which is why
+they are `type = member` with a NULL `event_id`, and why user 6 carries
+`invite_source = 'direct'` and `invited_by = 2` (the admin) rather than any
+trace of the guest link they actually came from.
+
+**Confirmed against this repo at `8ea5f08`**, read-only:
+
+| Claim | Verified |
+| --- | --- |
+| Join carries no token | `guest-rsvp.component.ts:138`, `:174` — `href="/login"`, no query |
+| Registration refuses a tokenless signup | `auth.service.ts:169-170` — `AuthFlowError('no_invite')` |
+| A guest link knows the email | `event_guest_links.recipient_email`, set at issue |
+| No invite is minted anywhere in the guest flow | no `invites.create` under the guest-RSVP paths |
+| The correct pattern already exists | `events.service.ts:2355-2375` — the venue reservation path mints an `EVENT_INVITE` with `eventId`, `boundToEmail`, flavor, a 30-day expiry, and sends `/login?token=…` |
+
+**The fix is mostly a copy of a method one screen away.** The reservation path
+is the shape: mint an `EVENT_INVITE` bound to `recipient_email` with the
+event's id and city, then point Join at `/login?token=…`. `eventId` on the
+invite is what makes the rest of the item possible, and it is the field the
+manual workaround loses.
+
+**Which flavor is a product decision, and it is not neutral.**
+`create-event-invite.dto.ts:6` defaults an event invite to
+`InviteFlavor.NON_VALIDATED`, and the event's share dialog already offers both
+as badges — "Guest Member" and "Full Member"
+(`share-invites-dialog.component.ts:42`, `:55`). Only an `EVENT_INVITE` can
+produce a `non_validated` user at all: `auth.service.ts:193` requires
+`type === event_invite` **and** `inviteFlavor === non_validated` together. So
+today's dead end is also why no guest has ever become a Guest Member — the
+role is unreachable from the guest path, not merely unused.
+
+#### The second half: joining does not connect you to the dinner you attended
+
+Even when a guest does become a member by the manual route, nothing ties the
+new account to what it came from:
+
+- **No RSVP is created for the event they are attending.** On stage, event 8's
+  RSVPs are users 4 and 5 only. User 6 — `rtippenhauer+post@gmail.com`, a real
+  member, physically coming — is counted solely inside user 5's
+  `additional_guests = 2`. They cannot change their own attendance, and an
+  organiser reading the list sees a guest name and a member who appears to be
+  going to nothing.
+- **`event_guest_links` gains no reference to the user it became.** Row 1 keeps
+  `recipient_email` and `used_at` and stops there. The guest and the member are
+  two unrelated records that happen to share an address.
+- **Attribution lands on the wrong person.** The guest link was created by user
+  5; the new member is credited to user 2.
+
+This is the same family as the deferred attendee-count problem — guest rows and
+RSVP rows tallied separately, so the two never reconcile. Worth fixing together
+rather than twice.
+
+**Definition of Done.** A guest who clicks Join completes registration without
+an admin touching anything; the invite they redeem carries the event; the
+resulting member holds their own RSVP for that dinner; `event_guest_links`
+records which user the link produced; and the attendee list counts them once.
+
+### v2-52 — Enabling push can report success and subscribe nothing
+
+**Status:** Not started
+**Found:** 2026-11-29, seeding the DinnerBears import rehearsal. Three attempts
+to enable push on an iOS home-screen PWA produced no row and no error; the
+fourth, minutes later, worked. The difference was elapsed time, not anything
+Rob did.
+
+The service worker is registered with
+`registrationStrategy: 'registerWhenStable:30000'` (`app.config.ts:29-32`), so
+it is not available immediately after launch — it registers when the app goes
+stable, or 30 seconds in, whichever comes first. Until then
+`swPush.isEnabled` is `false`, and `requestSubscription()`
+**returns silently** rather than failing:
+
+```ts
+if (!this.swPush.isEnabled || !vapidPublicKey) return;   // push.service.ts:38
+```
+
+Both call sites treat that quiet return as success
+(`profile-notifications.component.ts:342-343` and
+`profile-settings.component.ts:769`):
+
+```ts
+await this.pushService.requestSubscription();
+this.snackBar.open('Push notifications enabled!', 'OK', { duration: 3000 });
+```
+
+So a member who taps Enable in the first seconds after opening the app is told
+push is on, no subscription is created, and nothing anywhere records a problem.
+They then do not get notifications and have no reason to try again — the app
+already told them it worked. This is the same silence the cutover smoke test is
+built around, except it is ours rather than the import's.
+
+**Confirmed against this repo at `8ea5f08`**, read-only. Verified on v1 stage by
+observation and on this repo by reading; the code is identical in both.
+
+| Claim | Verified |
+| --- | --- |
+| SW is not ready at launch | `app.config.ts:29-32`, `registerWhenStable:30000` |
+| A missing SW returns quietly | `push.service.ts:38` |
+| Both call sites claim success anyway | `profile-notifications.component.ts:342`, `profile-settings.component.ts:769` |
+| VAPID absence takes the same path | same line — an unconfigured deployment also reports success |
+
+**Fix shape.** Have `requestSubscription()` throw a distinguishable error
+instead of returning (`SW_NOT_READY`, `PUSH_UNCONFIGURED`), and have the
+handlers either await readiness — `swPush.isEnabled` resolves once the worker
+registers — or say "still starting up, try again in a moment". A success
+message should only follow a POST the server accepted.
+
+#### Two smaller things found alongside it
+
+**Turning push off is a no-op.** `unsubscribe()` locates the current
+subscription with `requestSubscription({ serverPublicKey: '' })`
+(`push.service.ts:51-55`); an empty key cannot resolve it, so the call rejects,
+`.catch(() => null)` returns `null`, and the method returns before unsubscribing
+or sending the DELETE. The row stays on the server and the browser keeps its
+subscription. On iOS the only way out is deleting the home-screen app.
+
+**`manifest.webmanifest` is served as `application/octet-stream`**, on both
+stage deployments, where it should be `application/manifest+json`. iOS accepted
+it, so this is not the cause of anything above, but it is a one-line nginx fix
+and the wrong type is the kind of thing a future browser version stops
+tolerating.
+
 ---
 
 ### v2-53 — An imported event's calendar entry duplicates instead of updating

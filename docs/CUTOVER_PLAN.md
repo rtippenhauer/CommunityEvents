@@ -1719,6 +1719,72 @@ only thing that can be wrong on the night is a registration, not the design.
 
 ---
 
+### Entries an invite already created do not survive the cutover (2026-11-29)
+
+**Found while seeding the rehearsal.** This is not a bug to fix before the
+weekend; it is a consequence to decide about and to tell members.
+
+The calendar UID is derived from the event **id**, and the two deployments do
+not share a scheme:
+
+```
+v1:  UID:dinnerbears-event-<id>@dinnerbears.com
+v2:  UID:communityevents-event-<id>@communityeventsproject.com
+```
+
+The import does not preserve ids either — every event row is written with a new
+one and the old value lives only in the id map
+(`api/src/import/plan/events.ts`). So a dinner's UID changes on **both** counts
+at once, and **v2 can never address an entry a v1 invite email created**.
+
+`v2-50` does not help here. It makes a move or a cancellation reach the entries
+*v2* created; it has no way to reach entries that predate the cutover.
+
+**What members see.** For any dinner still upcoming on cutover day, every
+auto-invited member keeps a stale entry that will never move and never
+disappear. A re-invite sent from v2 lands **beside** it as a second entry rather
+than replacing it. This hits the group the smoke test already calls most
+exposed — 26 of 62 keep a calendar, and auto-invite reaches members who have
+never opened the site.
+
+**A decline of one of those old entries is lost twice over.** The reply carries
+a `dinnerbears-event-…` UID, which v2's parser does not match, *and* it is
+addressed to v1's organizer, `calendar-stage@stage.dinnerbears.com` on stage or
+`calendar@dinnerbears.com` on production. Filed as `unknown_uid` at best,
+silently dropped at worst. The member believes they have declined.
+
+**Subscribed feeds are unaffected.** A feed is regenerated wholesale on every
+fetch and `calendar_token` survives the import, so those entries self-heal.
+The damage is confined to invite-created entries.
+
+**Mitigations, in order of preference:**
+
+1. **Cut over when little is published ahead.** The blast radius is exactly
+   "upcoming published events × members auto-invited to them". With nothing
+   upcoming it is zero.
+2. **Say so in the 2.0 announcement**: "if a dinner is on your calendar twice,
+   delete the older one" — and send it *before* the first post-cutover publish,
+   not after.
+3. Re-inviting from v2 after the import is worth doing anyway, so that future
+   moves and cancellations reach members. It does not clean up the duplicates.
+
+**Not recommended:** preserving v1 ids through the import. Event ids are a
+single auto-increment sequence shared by every tenant on the deployment, so
+they would collide with rows that already exist.
+
+#### Related: v1 stage's `BASE_DOMAIN` is below the apex
+
+`dinnerbears_stage`'s container has `BASE_DOMAIN=stage.dinnerbears.com`, so its
+organizer address derives to `calendar-stage@stage.dinnerbears.com`. The
+subdomain has MX at Cloudflare, so a reply is **accepted**, but the routing rule
+is on the apex address — and an address with no matching rule is eaten by the
+zone catch-all. Mail accepted, no bounce, nothing in the inbound log.
+
+**Inbound calendar replies have therefore never worked on v1 stage.** Recorded
+here so that a failed decline during the rehearsal is not misread as a v2
+defect. v2 stage is configured correctly (`BASE_DOMAIN=communityeventsproject.com`,
+the apex), and its organizer address has a rule on that zone.
+
 ## What is explicitly deferred
 
 `v2-15` (operator wizard), `v2-16` (handbook), `v2-17` (validation trail),
