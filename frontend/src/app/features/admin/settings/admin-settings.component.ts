@@ -367,6 +367,56 @@ const WEEKDAYS = [
                 </div>
               </div>
 
+              <div class="image-row">
+                <div class="image-preview footer-preview">
+                  @if (emailFooterUrl()) {
+                    <img [src]="emailFooterUrl()" alt="Email footer preview" />
+                  } @else {
+                    <span class="no-image-hint">None</span>
+                  }
+                </div>
+                <div class="image-controls">
+                  <div class="image-label">
+                    Email Footer
+                    <span>— the band at the bottom of every email we send</span>
+                  </div>
+                  <div class="image-actions">
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      (click)="emailFooterInput.click()"
+                      [disabled]="uploadingSlot() === 'emailFooter'"
+                    >
+                      <mat-icon>upload</mat-icon>
+                      {{ uploadingSlot() === 'emailFooter' ? 'Uploading…' : 'Upload' }}
+                    </button>
+                    @if (emailFooterUrl()) {
+                      <button
+                        mat-button
+                        type="button"
+                        (click)="resetImage('emailFooter')"
+                        [disabled]="uploadingSlot() === 'emailFooter'"
+                      >
+                        Remove
+                      </button>
+                    }
+                    <input
+                      #emailFooterInput
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      hidden
+                      (change)="onImageSelected('emailFooter', $event)"
+                    />
+                  </div>
+                  <p class="image-note">
+                    A wide banner, around 1200 pixels across. It is sent at 600 pixels wide and
+                    scales down on a phone, so anything wider than it is tall works. Mail clients
+                    will not load it until the reader allows images, so keep anything that has to
+                    be read out of the graphic — nothing here replaces the text above it.
+                  </p>
+                </div>
+              </div>
+
               <div class="image-prompt">
                 <button mat-button type="button" (click)="promptOpen.set(!promptOpen())">
                   <mat-icon>{{ promptOpen() ? 'expand_less' : 'expand_more' }}</mat-icon>
@@ -811,6 +861,16 @@ const WEEKDAYS = [
           max-height: 100%;
         }
       }
+      /* Wide and short, roughly the 3:1 of a footer banner, so the preview
+         shows the shape the email will render rather than letterboxing it. */
+      .footer-preview {
+        width: 120px;
+        height: 40px;
+        img {
+          max-width: 100%;
+          max-height: 100%;
+        }
+      }
       .icon-preview {
         width: 56px;
         height: 56px;
@@ -896,6 +956,17 @@ export class AdminSettingsComponent implements OnInit {
   readonly avatars = signal<Avatar[]>([]);
   readonly uploadingAvatar = signal(false);
   readonly weekdays = WEEKDAYS;
+  /**
+   * This community's email footer graphic, as a stored path or '' for none.
+   *
+   * Held here rather than on `brandConfigService.brand()` like the other image
+   * slots: no page renders this one, so putting it on the public branding
+   * payload would ship an extra field to every unauthenticated visitor to
+   * drive one preview on one admin screen. Kept in step by hand on upload and
+   * reset, which is why both handlers special-case the slot.
+   */
+  readonly emailFooterUrl = signal('');
+
   readonly promptOpen = signal(false);
 
   /**
@@ -1024,6 +1095,7 @@ export class AdminSettingsComponent implements OnInit {
           featureMembers: byKey.get('feature_members') !== 'false',
           featureRequireMembership: byKey.get('feature_require_membership') === 'true',
         });
+        this.emailFooterUrl.set(byKey.get('brand_email_footer_url') ?? '');
         this.loading.set(false);
       },
       error: () => this.loading.set(false),
@@ -1051,8 +1123,9 @@ export class AdminSettingsComponent implements OnInit {
       slot === 'logo' ? stripLogoBackground(file) : Promise.resolve(file);
     void prepared.then((uploadFile) => {
       this.appConfigService.uploadBrandImage(slot, uploadFile).subscribe({
-        next: () => {
+        next: (res) => {
           input.value = ''; // let the same file be re-selected later
+          if (slot === 'emailFooter') this.emailFooterUrl.set(res.value);
           // Re-fetch /config/branding so the preview and the whole running app
           // pick up the new image without a reload.
           void this.brandConfigService.refresh().finally(() => this.uploadingSlot.set(null));
@@ -1111,6 +1184,7 @@ export class AdminSettingsComponent implements OnInit {
     this.uploadingSlot.set(slot);
     this.appConfigService.resetBrandImage(slot).subscribe({
       next: () => {
+        if (slot === 'emailFooter') this.emailFooterUrl.set('');
         void this.brandConfigService.refresh().finally(() => this.uploadingSlot.set(null));
         this.snackBar.open('Reverted to default', 'OK', { duration: 3000 });
       },
