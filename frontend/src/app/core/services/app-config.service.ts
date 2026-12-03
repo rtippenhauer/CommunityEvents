@@ -29,6 +29,7 @@ export type SiteSettingKey =
   | 'brand_error_url'
   | 'brand_icon_url'
   | 'brand_story_url'
+  | 'brand_email_footer_url'
   // Contact identity, per community (REQ-TENANT-01.4). Blank means
   // "inherit the deployment default" -- see AppConfigService on the API.
   | 'mail_domain'
@@ -50,7 +51,17 @@ export type SiteSettingKey =
   // and Privacy Policy; empty means never. Written from Admin -> Legal.
   | 'legal_reviewed_at';
 
-export type BrandImageSlot = 'logo' | 'splash' | 'error' | 'icon' | 'story' | 'hero';
+export type BrandImageSlot =
+  | 'logo'
+  | 'splash'
+  | 'error'
+  | 'icon'
+  | 'story'
+  // The band at the bottom of every transactional email (v2-55). Unlike the
+  // others this one never paints a page, so it is NOT carried on the public
+  // /config/branding payload -- the admin screen reads it from site-settings.
+  | 'emailFooter'
+  | 'hero';
 
 export interface LegalConfigItem {
   configKey: LegalConfigKey;

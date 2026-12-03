@@ -14,6 +14,7 @@ import { quotaDayStart, resolveQuotaTimeZone } from '../../common/email/quota-da
 import { AppConfigService } from '../app-config/app-config.service';
 import { currentTenantId, requireTenantId } from '../../common/tenant/tenant-store';
 import { emailPalette } from '../../common/utils/color.util';
+import { emailFooterRows } from '../../common/utils/email-footer.util';
 import { EmailLogQueryDto } from './dto/email-log-query.dto';
 
 /**
@@ -301,9 +302,10 @@ export class EmailService {
     // the guard off and wrapped documents that were already complete.
     if (/^\s*<(!doctype|html)[\s>]/i.test(html)) return html;
 
-    const [tagline, logoUrl, primary, background] = await Promise.all([
+    const [tagline, logoUrl, footerImageUrl, primary, background] = await Promise.all([
       this.appConfig.getSiteSetting('brand_tagline'),
       this.appConfig.absoluteLogoUrl(),
+      this.appConfig.absoluteEmailFooterUrl(),
       this.appConfig.getSiteSetting('theme_color_primary'),
       this.appConfig.getSiteSetting('theme_color_background'),
     ]);
@@ -329,14 +331,12 @@ export class EmailService {
   <tr><td style="padding:32px 36px 24px;color:${c.inkMuted};font-size:0.95rem;line-height:1.6">
     ${html}
   </td></tr>
-  ${
-    taglineEsc
-      ? `<tr><td style="padding:16px 36px;background:${c.surfaceAlt};border-top:1px solid ${c.rule};text-align:center">
-    <p style="margin:0;font-size:0.78rem;color:#999">${brandEsc} — ${taglineEsc}</p>
-  </td></tr>`
-      : ''
-  }
-</table>
+${emailFooterRows({
+    brandName: brandEsc,
+    tagline: taglineEsc,
+    footerImageUrl,
+    colors: c,
+  })}</table>
 </td></tr>
 </table>
 </body>

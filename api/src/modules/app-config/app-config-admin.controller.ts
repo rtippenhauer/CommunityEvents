@@ -52,6 +52,7 @@ const BRAND_IMAGE_SLOTS: Record<
   | 'brand_icon_url'
   | 'brand_story_url'
   | 'brand_hero_url'
+  | 'brand_email_footer_url'
 > = {
   logo: 'brand_logo_url',
   splash: 'brand_splash_url',
@@ -64,6 +65,10 @@ const BRAND_IMAGE_SLOTS: Record<
   // The photograph behind the home-page hero (v2-14). Optional everywhere:
   // unset, the hero renders on the plain surface exactly as before.
   hero: 'brand_hero_url',
+  // The band at the bottom of every transactional email (v2-55). A wide
+  // graphic: it renders at the card's full 600px, so the slot is sized for a
+  // banner rather than the square-ish marks the other slots take.
+  emailFooter: 'brand_email_footer_url',
 };
 
 const brandImageStorage = diskStorage({

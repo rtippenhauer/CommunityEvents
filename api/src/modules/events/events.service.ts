@@ -48,6 +48,7 @@ import { isPastRsvpCutoff } from '../../common/utils/rsvp-cutoff.util';
 import { easternToday } from '../../common/utils/event-location-snapshot.util';
 import { toPublicUser } from '../../common/utils/public-user.util';
 import { emailPalette, type EmailPalette } from '../../common/utils/color.util';
+import { emailFooterRows } from '../../common/utils/email-footer.util';
 import { icsEscape, eventTimeToUtc, toIcsUtcString, foldIcsLine, icsSequence, EVENT_DURATION_MS, eventUid } from '../../common/utils/ics.util';
 import { LocationVisibilityService } from '../../common/services/location-visibility.service';
 
@@ -133,9 +134,10 @@ export class EventsService {
     eventSingularLower: string;
     eventPluralLower: string;
     logoUrl: string;
+    footerImageUrl: string;
     colors: EmailPalette;
   }> {
-    const [brandName, tagline, eventSingular, eventPlural, logoUrl, primary, background] =
+    const [brandName, tagline, eventSingular, eventPlural, logoUrl, footerImageUrl, primary, background] =
       await Promise.all([
         this.appConfig.getSiteSetting('brand_name'),
         this.appConfig.getSiteSetting('brand_tagline'),
@@ -145,6 +147,8 @@ export class EventsService {
         // fallback used to be DinnerBears' /assets/logo.png, so every community
         // that had not uploaded one mailed out another community's artwork.
         this.appConfig.absoluteLogoUrl(),
+        // Empty unless this community uploaded one (v2-55); no platform default.
+        this.appConfig.absoluteEmailFooterUrl(),
         this.appConfig.getSiteSetting('theme_color_primary'),
         this.appConfig.getSiteSetting('theme_color_background'),
       ]);
@@ -165,6 +169,7 @@ export class EventsService {
       eventSingularLower: eventSingular.toLowerCase(),
       eventPluralLower: eventPlural.toLowerCase(),
       logoUrl,
+      footerImageUrl,
       colors,
     };
   }
@@ -589,7 +594,7 @@ export class EventsService {
   }
 
   private async sendCancellationEmails(event: EventWithLocation): Promise<void> {
-    const { brandName, tagline, eventSingularLower, logoUrl, colors } = await this.getEmailBrand();
+    const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
     const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
     const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
     const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
@@ -628,10 +633,7 @@ export class EventsService {
     ${reasonBlock}
     <p style="margin:20px 0 0;font-size:0.88rem;color:#888">We hope to see you at the next ${brandName} ${eventSingularLower}!</p>
   </td></tr>
-  <tr><td style="padding:16px 36px;background:${colors.surfaceAlt};border-top:1px solid ${colors.rule};text-align:center">
-    <p style="margin:0;font-size:0.78rem;color:#999">${brandName} — ${tagline}</p>
-  </td></tr>
-</table>
+${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
 </td></tr>
 </table>
 </body>
@@ -674,7 +676,7 @@ export class EventsService {
 
   private async sendUpdateEmails(event: EventWithLocation): Promise<void> {
     const appUrl = await this.tenantResolution.baseUrlFor();
-    const { brandName, tagline, logoUrl, colors } = await this.getEmailBrand();
+    const { brandName, tagline, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
     const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
     const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
     const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
@@ -712,10 +714,7 @@ export class EventsService {
     </p>
     <p style="margin:0;font-size:0.85rem;color:#888">If you can no longer attend, you can update your RSVP on the event page.</p>
   </td></tr>
-  <tr><td style="padding:16px 36px;background:${colors.surfaceAlt};border-top:1px solid ${colors.rule};text-align:center">
-    <p style="margin:0;font-size:0.78rem;color:#999">${brandName} — ${tagline}</p>
-  </td></tr>
-</table>
+${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
 </td></tr>
 </table>
 </body>
@@ -963,7 +962,7 @@ export class EventsService {
 
   private async sendPublishInvites(event: EventWithLocation): Promise<void> {
     const appUrl = await this.tenantResolution.baseUrlFor();
-    const { brandName, tagline, eventSingularLower, logoUrl, colors } = await this.getEmailBrand();
+    const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
     // Every recipient here is, by construction, someone who hasn't RSVP'd yet
     // (see the rsvpedIds filter below) — so for a private location, none of
     // them have earned address visibility regardless of role.
@@ -1046,10 +1045,7 @@ export class EventsService {
       <a href="${eventUrl}" style="background:${colors.primary};color:${colors.onPrimary};padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;font-size:0.95rem;display:inline-block">View &amp; RSVP</a>
     </p>
   </td></tr>
-  <tr><td style="padding:16px 36px;background:${colors.surfaceAlt};border-top:1px solid ${colors.rule};text-align:center">
-    <p style="margin:0;font-size:0.78rem;color:#999">${brandName} — ${tagline}</p>
-  </td></tr>
-</table>
+${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
 </td></tr>
 </table>
 </body>
@@ -1107,7 +1103,7 @@ export class EventsService {
     if (!user?.email) return;
 
     const appUrl = await this.tenantResolution.baseUrlFor();
-    const { brandName, tagline, eventSingularLower, logoUrl, colors } = await this.getEmailBrand();
+    const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
     const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
     const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
     const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
@@ -1146,10 +1142,7 @@ export class EventsService {
       <a href="${eventUrl}" style="background:${colors.primary};color:${colors.onPrimary};padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;font-size:0.95rem;display:inline-block">View Event</a>
     </p>
   </td></tr>
-  <tr><td style="padding:16px 36px;background:${colors.surfaceAlt};border-top:1px solid ${colors.rule};text-align:center">
-    <p style="margin:0;font-size:0.78rem;color:#999">${brandName} — ${tagline}</p>
-  </td></tr>
-</table>
+${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
 </td></tr>
 </table>
 </body>
@@ -1335,6 +1328,7 @@ export class EventsService {
     tagline: string;
     eventSingularLower: string;
     logoUrl: string;
+    footerImageUrl: string;
     colors: EmailPalette;
     inviterName: string | null;
     subject: string;
@@ -1353,7 +1347,7 @@ export class EventsService {
     icsUrl: string;
   }): string {
     const {
-      appUrl, brandName, tagline, eventSingularLower, logoUrl, colors, inviterName, eventTitle, eventDateDisplay, eventTimeDisplay,
+      appUrl, brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors, inviterName, eventTitle, eventDateDisplay, eventTimeDisplay,
       locationName, locationAddress, locationLat, locationLng,
       photoUrl, description, additionalInfo, manageUrl, googleCalUrl, icsUrl,
     } = params;
@@ -1445,12 +1439,13 @@ export class EventsService {
     </table>
   </td></tr>
 
-  <!-- Footer -->
-  <tr><td style="padding:16px 36px;background:${colors.surfaceAlt};border-top:1px solid ${colors.rule};text-align:center">
-    <p style="margin:0 0 6px;font-size:0.78rem;color:#999">${brandName} — ${tagline}</p>
-    <p style="margin:0;font-size:0.72rem;color:#bbb">This link is yours — don't share it. It expires when the event starts.</p>
-  </td></tr>
-
+${emailFooterRows({
+    brandName,
+    tagline,
+    footerImageUrl,
+    note: "This link is yours — don't share it. It expires when the event starts.",
+    colors,
+  })}
 </table>
 </td></tr>
 </table>
@@ -1601,7 +1596,7 @@ export class EventsService {
     // Fire-and-forget — email delivery is best-effort and must not block returning the link
     if (recipientEmail) {
       const appUrl = await this.tenantResolution.baseUrlFor();
-      const { brandName, tagline, eventSingularLower, logoUrl, colors } = await this.getEmailBrand();
+      const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
       const manageUrl = `${appUrl}/rsvp-guest?token=${saved.token}`;
       const icsUrl = `${appUrl}/api/v1/events/guest-ics/${saved.token}`;
 
@@ -1632,6 +1627,7 @@ export class EventsService {
           tagline,
           eventSingularLower,
           logoUrl,
+          footerImageUrl,
           colors,
           inviterName,
           subject: `You're invited to a ${brandName} ${eventSingularLower}!`,
@@ -1702,7 +1698,7 @@ export class EventsService {
     const saved = await this.prisma.event_guest_links.create({ data: linkData });
 
     const appUrl = await this.tenantResolution.baseUrlFor();
-    const { brandName, tagline, eventSingularLower, logoUrl, colors } = await this.getEmailBrand();
+    const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
     const manageUrl = `${appUrl}/rsvp-guest?token=${saved.token}`;
     const icsUrl = `${appUrl}/api/v1/events/guest-ics/${saved.token}`;
 
@@ -1725,6 +1721,7 @@ export class EventsService {
         tagline,
         eventSingularLower,
         logoUrl,
+        footerImageUrl,
         colors,
         inviterName: null,
         subject: `You're going to a ${brandName} ${eventSingularLower}!`,
@@ -1894,7 +1891,7 @@ export class EventsService {
 
     const event = link.event;
     const appUrl = await this.tenantResolution.baseUrlFor();
-    const { brandName, tagline, eventSingularLower, logoUrl, colors } = await this.getEmailBrand();
+    const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
     const manageUrl = `${appUrl}/rsvp-guest?token=${link.token}`;
     const icsUrl = `${appUrl}/api/v1/events/guest-ics/${link.token}`;
 
@@ -1922,6 +1919,7 @@ export class EventsService {
         brandName,
         tagline,
         logoUrl,
+        footerImageUrl,
         eventSingularLower,
         colors,
         inviterName,
@@ -2163,7 +2161,7 @@ export class EventsService {
     signupUrl?: string,
   ): Promise<void> {
     const appUrl = await this.tenantResolution.baseUrlFor();
-    const { brandName, tagline, eventSingularLower, logoUrl, colors } = await this.getEmailBrand();
+    const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
     const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
     const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
     const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
@@ -2242,10 +2240,7 @@ export class EventsService {
       <a href="${signupUrl}" style="background:#1E4D8C;color:#fff;padding:10px 24px;border-radius:8px;text-decoration:none;font-weight:700;font-size:0.9rem;display:inline-block">Create My Account</a>
     </div>` : ''}
   </td></tr>
-  <tr><td style="padding:16px 36px;background:${colors.surfaceAlt};border-top:1px solid ${colors.rule};text-align:center">
-    <p style="margin:0;font-size:0.78rem;color:#999">${brandName} — ${tagline}</p>
-  </td></tr>
-</table>
+${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
 </td></tr>
 </table>
 </body>
@@ -2379,7 +2374,7 @@ export class EventsService {
 
   private async sendSeatsReminderEmail(event: EventWithLocation): Promise<void> {
     const appUrl = await this.tenantResolution.baseUrlFor();
-    const { brandName, tagline, eventSingularLower, logoUrl, colors } = await this.getEmailBrand();
+    const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
 
     // Resolve recipient
     let recipientEmail: string | null = event.reservationContactEmail;
@@ -2471,10 +2466,7 @@ export class EventsService {
       Thank you for coordinating the reservation!
     </p>
   </td></tr>
-  <tr><td style="padding:16px 36px;background:${colors.surfaceAlt};border-top:1px solid ${colors.rule};text-align:center">
-    <p style="margin:0;font-size:0.78rem;color:#999">${brandName} — ${tagline}</p>
-  </td></tr>
-</table>
+${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
 </td></tr>
 </table>
 </body>
