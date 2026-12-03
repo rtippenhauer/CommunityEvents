@@ -44,6 +44,7 @@ import type { Profile as GoogleProfile } from 'passport-google-oauth20';
 import {
   ACCESS_TOKEN_COOKIE,
   accessTokenCookieOptions,
+  legacyCookieDomainsForHost,
   staleAccessTokenCookieVariants,
 } from '../../common/utils/auth-cookie.util';
 
@@ -81,7 +82,12 @@ export class AuthController {
   // the pre-v2-6 domain-scoped pair -- so at most one access_token can exist
   // after a login. See staleAccessTokenCookieVariants for why each is listed.
   private clearStaleAccessTokenCookies(res: Response): void {
-    for (const options of staleAccessTokenCookieVariants(this.baseDomain)) {
+    // The legacy domains come from the host this request arrived on, not from
+    // BASE_DOMAIN: under v2 a tenant is a domain, so a visitor's pre-cutover
+    // cookie is scoped to their own community's host, which this deployment's
+    // base domain knows nothing about. See legacyCookieDomainsForHost.
+    const domains = [...legacyCookieDomainsForHost(res.req?.hostname), this.baseDomain];
+    for (const options of staleAccessTokenCookieVariants(domains)) {
       res.clearCookie(ACCESS_TOKEN_COOKIE, options);
     }
   }
