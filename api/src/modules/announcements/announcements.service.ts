@@ -17,6 +17,7 @@ import {
   UserRole,
 } from '../../database/enums';
 import { NotificationsService } from '../notifications/notifications.service';
+import { AppConfigService } from '../app-config/app-config.service';
 import { PushService } from '../notifications/push.service';
 import { CreateAnnouncementDto } from './dto/create-announcement.dto';
 import { CreateCommentDto } from './dto/create-comment.dto';
@@ -47,6 +48,7 @@ export class AnnouncementsService {
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
     private readonly pushService: PushService,
+    private readonly appConfig: AppConfigService,
   ) {}
 
   async findPublished(cityId?: number, isAuthenticated = false) {
@@ -138,9 +140,13 @@ export class AnnouncementsService {
       data: { status: AnnouncementStatus.PUBLISHED, publishedAt: new Date() },
     });
 
+    // `{{brand}}` is substituted by EmailService at enqueue time, and push does
+    // not go through it -- the token shipped to the device verbatim. Resolved
+    // here instead, while still inside this community's tenant context.
+    const brand = await this.appConfig.brandName();
     const pushPayload = {
       title: a.title,
-      body: 'New announcement from {{brand}}',
+      body: `New announcement from ${brand}`,
       url: `/announcements/${a.id}`,
     };
     if (a.cityId) {

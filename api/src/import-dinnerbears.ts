@@ -27,6 +27,18 @@
  *                              on stage, where the point is that it cannot mail
  *                              real members. See docs/CUTOVER_PLAN.md — this is
  *                              not the only guard, and deliberately so.
+ *   --preserve-event-ids       Write v1's `events.id` values unchanged instead
+ *                              of letting auto-increment assign new ones.
+ *                              Default OFF, because renumbering is correct for
+ *                              any ordinary import. Needed for DinnerBears
+ *                              because an event id is in the URL of every
+ *                              invite v1 ever sent and inside the iCal UID that
+ *                              comes back on an RSVP reply, so renumbering
+ *                              files replies against the wrong dinner rather
+ *                              than merely breaking links. Requires the
+ *                              target's `events` table to be globally empty;
+ *                              refused otherwise, on a dry run too. See
+ *                              `eventsPlan` and docs/CUTOVER_PLAN.md.
  *
  * Deliberately a manually-triggered script taking an explicit connection string
  * rather than anything that runs at boot (REQ-IMPORT-01.1). It is the
@@ -84,9 +96,11 @@ async function main(): Promise<void> {
   const dryRun = argv.includes('--dry-run');
   const explain = argv.includes('--explain');
   const withEmailCredentials = argv.includes('--with-email-credentials');
+  const preserveEventIds = argv.includes('--preserve-event-ids');
 
   const unknown = argv.filter(
-    (arg) => !['--dry-run', '--explain', '--with-email-credentials'].includes(arg),
+    (arg) =>
+      !['--dry-run', '--explain', '--with-email-credentials', '--preserve-event-ids'].includes(arg),
   );
   if (unknown.length > 0) {
     // Refused rather than ignored: a mistyped `--dry-run` that is silently
@@ -174,6 +188,7 @@ async function main(): Promise<void> {
       domain,
       dryRun,
       withEmailCredentials,
+      preserveEventIds,
     });
     console.log(formatRunReport(report));
 

@@ -66,6 +66,40 @@ else
   printf 'User-agent: *\nAllow: /\n' > /usr/share/nginx/html/robots.txt
 fi
 
+# Take ownership of the bind-mounted volumes, as root, before dropping to
+# nestjs.
+#
+# The Dockerfile chowns these at BUILD time, which cannot work: both are bind
+# mounts, so the host's ownership replaces whatever the image had the moment
+# they are mounted. That chown has only ever applied to the empty directories
+# underneath the mounts.
+#
+# It matters because `adduser -S nestjs` takes the next free system uid rather
+# than a pinned one, so the uid is a property of the base image, not of this
+# project. `node:20-alpine` moved a user in ahead of it and nestjs shifted from
+# 101 to 102, at which point a `secret-encryption.key` written mode 600 by the
+# old uid became unreadable -- and the app exits, because a database holding
+# secrets under a key it cannot read is not something to start up and guess at.
+# Both stage and production crash-looped on this after a routine rebuild, from
+# a commit that changed nothing but an import script.
+#
+# Fixing it here rather than by pinning the uid is deliberate: a pinned uid
+# would still disagree with files already on disk, and would have to be kept in
+# step with every host that has ever run this image. Re-asserting ownership at
+# boot is correct whatever the uid happens to be today.
+#
+# `find ! -user nestjs` so a tree that is already correct costs one stat pass
+# rather than a recursive chown of every upload on every restart.
+for vol in /app/appdata /app/uploads; do
+  [ -d "$vol" ] || continue
+  if find "$vol" ! -user nestjs -exec chown nestjs:nestjs {} + 2>/dev/null; then
+    :
+  else
+    echo "[entrypoint] WARNING: could not take ownership of $vol — if a secret" \
+         "cannot be read, this is why."
+  fi
+done
+
 # Run nginx and NestJS side by side (no process manager — supervisor pulled in
 # python3/setuptools purely to run two commands, which kept surfacing unrelated
 # CVEs in image scans). NestJS drops to the unprivileged nestjs user via su-exec.

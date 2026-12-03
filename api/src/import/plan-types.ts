@@ -104,6 +104,25 @@ export interface TransformContext {
    * left in place. See `docs/CUTOVER_PLAN.md`.
    */
   readonly withEmailCredentials: boolean;
+  /**
+   * Whether `events` keeps its v1 ids instead of being renumbered
+   * (`--preserve-event-ids`).
+   *
+   * Default false, because renumbering is the correct default: an id is an
+   * internal handle, and a deployment that already hosts a community has rows
+   * occupying the id space, so writing source ids would collide.
+   *
+   * It is offered at all because an event id has already escaped v1 — it is in
+   * the URL of every invite and reminder that was ever sent, and inside the
+   * iCal `UID` that comes back on an RSVP reply. `parseEventUid` accepts v1's
+   * `dinnerbears-event-<id>@dinnerbears.com` so those replies keep working,
+   * which means renumbering does not just break links: a reply resolves to
+   * whichever dinner now holds that id and the RSVP is filed against it.
+   *
+   * Only safe when the target's `events` table is globally empty, which the
+   * script checks before reading anything. See `docs/CUTOVER_PLAN.md`.
+   */
+  readonly preserveEventIds: boolean;
   /** Record a note for the completion summary without failing the row. */
   note(message: string): void;
 }

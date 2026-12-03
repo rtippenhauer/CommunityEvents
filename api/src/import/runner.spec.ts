@@ -24,6 +24,7 @@ function contextWith(maps: Record<string, Record<number, number>>) {
       domain: 'dinnerbears.com',
       dryRun: false,
       withEmailCredentials: false,
+      preserveEventIds: false,
       tenantId: 9,
       ids,
       note: (m: string) => {
@@ -685,5 +686,42 @@ describe('the events plan', () => {
     expect(toTimeString(data.eventTime)).toBe('19:00:00');
     // A TIME is stored on 1970-01-01, which is how the driver hands it back.
     expect(data.eventTime.toISOString()).toBe('1970-01-01T19:00:00.000Z');
+  });
+
+  describe('--preserve-event-ids', () => {
+    const eventsPlan = () => TABLE_PLANS.find((p) => p.source === 'events');
+    const row = { id: 89, event_date: '2026-03-14', event_time: '19:00:00' };
+
+    function dataWith(preserveEventIds: boolean): Record<string, unknown> {
+      const { ctx } = contextWith({});
+      const outcome = eventsPlan()?.transform?.({ ...row }, { ...ctx, preserveEventIds });
+      return (outcome as unknown as { data: Record<string, unknown> }).data;
+    }
+
+    it('writes the source id unchanged when the flag is on', () => {
+      // The id is in the URL of every invite v1 sent and inside the iCal UID
+      // that comes back on an RSVP reply, so it has to survive verbatim rather
+      // than being remapped -- 89 stays 89, not "the 36th row".
+      expect(dataWith(true).id).toBe(89);
+    });
+
+    it('leaves the id absent when the flag is off, rather than null', () => {
+      // Prisma falls through to @default(autoincrement()) on an ABSENT key; an
+      // explicit null is a different thing and would be rejected. This is the
+      // default path, so a regression here breaks every import.
+      const data = dataWith(false);
+
+      expect(data.id).toBeUndefined();
+      expect('id' in data).toBe(false);
+    });
+
+    it('does not disturb the date and time either way', () => {
+      for (const preserve of [true, false]) {
+        const data = dataWith(preserve) as { eventDate: Date; eventTime: Date };
+
+        expect(toDateString(data.eventDate)).toBe('2026-03-14');
+        expect(toTimeString(data.eventTime)).toBe('19:00:00');
+      }
+    });
   });
 });
