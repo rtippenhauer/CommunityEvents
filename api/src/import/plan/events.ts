@@ -86,7 +86,7 @@ export const eventsPlan: TablePlan = {
   source: 'events',
   model: 'events',
   columns: {
-    id: custom('Source id is recorded in the id map, never written.'),
+    id: custom('Written through unchanged by the transform — see below.'),
     city_id: fk('cityId', 'cities', false),
     location_id: fk('locationId', 'locations', false),
     location_name: copy('locationName'),
@@ -128,9 +128,40 @@ export const eventsPlan: TablePlan = {
     created_at: copy('createdAt'),
     updated_at: copy('updatedAt'),
   },
-  transform: (row) => ({
+  transform: (row, ctx) => ({
     action: 'write',
     data: {
+      // **Events are the one table that can keep its v1 ids**, under
+      // `--preserve-event-ids`. Everything else is renumbered by auto-increment
+      // and remapped through the `IdMap`, which is the right default: an id is
+      // an internal handle and nothing outside the database should depend on
+      // its value.
+      //
+      // An event id is the exception because it has already escaped. It is in
+      // the URL of every invite and reminder v1 ever sent (`/events/<id>`), in
+      // the `URL:` property of every calendar entry those invites planted on
+      // members' phones, and — the one that cannot be shrugged off — inside the
+      // iCal `UID` that comes back on an RSVP reply. `parseEventUid` accepts
+      // v1's `dinnerbears-event-<id>@dinnerbears.com` precisely so those
+      // replies keep working, which means renumbering does not merely break a
+      // link: the reply resolves to whichever dinner now holds that id and
+      // files the RSVP against it.
+      //
+      // Sequential renumbering looks safe on a gapless table and is not. The
+      // production events table runs 1..89 with 36 rows, so ids agree only up
+      // to the first gap and silently diverge after it — which is worse than
+      // wholesale breakage, because the early ones keep working and suggest the
+      // rest do too.
+      //
+      // Writing the id makes the `IdMap` an identity map for events, so every
+      // RSVP, comment, rating and guest link still resolves through the same
+      // code path, and MySQL leaves AUTO_INCREMENT above the highest imported
+      // id on its own — there is nothing to reset by hand.
+      //
+      // Spreading `undefined` leaves the key absent rather than null, so Prisma
+      // falls through to `@default(autoincrement())` when the flag is off.
+      ...(ctx.preserveEventIds ? { id: Number(row['id']) } : {}),
+
       // Anchored to UTC rather than parsed loosely, so they round-trip through
       // `toDateString`/`toTimeString` unchanged. Parsing '2026-03-14' without
       // the explicit Z applies the host's offset, which moves the dinner to the
@@ -140,7 +171,7 @@ export const eventsPlan: TablePlan = {
       eventTime: toTimeColumn(String(row['event_time'])),
     },
   }),
-  note: 'After locations and users; before every RSVP, comment and rating.',
+  note: 'After locations and users; before every RSVP, comment and rating. Keeps v1 event ids.',
 };
 
 export const eventRsvpsPlan: TablePlan = {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ACCESS_TOKEN_COOKIE,
   accessTokenCookieOptions,
+  legacyCookieDomainsForHost,
   staleAccessTokenCookieVariants,
 } from './auth-cookie.util';
 
@@ -61,6 +62,71 @@ describe('access token cookie', () => {
       for (const variant of staleAccessTokenCookieVariants('example.com')) {
         expect(variant.path).toBe(accessTokenCookieOptions().path);
       }
+    });
+
+    // The multi-tenant case. A list is what the controllers now pass, because
+    // the domain to clear belongs to the visitor's community, not to this
+    // deployment.
+    it('accepts several legacy domains and clears a pair for each', () => {
+      const variants = staleAccessTokenCookieVariants([
+        'stage.dinnerbears.com',
+        'dinnerbears.com',
+      ]);
+
+      expect(variants).toHaveLength(6);
+      expect(variants.filter((v) => v.domain === 'stage.dinnerbears.com')).toHaveLength(2);
+      expect(variants.filter((v) => v.domain === 'dinnerbears.com')).toHaveLength(2);
+    });
+
+    it('does not emit the same domain twice', () => {
+      const variants = staleAccessTokenCookieVariants([
+        'dinnerbears.com',
+        'DinnerBears.com',
+        undefined,
+      ]);
+
+      expect(variants).toHaveLength(4);
+    });
+  });
+
+  /**
+   * Regression: a DinnerBears member's v1 cookie is scoped to
+   * `stage.dinnerbears.com`, while this deployment's BASE_DOMAIN is
+   * `communityeventsproject.com`. Clearing only BASE_DOMAIN left the real
+   * cookie in place, so the browser held two named `access_token`, sent both,
+   * and the dead v1 token won on age -- a correct password that never stuck.
+   */
+  describe('legacy domains for a host', () => {
+    it('returns the host and each parent down to the registrable domain', () => {
+      expect(legacyCookieDomainsForHost('stage.dinnerbears.com')).toEqual([
+        'stage.dinnerbears.com',
+        'dinnerbears.com',
+      ]);
+    });
+
+    it('returns the bare domain for an apex host', () => {
+      expect(legacyCookieDomainsForHost('dinnerbears.com')).toEqual(['dinnerbears.com']);
+    });
+
+    it('strips a leading www. and any port', () => {
+      expect(legacyCookieDomainsForHost('www.dinnerbears.com:8443')).toEqual([
+        'dinnerbears.com',
+      ]);
+    });
+
+    it('is case-insensitive', () => {
+      expect(legacyCookieDomainsForHost('Stage.DinnerBears.COM')).toEqual([
+        'stage.dinnerbears.com',
+        'dinnerbears.com',
+      ]);
+    });
+
+    // A browser accepts no Domain attribute for these, so there is nothing a
+    // stale domain-scoped cookie could have been set on.
+    it('returns nothing for a single-label host, an IP or no host', () => {
+      expect(legacyCookieDomainsForHost('localhost')).toEqual([]);
+      expect(legacyCookieDomainsForHost('192.168.2.241')).toEqual([]);
+      expect(legacyCookieDomainsForHost(undefined)).toEqual([]);
     });
   });
 });
