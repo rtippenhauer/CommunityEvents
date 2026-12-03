@@ -1217,3 +1217,19 @@ mentioned it.
   community name had to be legible at 160 pixels wide; it is drawn at about 96.
   Asking for the right size produces a mark that reads in the navigation bar
   rather than one tuned for space that was never there.
+
+## A graphic at the bottom of your emails
+
+**Site Settings → Images** has a new slot, **Email Footer**. Upload a wide
+banner and it is drawn across the bottom of every email your community sends —
+invitations, RSVP confirmations, reminders, password resets, the lot — just
+above the line carrying your name and tagline.
+
+Leave it empty and nothing changes: your emails keep exactly the footer they
+have now. There is no stock image behind it, on purpose. A default would mean
+every community that had not replaced it mailed out somebody else's artwork.
+
+**A wide banner works best, around 1200 pixels across.** It is sent at 600
+pixels wide and scales down on a phone. Mail clients will not load it until the
+reader allows images, so keep anything that has to be read out of the graphic —
+the text above it is what always arrives.

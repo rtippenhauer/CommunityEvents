@@ -4930,3 +4930,41 @@ the history stays on v1.
 reason — a hard bounce is a property of the address, not of whoever mailed it,
 and re-mailing a dead address from a new tenant is how a sending domain gets
 blocked.
+
+---
+
+### v2-55 — A graphic at the bottom of every email
+
+**Status:** Complete
+**Requested:** by Rob, 2026-12-02, while preparing the DinnerBears cutover.
+
+A community could brand its emails with a logo in the header band, its own
+palette and its tagline, but had nowhere to put a sign-off graphic. Adds a
+seventh brand image slot, `emailFooter` → `brand_email_footer_url`, rendered
+full-bleed at the card's 600px above the brand line.
+
+**Empty is the normal case and means no graphic**, so a community that uploads
+nothing keeps the footer it had. There is deliberately no compiled-in fallback:
+one would mail a stranger's artwork from every community that had not replaced
+it, which is the defect `brand_logo_url`'s DinnerBears fallback already caused
+once (v2-10).
+
+**The work was mostly an extraction.** The footer markup existed eight times —
+seven hand-copied copies across the event templates in `events.service` and one
+in `EmailService.wrapHtmlBody` — so adding a graphic meant eight near-identical
+edits or one shared helper. `common/utils/email-footer.util.ts` is that helper,
+pure and beside `emailPalette`, taking the resolved graphic rather than reading
+config, so the dispatcher cron cannot render one community's footer onto
+another's mail. The copies had already drifted: the invite template's brand line
+carries `margin:0 0 6px` where the rest carry `margin:0`, because only it has a
+second line beneath. That is now the helper's `note` argument.
+
+**The slot is not on the public `/config/branding` payload**, unlike the other
+six. No page renders it, so the admin screen reads it from site-settings rather
+than widening what every unauthenticated visitor is served.
+
+#### Stage check
+
+Upload a banner in Site Settings → Images, then trigger any email — an invite
+to yourself is enough. The graphic should sit across the bottom above the brand
+line, scale down on a phone, and leave a community with no upload unchanged.
