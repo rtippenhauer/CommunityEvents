@@ -4653,7 +4653,7 @@ in the history above with the rest of the completed work.
 
 | Item | What | Found |
 | --- | --- | --- |
-| `v2-71` | **Member-only profile photos are cached by Cloudflare and served to anybody.** Fixed in `main`; **live until the image deploys, then the edge cache needs purging** | after |
+| `v2-71` | ~~Member-only profile photos are cached by Cloudflare and served to anybody~~ — **deployed and the edge cache purged; done** | after |
 | `v2-56` | **Disabling Brevo does not disable Brevo** — the toggle stops the queue and nothing else. `sendNow` never reads `brevoEnabled`, so password resets, security alerts and verifications keep going out through a provider the operator switched off | before |
 | `v2-61` | **An uploaded file belongs to no community** — no tenant in the path, no guard on the public mounts, and the purge deletes rows only | after |
 | `v2-72` | A token can be issued that no route will ever accept | after |
@@ -4671,8 +4671,10 @@ in the history above with the rest of the completed work.
 | `v2-69` | Every community's Terms names the same legal entity | after |
 | `v2-68` | The releases screen shows all 33 releases at once | after |
 | `v2-70` | Documents and tooling still describe the pre-cutover world | after |
-| `v2-60` | ~~The root tenant's front door tells nobody the story~~ — **merged, awaiting deploy** | after |
+| `v2-60` | ~~The root tenant's front door tells nobody the story~~ — **deployed; done** | after |
 | `v2-73` | A community can give Claude an account of its own — **wanted, not a defect** | after |
+| `v2-74` | Both containers report `(unhealthy)` forever — cosmetic | after |
+| `v2-75` | The promote script tells you to deploy in a way that does nothing | after |
 
 Ordered by how much being wrong costs, not by number. "Found" says whether the
 item predates the cutover or came out of it.
@@ -5137,8 +5139,8 @@ are really going, and the dinner loses its headcount with no error anywhere.
 
 ### v2-60 — The root tenant's front door tells nobody the story
 
-**Status:** Merged to `main` 2026-12-05 (PR #74). **Not yet deployed** — the
-story and image stay invisible to visitors until the image ships.
+**Status:** **Done.** Merged to `main` 2026-12-05 (PR #74) and deployed the
+same day in commit `8d0ce48`.
 **Found:** by Rob, 2026-12-05, hours after the cutover. He had just rewritten
 the root tenant's Our Story and uploaded a story image, saw neither on
 communityeventsproject.com, and asked the right question: "Why is the image not
@@ -5520,10 +5522,10 @@ chain on stage requires either the swap above or an exemption in the
 
 ### v2-71 — Member-only profile photos are cached by Cloudflare and served to anybody
 
-**Status:** Fix merged to `main` 2026-12-05 (PR #75). **STILL LIVE on
-dinnerbears.com until the image deploys**, and the edge cache must be purged
-afterwards — the header stops new caching but evicts nothing already there.
-Not closed until both are done.
+**Status:** **Done.** Fix merged to `main` 2026-12-05 (PR #75) and deployed
+the same day in commit `8d0ce48` to stage and both production hosts. All 11
+production profile-photo URLs were purged at the edge and re-checked: each now
+answers `401` with `cf-cache-status: BYPASS`. Closed.
 **Found:** 2026-12-05, while inventorying orphaned uploads for `v2-61`. An
 unauthenticated `curl` of a profile photo returned `200 image/jpeg`.
 
@@ -5695,6 +5697,91 @@ community, so its Claude account had the run of it. The v2 reading of that is
 *the same capability, bounded by the tenant* — which is what the scoping
 extension already gives any correctly-scoped caller, and why the test that
 matters is a token from one community presented to another's host.
+
+---
+
+### v2-74 — Both containers report `(unhealthy)` for ever
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, during the `8d0ce48` deploy. **Cosmetic** — the
+containers are healthy, and nothing acts on the status: there is no `depends_on:
+condition: service_healthy`, no orchestrator restart policy keyed on it, and
+NGINX Proxy Manager routes by hostname rather than by health. The only cost is
+that `docker ps` has been lying since the first v2 image, which makes it
+useless for the one question it exists to answer.
+
+**The probe asks the wrong address.** `Dockerfile:68`:
+
+```
+CMD wget -qO- http://localhost:8080/nginx-health || exit 1
+```
+
+The endpoint itself is fine — `docker/nginx/nginx-combined.conf:50` returns a
+flat `200 healthy`. The mismatch is one layer below. The image is Alpine, where
+`localhost` resolves to `::1` first, and nginx is listening IPv4-only:
+`nginx-combined.conf:2` is a bare `listen 8080;` with no `listen [::]:8080;`
+beside it. So `wget` connects to `[::1]:8080`, gets nothing, and the probe has
+failed three times in a row on every container that has ever run this image.
+
+**Definition of done**
+
+- The probe names `127.0.0.1` rather than `localhost`. That is the whole fix,
+  and it is preferable to adding an IPv6 listener: a loopback health probe has
+  no reason to care which stack it crosses, and a second `listen` directive
+  would be a new surface added to make a diagnostic work.
+- Confirm `docker ps` shows `(healthy)` on stage before promoting, since that
+  is now the only thing that reads it.
+
+**Related:** `scripts/promote-v2-prod.sh` is the other half of the same lesson
+from this deploy — see `v2-75`. Both are cases of a deploy-time signal that
+reads as reassuring while meaning nothing.
+
+---
+
+### v2-75 — The promote script tells you to deploy in a way that does nothing
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, deploying `8d0ce48` to production. **This cost
+real time**, and the reason it did is the point: the advice looks like it
+worked. `docker pull` reports the new image, `docker restart` returns `0`, the
+container comes up, and it is running the old bytes.
+
+`scripts/promote-v2-prod.sh` closes with:
+
+```sh
+echo "    Production does not restart itself. Pull the new tag on Unraid:"
+echo "      docker pull $PROD_IMAGE && docker restart CommunityEvents-v2-Prod"
+```
+
+**`docker restart` cannot pick up a new image.** A container is bound to the
+image **ID** resolved when it was created, not to the tag. Re-pointing the tag
+leaves that binding alone, so restarting replays the same layers; the container
+must be recreated. On Unraid that means an **Apply** on the container's template
+in the GUI (or `docker rm` plus a recreate, which on Unraid means losing the
+template's own argument list unless it is dumped first). The health line the
+script prints next — `curl /api/v1/health` and compare `gitCommit` — is what
+eventually exposes it, but only to somebody who does not trust the step above
+it.
+
+**Definition of done**
+
+- The closing message says to recreate, not restart: Unraid GUI → the
+  container → **Apply**, which pulls and recreates in one action.
+- It keeps the `gitCommit` check, and says explicitly that the check is how you
+  know the recreate took — the one place in the deploy where a verification
+  step earns its line.
+- The same instruction is corrected wherever it has been copied. It is in
+  `docs/CUTOVER_RUNBOOK.md` twice: lines 64-65, as the way to correct a
+  `gitCommit` that reads wrong — the very check that is supposed to catch
+  this — and again at line 537 as **image rollback**, which is the worst
+  instance of it. Rolling back a bad deploy by retagging a known-good digest
+  and restarting leaves the bad image running, while the operator believes the
+  rollback is in. (`v2-70` covers the runbook's other post-cutover drift; this
+  line is a correctness fix, not drift, so it belongs here.)
+
+**Not an Unraid quirk.** Plain Docker behaves the same way, which is why the
+instruction has survived review: it is wrong everywhere, uniformly, and silent
+everywhere too.
 
 ---
 
