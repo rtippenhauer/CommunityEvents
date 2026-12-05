@@ -5175,6 +5175,7 @@ Three groups, in rough order of how much they matter:
 | `v2-70` | Documents and tooling still describe the pre-cutover world |
 | `v2-71` | **Member-only profile photos are cached by Cloudflare and served to anybody** — live, fix first |
 | `v2-72` | A token can be issued that no route will ever accept |
+| `v2-73` | A community can give Claude an account of its own — **wanted, not a defect** |
 
 ---
 
@@ -5618,3 +5619,60 @@ integration token is required."
 **Related:** the account's role is deliberately mutable — automation login flips
 it up to `admin` and back to browse role-gated pages — so any reconciliation
 must survive that flip rather than reading the role once at issue time.
+
+---
+
+### v2-73 — A community can give Claude an account of its own
+
+**Status:** Not started. **Wanted** (Rob, 2026-12-05): "I would like tenants to
+be able to create a claude account for their tenant only."
+
+**This is the answer to the question `v2-72` leaves open.** That item records
+that an `automation`-role account can be issued a token no route accepts. The
+reason not to simply delete the issuing path is this: a per-community Claude
+account is wanted, and once it exists those tokens have somewhere to go.
+
+**It also resolves a tension rather than weakening it.** Automation login is
+refused for non-root tenants in production, and the comment explains why:
+`CLAUDE_AUTOMATION_SECRET` is **one platform-wide value**, so accepting it on
+any community's host would be "the operator silently acting as someone inside
+their community". That objection is about a *platform* credential reaching
+*into* a community. It does not apply to a credential a community's own admin
+creates, holds and can revoke — that is the community deciding for itself, which
+is the opposite relationship.
+
+So the shape is already right: the token names its own tenant,
+`MuseTenantMiddleware` establishes the tenant from it, and `api_tokens` is a
+scoped model. What is missing is a role whose tokens verify, and routes that
+accept them.
+
+**Definition of done**
+
+- A community admin can create a Claude account on their own Automation
+  Accounts screen, issue a token, see the prefix, and revoke it. No operator
+  involvement, and nothing platform-wide.
+- **The token reaches that community and nothing else.** This is the whole
+  requirement. It must be impossible for a token issued by one community to
+  resolve anywhere but that community — proved by a spec that presents a
+  community's token to another community's host and asserts a 401, which is
+  the test that would have caught the `v2-72` class of mistake too.
+- **It must not be able to drive the Muse routes.** `verify`'s role check
+  exists for exactly that reason and should survive: Muse's integration and a
+  community's Claude account are different things that both happen to be
+  service accounts.
+- Decide what it *can* reach, explicitly and narrowly, rather than by
+  inheriting an existing guard. "Whatever an admin can do" is the easy answer
+  and the wrong one — an automation credential sitting in a config file should
+  not be able to delete the community.
+- **Its actions are attributable.** `audit_log` already records the actor;
+  a Claude account's writes must be distinguishable from a person's, or the
+  log stops answering "who changed this".
+- The platform-wide `CLAUDE_AUTOMATION_SECRET` path stays as it is — root
+  tenant only, stage only for anything else. This item does not relax it; it
+  makes it unnecessary for the case people actually want.
+
+**Open question for Rob.** Whether a community's Claude account is created by
+that community's admin alone, or whether the operator can offer it as a
+service. The first is simpler and is what the sentence above asks for; the
+second needs a consent record, because an operator-created account inside a
+customer's community is the thing the 2026-08-18 rule was written to prevent.
