@@ -1233,3 +1233,12 @@ every community that had not replaced it mailed out somebody else's artwork.
 pixels wide and scales down on a phone. Mail clients will not load it until the
 reader allows images, so keep anything that has to be read out of the graphic —
 the text above it is what always arrives.
+
+## Where your community runs
+
+The footer now carries a line crediting the platform: **your community's name,
+powered by www.communityeventsproject.com**, with a link. It sits just above the
+version number, in your own branding.
+
+Communities hosted on communityeventsproject.com itself do not see it — there is
+nothing to tell them.

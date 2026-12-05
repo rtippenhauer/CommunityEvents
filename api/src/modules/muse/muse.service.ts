@@ -14,6 +14,7 @@ import { EXCLUDE_SERVICE_ACCOUNTS } from '../../common/utils/service-account.uti
 import { EventStatus, InviteFlavor, UserRole, UserStatus } from '../../database/enums';
 import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
 import type { FacebookSyncDto } from '../facebook/dto/facebook-sync.dto';
+import { APP_VERSION, GIT_COMMIT } from '../../common/utils/build-info';
 
 /**
  * What the Muse routes do (v2-29). The contract is `docs/MUSE_API.md` and is
@@ -39,6 +40,16 @@ export interface MuseIdentity {
    * disagree this route reports it instead of agreeing with itself.
    */
   community: { id: number; slug: string; domain: string };
+  /**
+   * Which build answered (v2-58). Additive, like `community`.
+   *
+   * Muse runs on Glitch and cannot open the site it drives: stage is IP-locked
+   * to Rob's networks, and prod is a browser he is not sitting at. So this call
+   * is the only way it can report which version it is talking to -- which
+   * matters most in the case it exists for, somebody asking why Muse behaved
+   * differently after a deploy it could not see.
+   */
+  build: { version: string; gitCommit: string };
 }
 
 export interface MuseFacebookEvent {
@@ -97,6 +108,7 @@ export class MuseService {
       name: account.fullName,
       tokenExpiresAt: token?.expiresAt.toISOString() ?? null,
       community,
+      build: { version: APP_VERSION, gitCommit: GIT_COMMIT },
     };
   }
 

@@ -5083,3 +5083,49 @@ be rewritten. Add `resend` to the enum, backfill `gmail` → `resend`, drop
 Switch Brevo off with Resend configured, send anything, and confirm the Email
 Log row reads `resend`. Then confirm older rows that said `gmail` now also read
 `resend` rather than being left behind by the backfill.
+
+---
+
+### v2-58 — Credit the platform in the footer, and tell Muse which build answered
+
+**Status:** Complete (2026-12-04, shipped in the 2.0.0 cutover image `909dba5`)
+**Asked for:** by Rob, 2026-12-04, preparing the DinnerBears 2.0 announcement —
+"I think we do need to do a formal v2.0 initial release of DinnerBears 2.0
+powered by CommunityEventsProject.com."
+
+Two small things that both answer "where did this come from".
+
+**The footer credits the platform.** Above the version line, a community now
+shows `{brand} powered by www.communityeventsproject.com`, linked. The brand
+name comes from `BrandConfigService`, so it reads in the community's own words.
+
+**It hides itself on the platform's own domain.** `showPlatformCredit()`
+lower-cases the host and strips a leading `www.` or `stage.` before comparing,
+so `communityeventsproject.com`, `www.` and `stage.` variants all suppress it —
+there is no point telling CommunityEventsProject that it is powered by itself.
+Every other host shows it. Confirmed on stage 2026-12-04: present on
+`stage.tippenhauerworks.com`, absent on `stage.communityeventsproject.com`.
+
+**`/muse/me` reports the build.** `MuseIdentity` gained
+`build: { version, gitCommit }` beside the existing `tokenExpiresAt` and
+`community`. Muse runs on Glitch and cannot open the site, so before this there
+was no way for him to say which build answered him — and during the cutover
+that is exactly the question. Confirmed working by Glitch, 2026-12-04.
+
+**`common/utils/build-info.ts` is the one source.** `APP_VERSION` reads
+`package.json` once at module load and `GIT_COMMIT` reads the env var the image
+is stamped with. `HealthService` and `MuseService` both import it rather than
+each deriving their own, so the footer and Muse can never disagree.
+
+#### Notes
+
+`package.json` moved to **2.0.0** in the same image. It had tracked v1's version
+through the whole rewrite so the two deployments stayed comparable; v1 has since
+moved on to 1.6.4 independently, so 2.0.0 is above both. The displayed version
+comes from `api/package.json` by way of `/health` — the root and frontend copies
+are kept in step by hand.
+
+`LEGAL_ENTITY_NAME` is still deployment-wide, so the copyright line reads
+`Dinnerbear.Com LLC` under the new credit on every community. Correct for
+DinnerBears, wrong for everyone else, and already on the cutover's
+known-and-accepted list. Its own item eventually.

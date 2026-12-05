@@ -395,4 +395,22 @@
 
 .footer-copy { margin: 0; font-size: 0.75rem; color: rgba(255,255,255,0.3); }
 
+.footer-powered {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ce-on-chrome-muted);
+
+  // Tokens rather than the rgba() literals the lines around this one use: a
+  // community that recolours its chrome has to be able to recolour the text on
+  // it (CLAUDE.md, "never write a colour literal in a component"). The
+  // neighbours predate that rule and are left alone here -- changing them is a
+  // visual change to every tenant and does not belong in this item.
+  a {
+    color: var(--ce-accent-on-chrome);
+    text-decoration: none;
+
+    &:hover { text-decoration: underline; }
+  }
+}
+
 .footer-version { margin: 0; font-size: 0.65rem; color: rgba(255,255,255,0.2); }
