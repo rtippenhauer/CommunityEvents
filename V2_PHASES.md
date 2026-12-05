@@ -4975,6 +4975,10 @@ line, scale down on a phone, and leave a community with no upload unchanged.
 
 **Status:** Not started
 **Found:** by Rob, 2026-12-04, during the DinnerBears stage cutover.
+**Does not block the prod migration** (Rob, 2026-12-04) — the cutover is
+protected by `docs/CUTOVER_RUNBOOK.md` step 9b, which says to enable the
+provider explicitly and to prove a *queued* message sends rather than trusting
+the Setup check.
 
 The Setup check reported **"Passed — mail works both ways"** on
 `stage.dinnerbears.com` at the same moment an invitation to a new member sat in
