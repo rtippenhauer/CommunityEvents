@@ -4547,6 +4547,136 @@ who types a password gets "invalid credentials" today, which is the same dead
 end one step earlier. Out of scope unless it falls out cheaply — the email is
 what was asked for, and it reaches somebody who has already left the page.
 
+### v2-55 — A graphic at the bottom of every email
+
+**Status:** Complete
+**Requested:** by Rob, 2026-12-02, while preparing the DinnerBears cutover.
+
+A community could brand its emails with a logo in the header band, its own
+palette and its tagline, but had nowhere to put a sign-off graphic. Adds a
+seventh brand image slot, `emailFooter` → `brand_email_footer_url`, rendered
+full-bleed at the card's 600px above the brand line.
+
+**Empty is the normal case and means no graphic**, so a community that uploads
+nothing keeps the footer it had. There is deliberately no compiled-in fallback:
+one would mail a stranger's artwork from every community that had not replaced
+it, which is the defect `brand_logo_url`'s DinnerBears fallback already caused
+once (v2-10).
+
+**The work was mostly an extraction.** The footer markup existed eight times —
+seven hand-copied copies across the event templates in `events.service` and one
+in `EmailService.wrapHtmlBody` — so adding a graphic meant eight near-identical
+edits or one shared helper. `common/utils/email-footer.util.ts` is that helper,
+pure and beside `emailPalette`, taking the resolved graphic rather than reading
+config, so the dispatcher cron cannot render one community's footer onto
+another's mail. The copies had already drifted: the invite template's brand line
+carries `margin:0 0 6px` where the rest carry `margin:0`, because only it has a
+second line beneath. That is now the helper's `note` argument.
+
+**The slot is not on the public `/config/branding` payload**, unlike the other
+six. No page renders it, so the admin screen reads it from site-settings rather
+than widening what every unauthenticated visitor is served.
+
+#### Stage check
+
+Upload a banner in Site Settings → Images, then trigger any email — an invite
+to yourself is enough. The graphic should sit across the bottom above the brand
+line, scale down on a phone, and leave a community with no upload unchanged.
+
+### v2-58 — Credit the platform in the footer, and tell Muse which build answered
+
+**Status:** Complete (2026-12-04, shipped in the 2.0.0 cutover image `909dba5`)
+**Asked for:** by Rob, 2026-12-04, preparing the DinnerBears 2.0 announcement —
+"I think we do need to do a formal v2.0 initial release of DinnerBears 2.0
+powered by CommunityEventsProject.com."
+
+Two small things that both answer "where did this come from".
+
+**The footer credits the platform.** Above the version line, a community now
+shows `{brand} powered by www.communityeventsproject.com`, linked. The brand
+name comes from `BrandConfigService`, so it reads in the community's own words.
+
+**It hides itself on the platform's own domain.** `showPlatformCredit()`
+lower-cases the host and strips a leading `www.` or `stage.` before comparing,
+so `communityeventsproject.com`, `www.` and `stage.` variants all suppress it —
+there is no point telling CommunityEventsProject that it is powered by itself.
+Every other host shows it. Confirmed on stage 2026-12-04: present on
+`stage.tippenhauerworks.com`, absent on `stage.communityeventsproject.com`.
+
+**`/muse/me` reports the build.** `MuseIdentity` gained
+`build: { version, gitCommit }` beside the existing `tokenExpiresAt` and
+`community`. Muse runs on Glitch and cannot open the site, so before this there
+was no way for him to say which build answered him — and during the cutover
+that is exactly the question. Confirmed working by Glitch, 2026-12-04.
+
+**`common/utils/build-info.ts` is the one source.** `APP_VERSION` reads
+`package.json` once at module load and `GIT_COMMIT` reads the env var the image
+is stamped with. `HealthService` and `MuseService` both import it rather than
+each deriving their own, so the footer and Muse can never disagree.
+
+#### Notes
+
+`package.json` moved to **2.0.0** in the same image. It had tracked v1's version
+through the whole rewrite so the two deployments stayed comparable; v1 has since
+moved on to 1.6.4 independently, so 2.0.0 is above both. The displayed version
+comes from `api/package.json` by way of `/health` — the root and frontend copies
+are kept in step by hand.
+
+`LEGAL_ENTITY_NAME` is still deployment-wide, so the copyright line reads
+`Dinnerbear.Com LLC` under the new credit on every community. Correct for
+DinnerBears, wrong for everyone else, and already on the cutover's
+known-and-accepted list. Its own item eventually.
+
+# Post-migration backlog
+
+Everything known-broken as of the DinnerBears production cutover
+(2026-12-05), gathered here as one phase rather than scattered through the
+history above. **None of it blocked the migration** — that call was made
+deliberately for each item, mostly on the night of 2026-12-04 — and none of it
+is a parity regression unless the entry says so.
+
+Items keep the numbers they were first given; nothing is renumbered, so a
+commit, branch or tag naming `v2-56` still means this `v2-56`. Where an item
+was found before the cutover its write-up has been moved here from its
+original position in the history.
+
+**Migration-only items have been dropped** (Rob, 2026-12-05): anything whose
+window closed when the production import ran is not a backlog item. `v2-53`
+(pre-cutover invite entries duplicating rather than updating — a one-time
+population, and the 2.0 note already tells members to delete the old one),
+`v2-54` (the email log not surviving the import — its own text said the
+decision had a one-shot window), and the `CUTOVER_RUNBOOK.md` corrections
+under `v2-70` went this way.
+
+**v2-55 and v2-58 are not here** because they are done and shipped; they stay
+in the history above with the rest of the completed work.
+
+| Item | What | Found |
+| --- | --- | --- |
+| `v2-71` | **Member-only profile photos are cached by Cloudflare and served to anybody.** Fixed in `main`; **live until the image deploys, then the edge cache needs purging** | after |
+| `v2-56` | **Disabling Brevo does not disable Brevo** — the toggle stops the queue and nothing else. `sendNow` never reads `brevoEnabled`, so password resets, security alerts and verifications keep going out through a provider the operator switched off | before |
+| `v2-61` | **An uploaded file belongs to no community** — no tenant in the path, no guard on the public mounts, and the purge deletes rows only | after |
+| `v2-72` | A token can be issued that no route will ever accept | after |
+| `v2-59` | A single +1 stops Muse removing anybody from a Facebook event | after |
+| `v2-63` | A blocked email can never be retried | after |
+| `v2-64` | An invitation cannot be re-sent | after |
+| `v2-65` | Entering a provider's credentials does not turn the provider on | after |
+| `v2-62` | Calendar entries are stamped five hours early | after |
+| `v2-52` | Enabling push can report success and subscribe nothing | before |
+| `v2-50` | Move and cancel the calendar entry an invite already created | before |
+| `v2-51` | A guest who wants to join has nowhere to go | before |
+| `v2-57` | The email log calls Resend "gmail" | before |
+| `v2-66` | Every community's app installs as "CommunityEvents" | after |
+| `v2-67` | The push error names a setting that does not exist | after |
+| `v2-69` | Every community's Terms names the same legal entity | after |
+| `v2-68` | The releases screen shows all 33 releases at once | after |
+| `v2-70` | Documents and tooling still describe the pre-cutover world | after |
+| `v2-60` | ~~The root tenant's front door tells nobody the story~~ — **merged, awaiting deploy** | after |
+| `v2-73` | A community can give Claude an account of its own — **wanted, not a defect** | after |
+
+Ordered by how much being wrong costs, not by number. "Found" says whether the
+item predates the cutover or came out of it.
+
 ---
 
 ### v2-50 — Move and cancel the calendar entry an invite already created
@@ -4690,6 +4820,8 @@ e2e, asserted per recipient group (RSVP holders, auto-invited non-responders):
 Publish a dinner to yourself, move it a day — the entry should move in Google
 Calendar. Then cancel it — the entry should disappear or show as cancelled.
 
+---
+
 ### v2-51 — A guest who wants to join has nowhere to go
 
 **Status:** Not started
@@ -4768,6 +4900,8 @@ an admin touching anything; the invite they redeem carries the event; the
 resulting member holds their own RSVP for that dinner; `event_guest_links`
 records which user the link produced; and the attendee list counts them once.
 
+---
+
 ### v2-52 — Enabling push can report success and subscribe nothing
 
 **Status:** Not started
@@ -4832,44 +4966,6 @@ stage deployments, where it should be `application/manifest+json`. iOS accepted
 it, so this is not the cause of anything above, but it is a one-line nginx fix
 and the wrong type is the kind of thing a future browser version stops
 tolerating.
-
----
-
-### v2-55 — A graphic at the bottom of every email
-
-**Status:** Complete
-**Requested:** by Rob, 2026-12-02, while preparing the DinnerBears cutover.
-
-A community could brand its emails with a logo in the header band, its own
-palette and its tagline, but had nowhere to put a sign-off graphic. Adds a
-seventh brand image slot, `emailFooter` → `brand_email_footer_url`, rendered
-full-bleed at the card's 600px above the brand line.
-
-**Empty is the normal case and means no graphic**, so a community that uploads
-nothing keeps the footer it had. There is deliberately no compiled-in fallback:
-one would mail a stranger's artwork from every community that had not replaced
-it, which is the defect `brand_logo_url`'s DinnerBears fallback already caused
-once (v2-10).
-
-**The work was mostly an extraction.** The footer markup existed eight times —
-seven hand-copied copies across the event templates in `events.service` and one
-in `EmailService.wrapHtmlBody` — so adding a graphic meant eight near-identical
-edits or one shared helper. `common/utils/email-footer.util.ts` is that helper,
-pure and beside `emailPalette`, taking the resolved graphic rather than reading
-config, so the dispatcher cron cannot render one community's footer onto
-another's mail. The copies had already drifted: the invite template's brand line
-carries `margin:0 0 6px` where the rest carry `margin:0`, because only it has a
-second line beneath. That is now the helper's `note` argument.
-
-**The slot is not on the public `/config/branding` payload**, unlike the other
-six. No page renders it, so the admin screen reads it from site-settings rather
-than widening what every unauthenticated visitor is served.
-
-#### Stage check
-
-Upload a banner in Site Settings → Images, then trigger any email — an invite
-to yourself is enough. The graphic should sit across the bottom above the brand
-line, scale down on a phone, and leave a community with no upload unchanged.
 
 ---
 
@@ -4988,52 +5084,6 @@ Log row reads `resend`. Then confirm older rows that said `gmail` now also read
 
 ---
 
-### v2-58 — Credit the platform in the footer, and tell Muse which build answered
-
-**Status:** Complete (2026-12-04, shipped in the 2.0.0 cutover image `909dba5`)
-**Asked for:** by Rob, 2026-12-04, preparing the DinnerBears 2.0 announcement —
-"I think we do need to do a formal v2.0 initial release of DinnerBears 2.0
-powered by CommunityEventsProject.com."
-
-Two small things that both answer "where did this come from".
-
-**The footer credits the platform.** Above the version line, a community now
-shows `{brand} powered by www.communityeventsproject.com`, linked. The brand
-name comes from `BrandConfigService`, so it reads in the community's own words.
-
-**It hides itself on the platform's own domain.** `showPlatformCredit()`
-lower-cases the host and strips a leading `www.` or `stage.` before comparing,
-so `communityeventsproject.com`, `www.` and `stage.` variants all suppress it —
-there is no point telling CommunityEventsProject that it is powered by itself.
-Every other host shows it. Confirmed on stage 2026-12-04: present on
-`stage.tippenhauerworks.com`, absent on `stage.communityeventsproject.com`.
-
-**`/muse/me` reports the build.** `MuseIdentity` gained
-`build: { version, gitCommit }` beside the existing `tokenExpiresAt` and
-`community`. Muse runs on Glitch and cannot open the site, so before this there
-was no way for him to say which build answered him — and during the cutover
-that is exactly the question. Confirmed working by Glitch, 2026-12-04.
-
-**`common/utils/build-info.ts` is the one source.** `APP_VERSION` reads
-`package.json` once at module load and `GIT_COMMIT` reads the env var the image
-is stamped with. `HealthService` and `MuseService` both import it rather than
-each deriving their own, so the footer and Muse can never disagree.
-
-#### Notes
-
-`package.json` moved to **2.0.0** in the same image. It had tracked v1's version
-through the whole rewrite so the two deployments stayed comparable; v1 has since
-moved on to 1.6.4 independently, so 2.0.0 is above both. The displayed version
-comes from `api/package.json` by way of `/health` — the root and frontend copies
-are kept in step by hand.
-
-`LEGAL_ENTITY_NAME` is still deployment-wide, so the copyright line reads
-`Dinnerbear.Com LLC` under the new credit on every community. Correct for
-DinnerBears, wrong for everyone else, and already on the cutover's
-known-and-accepted list. Its own item eventually.
-
----
-
 ### v2-59 — A single +1 stops Muse removing anybody from a Facebook event
 
 **Status:** Not started
@@ -5127,55 +5177,6 @@ the problem being fixed. Generalising editable pages beyond this one band is
 REQ-CMS-01.2/.4, and Rob has already said he wants the same treatment for
 tippenhauerworks.com and future app pages, so the band being shared is the
 down payment on that rather than a workaround for it.
-
----
-
-# Post-migration backlog
-
-Everything known-broken as of the DinnerBears production cutover
-(2026-12-05), in one place. **None of it blocked the migration** — that call
-was made deliberately for each item, mostly on the night of 2026-12-04 — and
-none of it is a parity regression unless the entry says so.
-
-**Migration-only items have been dropped** (Rob, 2026-12-05): anything whose
-window closed when the production import ran is not a backlog item. `v2-53`
-(pre-cutover invite entries duplicating rather than updating — a one-time
-population, and the 2.0 note already tells members to delete the old one),
-`v2-54` (the email log not surviving the import — its own text said the
-decision had a one-shot window), and the `CUTOVER_RUNBOOK.md` corrections
-under `v2-70` went this way.
-
-Three groups, in rough order of how much they matter:
-
-**Found before the cutover, already written up above**
-
-| Item | What |
-| --- | --- |
-| `v2-50` | Move and cancel the calendar entry an invite already created |
-| `v2-51` | A guest who wants to join has nowhere to go |
-| `v2-52` | Enabling push can report success and subscribe nothing |
-| `v2-56` | Disabling Brevo does not disable Brevo — **the toggle stops the queue and nothing else**; `sendNow` never reads `brevoEnabled`, so password resets, security alerts and verifications keep going out through a provider the operator switched off |
-| `v2-57` | The email log calls Resend "gmail" |
-
-**Found during or after the cutover**
-
-| Item | What |
-| --- | --- |
-| `v2-59` | A single +1 stops Muse removing anybody from a Facebook event |
-| `v2-60` | The root tenant's front door tells nobody the story |
-| `v2-61` | **An uploaded file belongs to no community** — security |
-| `v2-62` | Calendar entries are stamped five hours early |
-| `v2-63` | A blocked email can never be retried |
-| `v2-64` | An invitation cannot be re-sent |
-| `v2-65` | Entering a provider's credentials does not turn the provider on |
-| `v2-66` | Every community's app installs as "CommunityEvents" |
-| `v2-67` | The push error names a setting that does not exist |
-| `v2-68` | The releases screen shows all 33 releases at once |
-| `v2-69` | Every community's Terms names the same legal entity |
-| `v2-70` | Documents and tooling still describe the pre-cutover world |
-| `v2-71` | **Member-only profile photos are cached by Cloudflare and served to anybody** — live, fix first |
-| `v2-72` | A token can be issued that no route will ever accept |
-| `v2-73` | A community can give Claude an account of its own — **wanted, not a defect** |
 
 ---
 
@@ -5516,18 +5517,6 @@ chain on stage requires either the swap above or an exemption in the
 
 ---
 
-### Also deferred, not yet an item
-
-- **The email footer banner may read better as a header** (Rob, 2026-12-05,
-  on first seeing it in a real message). `v2-55` shipped it at the bottom; the
-  question is placement, not mechanism.
-- **The root tenant still wears DinnerBears' tagline.** `brand_tagline` on
-  tenant 1 is "Good food. Great company.", publicly visible in the landing
-  page footer. This is a settings change rather than code, left for Rob to
-  word.
-
----
-
 ### v2-71 — Member-only profile photos are cached by Cloudflare and served to anybody
 
 **Status:** Not started. **Live on dinnerbears.com as of 2026-12-05** — the
@@ -5703,3 +5692,15 @@ community, so its Claude account had the run of it. The v2 reading of that is
 *the same capability, bounded by the tenant* — which is what the scoping
 extension already gives any correctly-scoped caller, and why the test that
 matters is a token from one community presented to another's host.
+
+---
+
+### Also deferred, not yet an item
+
+- **The email footer banner may read better as a header** (Rob, 2026-12-05,
+  on first seeing it in a real message). `v2-55` shipped it at the bottom; the
+  question is placement, not mechanism.
+- **The root tenant still wears DinnerBears' tagline.** `brand_tagline` on
+  tenant 1 is "Good food. Great company.", publicly visible in the landing
+  page footer. This is a settings change rather than code, left for Rob to
+  word.
