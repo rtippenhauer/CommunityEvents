@@ -4968,3 +4968,114 @@ than widening what every unauthenticated visitor is served.
 Upload a banner in Site Settings → Images, then trigger any email — an invite
 to yourself is enough. The graphic should sit across the bottom above the brand
 line, scale down on a phone, and leave a community with no upload unchanged.
+
+---
+
+### v2-56 — Disabling Brevo does not disable Brevo
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-04, during the DinnerBears stage cutover.
+
+The Setup check reported **"Passed — mail works both ways"** on
+`stage.dinnerbears.com` at the same moment an invitation to a new member sat in
+the email log at `blocked`. Both were true, and that is the defect: the one
+feature built to answer *"can this community send mail?"* answered yes when the
+answer was no.
+
+**The two paths gate on different things.** An immediate send —
+`EmailService.sendNowOrThrow` → `sendBranded` → `brevo.send` — checks
+`sendingIsBlocked` and `BrevoService.isConfigured()`, which is the API key plus
+the From address. It never reads `brevoEnabled`. The dispatcher, which carries
+everything queued, requires `providerConfig.brevoEnabled` as well. The self-test
+takes the immediate path deliberately (`mail-selftest.service.ts` gates on
+`isConfigured()` so a refused credential surfaces as a finding rather than as a
+message queued and forgotten), so it cannot see the flag that stops the queue.
+
+**This is the import's normal landing state, not an exotic one.** The import
+forces `brevoEnabled: false` with the credentials withheld, and entering a key
+on Admin → Email does not flip the toggle. So every imported community is in
+exactly this configuration until somebody notices, and the check actively
+reassures them while they are.
+
+**The same gap has a second, worse face, found the same night.** Rob switched
+Brevo **off** and Resend on, then registered two accounts. The invitation went
+through the dispatcher, honoured the flag, and sent via Resend. Both
+verification emails went via **Brevo**, which was switched off, and the email
+log says so.
+
+`EmailService.sendNow` — password resets, password-changed notices, security
+alerts, email verification, and several event mails — calls `sendBranded` →
+`brevo.send()` and consults only `sendingIsBlocked` and, inside BrevoService,
+`isConfigured()`. It never reads `brevoEnabled`. So the toggle stops the queue
+and nothing else.
+
+That is not only a misleading check, it is a control that does not control. An
+operator disabling Brevo because a key leaked, or because the account is over
+budget, keeps sending through it — and the one screen they would look at to
+confirm reports `brevo` beside each message while displaying the provider as
+off. **The fix therefore has to reach `sendNow`, not only the self-test.**
+Deciding what "off" should mean for a password reset is the real question: most
+likely fall through to Resend as the dispatcher does, and fail loudly if neither
+provider is permitted, rather than silently using the disabled one.
+
+**Rob is happy with either fix, and both are small** (2026-12-04): have the
+check assert `brevoEnabled` as well as `isConfigured()`, or reword it so it
+claims only what it proves. The first is better — a green check that means less
+than it says is worse than no check at all. Doing both is better still: assert
+the flag, and have the failure message name the toggle rather than the
+credentials, since that is the cause it will now be catching.
+
+**Deferred until after the DinnerBears cutover** at Rob's call. The cutover
+risk is covered by `docs/CUTOVER_RUNBOOK.md` step 9b, which now says to enable
+the provider explicitly and to prove a *queued* message sends rather than
+trusting the check.
+
+#### Stage check
+
+On a community with a Brevo key and From address set, switch the provider off.
+The Setup check must now fail, and say so in terms of the toggle. Switch it back
+on, re-run, and confirm it passes — then send an invite and watch the queue row
+reach `sent`, which is the thing the check is standing in for.
+
+---
+
+### v2-57 — The email log calls Resend "gmail"
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-04, while testing Resend overflow on the DinnerBears
+stage cutover. **Explicitly not a blocker for the prod migration** (Rob,
+2026-12-04).
+
+With Brevo switched off, an invitation went out through Resend and the admin
+Email Log recorded its provider as **`gmail`**. The send itself is correct and
+`resend_sent_today` increments properly; only the label is wrong.
+
+`EmailDispatcherService.sendOne` writes it outright:
+
+```ts
+await this.resend.send({ ... });
+patch.provider = EmailProvider.GMAIL;
+providerConfig.resendSentToday += 1;
+```
+
+because `enum email_queue_provider` still holds only `brevo` and `gmail`. v1's
+migration `1749000019000-ReplaceGmailWithResend` swapped the *service* and left
+the enum value alone, and v2 inherited it — so every Resend send ever made, in
+both versions, is filed under a provider neither codebase has.
+
+**Worth fixing for when it is read.** The Email Log is the screen an operator
+opens during a mail problem, and it currently names a provider that does not
+exist here — sending whoever is debugging at 1am hunting for Gmail SMTP
+settings that were deleted a year ago.
+
+**It is a data-moving migration**, so it needs hand-testing against a populated
+database: the e2e harness only ever builds an empty one, and existing rows must
+be rewritten. Add `resend` to the enum, backfill `gmail` → `resend`, drop
+`gmail`, then change the one line above. `docs/DATABASE_SCHEMA.md` and
+[[hand-testing-data-migrations]] cover the scratch-database procedure.
+
+#### Stage check
+
+Switch Brevo off with Resend configured, send anything, and confirm the Email
+Log row reads `resend`. Then confirm older rows that said `gmail` now also read
+`resend` rather than being left behind by the backfill.
