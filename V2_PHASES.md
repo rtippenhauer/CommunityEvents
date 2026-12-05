@@ -4675,6 +4675,7 @@ in the history above with the rest of the completed work.
 | `v2-73` | A community can give Claude an account of its own — **wanted, not a defect** | after |
 | `v2-74` | Both containers report `(unhealthy)` forever — cosmetic | after |
 | `v2-75` | The promote script tells you to deploy in a way that does nothing | after |
+| `v2-76` | A self-test keeps passing after the provider that passed it is switched off | after |
 
 Ordered by how much being wrong costs, not by number. "Found" says whether the
 item predates the cutover or came out of it.
@@ -5040,6 +5041,10 @@ On a community with a Brevo key and From address set, switch the provider off.
 The Setup check must now fail, and say so in terms of the toggle. Switch it back
 on, re-run, and confirm it passes — then send an invite and watch the queue row
 reach `sent`, which is the thing the check is standing in for.
+
+**Stage tenant 44 will still read `passed` from before the fix**, earned
+through Brevo while Brevo was switched off — see `v2-76`. Re-run the check
+there so the recorded pass describes the provider that now sends.
 
 **On a community that falls through to Resend, expect `sent` and not
 `delivered`.** Stage tenant 44 is exactly that shape — Brevo off with a key,
@@ -5825,3 +5830,55 @@ everywhere too.
   tenant 1 is "Good food. Great company.", publicly visible in the landing
   page footer. This is a settings change rather than code, left for Rob to
   word.
+---
+
+### v2-76 — A self-test keeps passing after the provider that passed it is switched off
+
+**Status:** Not started
+**Found:** by Claude, 2026-12-05, while confirming with Rob that
+`brevo_enabled = 0` on stage tenant 44 was deliberate — he had turned Brevo off
+to test Resend overflow. Related to `v2-56`, which is what makes the stale pass
+consequential, and `v2-48`, which owns the self-test.
+
+`AdminController`'s email-config save resets the self-test, but only in the
+`keyChanged` branch:
+
+```ts
+const keyChanged = body.brevoApiKey !== undefined && body.brevoApiKey !== config.brevoApiKey;
+...
+if (keyChanged) {
+  // **A passing self-test against a replaced key is a lie** (v2-48).
+  await this.selfTest.resetForKeyChange();
+```
+
+**The same reasoning applies to the toggles and nothing acts on it.** A pass
+recorded against a provider that is now switched off is a lie by the identical
+argument: it attests to a chain — credentials, sender verification, templates,
+delivery, reply — that the next send will not use. Stage tenant 44 is the
+worked example. It reads `selftest_state = passed`, `selftest_provider = brevo`,
+passed 2026-12-05 00:15, with `brevo_enabled = 0` since 2026-12-03. Post-`v2-56`
+its mail goes out through Resend, a path that recorded pass has never exercised.
+
+**The rule is not "reset on any toggle change".** Turning overflow *on* does not
+invalidate a Brevo pass — Brevo is still primary and still what sends. What
+invalidates it is the passing provider no longer being the provider that would
+be used, which `v2-56` made directly expressible:
+
+```ts
+const provider = await this.emailService.resolveImmediateProvider();
+if (updated.selftestProvider && provider !== updated.selftestProvider) { ... }
+```
+
+**Definition of done.** A toggle change that re-points sending away from the
+provider that earned the pass resets the state to `never_run`, in the same place
+and for the same stated reason as the key-change branch. `resetForKeyChange` is
+then named for only half of what it does and should say "chain changed" instead.
+`EmailService` is not currently injected into the branch of `AdminController`
+that would need it — check before assuming this is a five-line change.
+
+#### Stage check
+
+On a community with a Brevo key, passed self-test and overflow configured:
+switch Brevo off and confirm the state drops to `never_run` rather than
+continuing to claim a pass. Then switch overflow on with Brevo still on and
+confirm the pass is **kept**, since nothing about what sends has changed.
