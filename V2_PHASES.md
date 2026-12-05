@@ -5923,6 +5923,22 @@ switched to Resend, that is its current state.
 Pre-existing — the dispatcher has always been able to send via Resend — and
 `v2-56` widens the exposure by letting the immediate path reach Resend too.
 
+**There is nothing to port: v1 never built it either.** `../DinnerBears`
+has the same single `@Post('brevo')` route and the same
+`ResendService.send(): Promise<void>` discarding the response. Resend went in
+as a send-only overflow at the Gmail swap and the feedback half was never
+written, in either version. This is greenfield work, not a transcription.
+
+**The belief was load-bearing, which is why it survived.** Two `///` comments
+in `schema.prisma` stated it as a property of the providers — "Only Brevo
+reports deliverability" and "Resend reports nothing" — and the second was the
+stated justification for `delivered` being an optional waypoint rather than a
+required step in the self-test chain. Both corrected 2026-12-05. **The design
+decision itself stands and should survive this item**: the reply is the only
+leg that proves all five, so requiring `delivered` would tie the test to
+whichever providers happen to be integrated. It was right for a reason nobody
+had written down, and defended with one that was false.
+
 **Definition of done.** `ResendService.send` returns the response `id` and
 `sendBranded` stores it; a `@Post('resend')` route verifies the Svix headers
 against a per-endpoint signing secret and maps the delivery, bounce, complaint
