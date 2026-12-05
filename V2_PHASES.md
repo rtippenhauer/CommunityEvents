@@ -5485,10 +5485,31 @@ legal documents naming somebody else's entity.
 
 Small, but each one misleads somebody doing something consequential:
 
-- `CLAUDE.md` and the `/stage` skill still say stage is
-  `stage.communityeventsproject.com`. It is `demo.` as of 2026-12-05 — renamed
-  to stop NPM's `$lan_only` map matching it, which was what broke every image
-  in stage mail.
+**Corrected 2026-12-05:** this item originally claimed `CLAUDE.md` and the
+`/stage` skill were stale because stage had been renamed to `demo.`. They are
+not, and the rename was temporary.
+
+Rob switched the stage deployment's DinnerBears tenant from
+`stage.dinnerbears.com` to `demo.dinnerbears.com` **to test images in email**,
+then flipped it back. The reason it works is the reason it cannot stay: NPM's
+`$lan_only` map matches any host containing `stage.` and returns 444 to
+anything not from home, the office, WireGuard or Cloudflare-with-a-home-client.
+Brevo mirrors email images from its own servers at send time, so on a `stage.`
+host that fetch is refused and every image in the mail renders broken. A host
+without `stage.` in it is reachable publicly — which is exactly what the lock
+exists to prevent, so it is a deliberate temporary swap, not a fix.
+
+**Stage is LAN-only again as of 2026-12-05, which is the intended state.** The
+cost is that email images cannot be verified on stage without repeating the
+swap. The root tenant was never renamed: `communityevents_stage` holds
+`stage.communityeventsproject.com` for it, confirmed against the database. A
+404 from `demo.communityeventsproject.com` is the correct answer for a host no
+tenant claims, not a broken `domain` row.
+
+**This is worth a real item rather than a note.** Proving a community's mail
+chain on stage requires either the swap above or an exemption in the
+`$lan_only` map, and `v2-48`'s self-test is the feature that most needs it.
+
 - `/v2-done` step 2 instructs an edit to CLAUDE.md sections that no longer
   exist ("Completed v2 Items", "Current v2 Work Item", "V2 Rewrite Status"),
   so the command cannot be followed as written and was skipped on 2026-12-05.
