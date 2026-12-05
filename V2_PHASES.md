@@ -5129,3 +5129,54 @@ are kept in step by hand.
 `Dinnerbear.Com LLC` under the new credit on every community. Correct for
 DinnerBears, wrong for everyone else, and already on the cutover's
 known-and-accepted list. Its own item eventually.
+
+---
+
+### v2-59 — A single +1 stops Muse removing anybody from a Facebook event
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, within an hour of the DinnerBears cutover. Muse
+added him to the Winterfest event (87) to prove the sync wrote through, then
+could not take him off again. He read it correctly on sight: "if there's a +1
+Muse can't remove someone from the list. It showed a mismatch on the counts."
+
+**The guard is right and its arithmetic is wrong.**
+`facebook-sync.service.ts` refuses to remove anybody from a list it believes it
+only partially received, which is correct — a dropped page of guests must never
+silently delete the people it failed to see. It decides completeness like this:
+
+```ts
+const complete =
+  entry.going_count === undefined || entry.going_count === entry.guests.length;
+```
+
+**`going_count` counts heads; `guests.length` counts accounts.** A member
+bringing one guest is 2 in Facebook's going count and 1 entry in the payload,
+carrying `plus_ones: 1`. So on any event where a single person has a +1 the two
+numbers can never agree, `complete` is false on every sync forever, and
+`clearSourceForMissing` is never reached. The feature does not error — it
+reports a warning nobody is required to read and quietly stops removing people.
+
+**Event 87 is the worked example.** `last_going_count` 5, the site counting 4
+going (three members plus Jason Foltz as somebody's +1), and one
+`facebook_sync` RSVP carrying `facebook_guest_count: 1`. That single guest is
+the whole discrepancy, and it was enough to disable removal for the event.
+
+**Definition of done**
+
+- Compare like with like: `going_count` against `guests.length` plus the sum of
+  `plus_ones` across the payload, so a complete list with guests reads as
+  complete. Keep the guard itself — only the right-hand side changes.
+- Decide this at ONE place. The count arrives from Muse and is interpreted
+  here; a second interpretation elsewhere is how the two drift apart again.
+- A spec with a payload of three accounts where one carries `plus_ones: 1` and
+  `going_count: 4`, asserting that `complete` is true and a missing account is
+  removed. The regression this fixes is invisible without it, because nothing
+  throws.
+- The warning text should say which number it compared and what it got.
+  "going_count didn't match the guests sent" is true but does not tell an
+  operator that a +1 caused it, which is why this took a cutover to find.
+
+**Not to be fixed by dropping the guard.** Rule 12 exists because a partial
+read that removes everyone is worse than a stale list: the people it deletes
+are really going, and the dinner loses its headcount with no error anywhere.
