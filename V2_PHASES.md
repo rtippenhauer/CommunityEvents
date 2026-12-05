@@ -5174,6 +5174,7 @@ Three groups, in rough order of how much they matter:
 | `v2-69` | Every community's Terms names the same legal entity |
 | `v2-70` | Documents and tooling still describe the pre-cutover world |
 | `v2-71` | **Member-only profile photos are cached by Cloudflare and served to anybody** — live, fix first |
+| `v2-72` | A token can be issued that no route will ever accept |
 
 ---
 
@@ -5563,3 +5564,57 @@ community. This one is narrower and worse: a category the code *does* protect
 is unprotected in production anyway. Fixing `v2-61` by moving everything behind
 a guard does not fix this — a guarded response with a public cache header is
 still public.
+
+---
+
+### v2-72 — A token can be issued that no route will ever accept
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, after issuing a token on Admin → Automation
+Accounts for the Claude automation account imported from v1. The screen
+reported it connected, correctly — the token is real, stored, unrevoked and
+good until 2027-02-03. It authenticates nothing.
+
+**Issuing and verifying disagree about what an integration account is.**
+
+```ts
+// integrations.service.ts — requireIntegrationAccount
+account.role !== UserRole.MUSE && account.role !== UserRole.AUTOMATION
+    -> "That account is not an integration account."
+
+// api-token.service.ts — verify
+if (row.user.role !== UserRole.MUSE) return null;
+```
+
+An `automation`-role service account passes the first and fails the second, so
+a token issued to it is refused on every route that accepts one — and the only
+routes that accept one are `muse/{*splat}`, the single place
+`MuseTenantMiddleware` is mounted.
+
+**Neither half is wrong on its own, which is why this survived.** `verify`'s
+restriction is deliberate and commented: Claude's automation account is a
+service account too, and must not be able to drive the Muse endpoints. The
+issuing check is the looser, older idea of "an integration account". The defect
+is that nothing reconciles them, so the admin UI offers a credential the API
+cannot honour, and the operator finds out by a 401 that says only "A valid
+integration token is required."
+
+**Definition of done**
+
+- One answer to "may this account hold an integration token", used by both
+  sides. If `muse` is the only role a token can authenticate as, then it is the
+  only role a token may be issued to, and the screen should refuse — saying
+  why — rather than minting one.
+- If `automation`-role tokens are meant to be useful, they need a route that
+  accepts them; that is a larger decision and should be made explicitly rather
+  than implied by an issuing check.
+- The 401 should distinguish "no such token" from "this token's account cannot
+  use this route". The present message sends an operator to check the token,
+  which is the one thing that is fine.
+- A spec asserting that whatever `requireIntegrationAccount` permits,
+  `verify` accepts. The two live in different modules and nothing today
+  connects them.
+
+**Related:** the account's role is deliberately mutable — automation login flips
+it up to `admin` and back to browse role-gated pages — so any reconciliation
+must survive that flip rather than reading the role once at issue time.
