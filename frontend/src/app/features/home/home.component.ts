@@ -12,6 +12,8 @@ import { AppConfigService } from '../../core/services/app-config.service';
 import { BrandConfigService } from '../../core/services/brand-config.service';
 import { normalizeNbsp } from '../../shared/utils/normalize-nbsp';
 import { EventCardComponent } from '../../shared/components/event-card/event-card.component';
+import { StorySectionComponent } from '../../shared/components/story-section/story-section.component';
+import { hasContent } from '../../shared/utils/has-content';
 
 interface PublicStats {
   memberCount: number;
@@ -28,6 +30,7 @@ interface PublicStats {
     MatIconModule,
     MatProgressSpinnerModule,
     EventCardComponent,
+    StorySectionComponent,
   ],
   template: `
     <!-- Hero -->
@@ -69,7 +72,9 @@ interface PublicStats {
         } @else if (events().length === 0) {
           <div class="no-events">
             <mat-icon>event_busy</mat-icon>
-            <p>No upcoming {{ brandConfig.dinnerPluralLower() }} right now.<br />Check back soon!</p>
+            <p>
+              No upcoming {{ brandConfig.dinnerPluralLower() }} right now.<br />Check back soon!
+            </p>
           </div>
         } @else {
           <h3 class="upcoming-label">Upcoming {{ brandConfig.dinnerPlural() }}</h3>
@@ -111,35 +116,12 @@ interface PublicStats {
       </section>
     }
 
-    <!-- Our Story -->
-    @if (brandConfig.storyImageUrl() || hasContent(storyContent())) {
-      <section class="story-section" id="story">
-        <div class="story-inner" [class.no-story-image]="!brandConfig.storyImageUrl()">
-          @if (brandConfig.storyImageUrl(); as storyImg) {
-            <div class="story-map" (click)="showMapLightbox.set(true)">
-              <img [src]="storyImg" [alt]="brandName().name + ' story'" class="map-img" />
-            </div>
-
-            @if (showMapLightbox()) {
-              <div class="map-lightbox" (click)="showMapLightbox.set(false)">
-                <button
-                  class="lightbox-close"
-                  (click)="$event.stopPropagation(); showMapLightbox.set(false)"
-                >
-                  ✕
-                </button>
-                <img
-                  [src]="storyImg"
-                  [alt]="brandName().name + ' story'"
-                  (click)="$event.stopPropagation()"
-                />
-              </div>
-            }
-          }
-          <div class="story-copy" [innerHTML]="storyHtml()"></div>
-        </div>
-      </section>
-    }
+    <!-- Our Story (v2-60: shared with the root tenant's landing page) -->
+    <app-story-section
+      [storyHtml]="storyContent()"
+      [imageUrl]="brandConfig.storyImageUrl()"
+      [imageAlt]="brandName().name + ' story'"
+    />
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
@@ -572,182 +554,6 @@ interface PublicStats {
         margin: 0;
       }
 
-      /* OUR STORY — negative margins break out of app-content padding */
-      .story-section {
-        background: var(--ce-chrome);
-        padding: 5rem 2rem;
-        margin: 0 -16px;
-
-        @media (min-width: 768px) {
-          margin: 0 -24px;
-        }
-      }
-
-      .story-inner {
-        max-width: 1100px;
-        margin: 0 auto;
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 4rem;
-        align-items: center;
-      }
-
-      /* No story image uploaded → story copy spans the full width. */
-      .story-inner.no-story-image {
-        grid-template-columns: 1fr;
-        max-width: 720px;
-      }
-
-      .story-map {
-        text-align: center;
-      }
-
-      .map-img {
-        width: 100%;
-        border-radius: 10px;
-        box-shadow: 0 8px 36px rgba(0, 0, 0, 0.35);
-      }
-
-      .map-caption {
-        margin-top: 0.75rem;
-        font-size: 0.75rem;
-        color: var(--ce-on-chrome-muted);
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-      }
-
-      .story-copy {
-        /* Base color for admin-entered story HTML sitting on the dark story
-           band. The DinnerBears default copy carries .story-* classes (styled
-           below); a fork's plain <p>/<h*> from the rich-text editor inherits
-           these instead of defaulting to unreadable dark text. */
-        color: var(--ce-on-chrome-muted);
-        line-height: 1.8;
-
-        ::ng-deep {
-          h1,
-          h2,
-          h3,
-          h4,
-          strong,
-          b {
-            color: var(--ce-surface);
-          }
-          a {
-            color: var(--ce-accent-on-chrome, var(--ce-primary));
-          }
-        }
-
-        ::ng-deep .section-label {
-          color: var(--ce-accent-on-chrome, var(--ce-primary));
-        }
-
-        ::ng-deep .story-headline {
-          font-family: var(--ce-font-display);
-          font-size: 2rem;
-          font-weight: 600;
-          color: var(--ce-surface);
-          line-height: 1.2;
-          margin: 0.5rem 0 1.25rem;
-        }
-
-        ::ng-deep .story-p {
-          font-size: 0.93rem;
-          color: var(--ce-on-chrome-muted);
-          line-height: 1.8;
-          margin: 0 0 1rem;
-        }
-
-        ::ng-deep .story-quote {
-          border-left: 3px solid var(--ce-accent-on-chrome, var(--ce-primary));
-          padding: 0.65rem 1.1rem;
-          font-style: italic;
-          font-size: 0.92rem;
-          color: var(--ce-surface);
-          background: rgba(255, 255, 255, 0.04);
-          border-radius: 0 4px 4px 0;
-          margin: 1.25rem 0 1.5rem;
-        }
-
-        ::ng-deep .story-milestones {
-          display: flex;
-          flex-direction: column;
-          gap: 0.6rem;
-        }
-
-        ::ng-deep .milestone {
-          display: flex;
-          gap: 1rem;
-          font-size: 0.85rem;
-          align-items: baseline;
-        }
-
-        ::ng-deep .ms-date {
-          color: var(--ce-accent-on-chrome, var(--ce-primary));
-          font-weight: 600;
-          white-space: nowrap;
-          width: 105px;
-          flex-shrink: 0;
-        }
-
-        ::ng-deep .ms-text {
-          color: var(--ce-on-chrome-muted);
-          line-height: 1.4;
-        }
-      }
-
-      /* MAP LIGHTBOX */
-      .story-map {
-        cursor: zoom-in;
-        .map-img {
-          transition: opacity 0.15s;
-        }
-        &:hover .map-img {
-          opacity: 0.88;
-        }
-      }
-
-      .map-lightbox {
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.88);
-        z-index: 9999;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 2rem;
-        cursor: zoom-out;
-
-        img {
-          max-width: 90vw;
-          max-height: 90vh;
-          border-radius: 8px;
-          box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
-          cursor: default;
-        }
-      }
-
-      .lightbox-close {
-        position: absolute;
-        top: 1.5rem;
-        right: 1.5rem;
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.35);
-        color: white;
-        width: 38px;
-        height: 38px;
-        border-radius: 50%;
-        cursor: pointer;
-        font-size: 1.1rem;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        transition: background 0.2s;
-        &:hover {
-          background: rgba(255, 255, 255, 0.22);
-        }
-      }
-
       @media (max-width: 768px) {
         .hero {
           grid-template-columns: 1fr;
@@ -765,13 +571,6 @@ interface PublicStats {
         }
         .stat-number {
           font-size: 1.8rem;
-        }
-        .story-section {
-          padding: 3rem 1.25rem;
-        }
-        .story-inner {
-          grid-template-columns: 1fr;
-          gap: 2rem;
         }
       }
     `,
@@ -793,7 +592,6 @@ export class HomeComponent implements OnInit {
   readonly loading = signal(true);
   readonly stats = signal<PublicStats | null>(null);
   readonly showStats = signal(true);
-  readonly showMapLightbox = signal(false);
   readonly storyContent = signal('');
   readonly heroContent = signal('');
   readonly howItWorksContent = signal('');
@@ -846,10 +644,6 @@ export class HomeComponent implements OnInit {
     document.getElementById('story')?.scrollIntoView({ behavior: 'smooth' });
   }
 
-  storyHtml(): SafeHtml {
-    return this.sanitizer.bypassSecurityTrustHtml(normalizeNbsp(this.storyContent()));
-  }
-
   heroHtml(): SafeHtml {
     return this.sanitizer.bypassSecurityTrustHtml(normalizeNbsp(this.heroContent()));
   }
@@ -858,16 +652,8 @@ export class HomeComponent implements OnInit {
     return this.sanitizer.bypassSecurityTrustHtml(normalizeNbsp(this.howItWorksContent()));
   }
 
-  // The rich-text editor stores "<p><br></p>" (not "") when a block is cleared,
-  // so treat any markup with no visible text/media as empty — that's what lets
-  // clearing a block in the editor actually hide its home-page section.
+  /** Template hook for the shared emptiness test; see `hasContent`. */
   hasContent(html: string): boolean {
-    if (!html) return false;
-    // Parse rather than regex-strip tags: DOMParser reads visible text via
-    // textContent without executing scripts or loading resources, and avoids
-    // the incomplete-sanitization pitfalls of single-pass tag removal.
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    if (doc.querySelector('img, iframe, video')) return true;
-    return normalizeNbsp(doc.body.textContent ?? '').trim().length > 0;
+    return hasContent(html);
   }
 }

@@ -4835,104 +4835,6 @@ tolerating.
 
 ---
 
-### v2-53 — An imported event's calendar entry duplicates instead of updating
-
-**Status:** Not started
-**Reported:** DinnerBears stage import rehearsal, 2026-11-29.
-
-A member holding a calendar entry created by a **pre-cutover invite email** will
-get a second entry when v2 next touches that dinner, rather than the existing
-one moving. Both show in their calendar, at whatever times each was last told.
-
-The cause is the UID, and only the outbound half. v1 emitted
-`dinnerbears-event-N@dinnerbears.com`; `eventUid` emits
-`communityevents-event-N@communityeventsproject.com`. A calendar client keys an
-entry on its UID, so the update arrives as a new entry and the old one is never
-superseded.
-
-**Two things are deliberately not the problem, and were checked:**
-
-- **RSVP replies are not lost.** `parseEventUid` already matches v1's shape as a
-  second alternative, written for exactly this. With event ids preserved
-  (see `docs/CUTOVER_PLAN.md`), a reply to a pre-cutover invite parses *and*
-  resolves to the right dinner.
-- **The feed is not affected.** A subscribed ICS feed is full-state, so a
-  refresh replaces the collection and stale UIDs drop out. Only entries created
-  by `METHOD:REQUEST` live independently of it.
-
-**Do not fix this by deriving the UID from the tenant.** `ics.util.ts` records
-why: a UID must stay stable for the life of the entry, and a community can
-change its domain, which would silently re-identify every event it ever
-published. That constraint is the reason the format is the deployment's.
-
-The shape that satisfies both: **store the legacy UID on the imported row** and
-emit the stored value when present, falling back to `eventUid`. The UID then
-belongs to the event rather than being derived from anything mutable, new events
-keep the platform format, and imported entries keep the identity members already
-hold — so updates land on the entry they have.
-
-#### Definition of Done
-
-- A nullable `legacy_uid` on `events`, written only by the import.
-- The import records v1's UID for each imported event. The map exists in memory
-  during the run and is discarded afterwards, so this has the same one-shot
-  window as every other import decision.
-- `eventUid` takes the event rather than the id, returning `legacy_uid` when set.
-  All three emitters (feed, invitation, single-event download) go through it.
-- `parseEventUid` unchanged — it already accepts both.
-
-#### Tests
-
-- An imported event with a `legacy_uid` emits that UID in the feed, in an
-  invitation and in a single-event download.
-- An event created after the import emits the platform UID.
-- A `METHOD:REQUEST` update for an imported event carries the legacy UID and a
-  higher SEQUENCE, so a client treats it as the same entry.
-- Regression: `parseEventUid` still resolves both shapes.
-
-#### Stage check
-
-Hold an invite entry created before a re-import, then move that dinner. The
-existing entry should move rather than a second appearing beside it.
-
----
-
-### v2-54 — The admin email log does not survive an import
-
-**Status:** Not started — decision needed before the production cutover.
-**Reported:** DinnerBears stage import rehearsal, 2026-11-29.
-
-The admin email log reads `email_queue`, and the import excludes that table
-wholesale. So an imported community arrives with no record of anything it ever
-sent: "did we email this member about X" has no answer in the app from before
-the cutover.
-
-The exclusion is sound and should not simply be reversed. Its stated reason is
-that importing **pending** rows would mail members about events that already
-happened — which is real, and was proved on stage: a `pending` row existed at
-import time and correctly did not cross.
-
-But the sweep takes the **sent history** with it, and that was never the hazard.
-A row that already sent cannot send again.
-
-**The decision, which is Rob's rather than this document's:**
-
-- **Accept it.** The log is operational; members and events are what matter;
-  v2 starts a fresh record. v1's database remains queryable by hand.
-- **Import `status = 'sent'` rows only.** Keeps the history, carries none of the
-  hazard. A narrowed read of the table rather than an exclusion, in the same
-  shape as the per-column rules already in the plan.
-
-Either way it has the same one-shot window: once production imports without it,
-the history stays on v1.
-
-**Not in scope:** `email_suppressions` stays excluded for a better and separate
-reason — a hard bounce is a property of the address, not of whoever mailed it,
-and re-mailing a dead address from a new tenant is how a sending domain gets
-blocked.
-
----
-
 ### v2-55 — A graphic at the bottom of every email
 
 **Status:** Complete
@@ -5129,3 +5031,654 @@ are kept in step by hand.
 `Dinnerbear.Com LLC` under the new credit on every community. Correct for
 DinnerBears, wrong for everyone else, and already on the cutover's
 known-and-accepted list. Its own item eventually.
+
+---
+
+### v2-59 — A single +1 stops Muse removing anybody from a Facebook event
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, within an hour of the DinnerBears cutover. Muse
+added him to the Winterfest event (87) to prove the sync wrote through, then
+could not take him off again. He read it correctly on sight: "if there's a +1
+Muse can't remove someone from the list. It showed a mismatch on the counts."
+
+**The guard is right and its arithmetic is wrong.**
+`facebook-sync.service.ts` refuses to remove anybody from a list it believes it
+only partially received, which is correct — a dropped page of guests must never
+silently delete the people it failed to see. It decides completeness like this:
+
+```ts
+const complete =
+  entry.going_count === undefined || entry.going_count === entry.guests.length;
+```
+
+**`going_count` counts heads; `guests.length` counts accounts.** A member
+bringing one guest is 2 in Facebook's going count and 1 entry in the payload,
+carrying `plus_ones: 1`. So on any event where a single person has a +1 the two
+numbers can never agree, `complete` is false on every sync forever, and
+`clearSourceForMissing` is never reached. The feature does not error — it
+reports a warning nobody is required to read and quietly stops removing people.
+
+**Event 87 is the worked example.** `last_going_count` 5, the site counting 4
+going (three members plus Jason Foltz as somebody's +1), and one
+`facebook_sync` RSVP carrying `facebook_guest_count: 1`. That single guest is
+the whole discrepancy, and it was enough to disable removal for the event.
+
+**Definition of done**
+
+- Compare like with like: `going_count` against `guests.length` plus the sum of
+  `plus_ones` across the payload, so a complete list with guests reads as
+  complete. Keep the guard itself — only the right-hand side changes.
+- Decide this at ONE place. The count arrives from Muse and is interpreted
+  here; a second interpretation elsewhere is how the two drift apart again.
+- A spec with a payload of three accounts where one carries `plus_ones: 1` and
+  `going_count: 4`, asserting that `complete` is true and a missing account is
+  removed. The regression this fixes is invisible without it, because nothing
+  throws.
+- The warning text should say which number it compared and what it got.
+  "going_count didn't match the guests sent" is true but does not tell an
+  operator that a +1 caused it, which is why this took a cutover to find.
+
+**Not to be fixed by dropping the guard.** Rule 12 exists because a partial
+read that removes everyone is worse than a stale list: the people it deletes
+are really going, and the dinner loses its headcount with no error anywhere.
+
+---
+
+### v2-60 — The root tenant's front door tells nobody the story
+
+**Status:** In progress
+**Found:** by Rob, 2026-12-05, hours after the cutover. He had just rewritten
+the root tenant's Our Story and uploaded a story image, saw neither on
+communityeventsproject.com, and asked the right question: "Why is the image not
+showing up? It's a different page since I'm not logged in?" It is.
+
+**One tenant is the exception, and it is the one visitors see.** On every
+community, a signed-out visitor to `/` gets `HomeComponent`, which renders
+`home_hero_html`, `about_story_html`, `home_howitworks_html` and the story
+image — all editable from the admin panel. On the root tenant `rootLandingGuard`
+hands `/` to `LandingComponent` instead, and that page is compiled into the
+image: its only dynamic value is `brandName()`. So the operator's own front door
+is the one page in the product its operator cannot edit, and the story they
+wrote has nowhere to appear.
+
+**It also forked the narrative.** The CEP origin story now exists twice — once
+as prose in `landing.component.html`'s `.origin` section and once in the
+`about_story_html` row — free to disagree the moment either is touched.
+
+**Definition of done**
+
+- The story band is ONE component, mounted by both pages. Extracted to
+  `shared/components/story-section/`, content passed in, nothing fetched
+  inside it — which is also the shape REQ-CMS-01.3 needs a block to have.
+- `LandingComponent` renders the operator's `about_story_html` and story image
+  when there are any, and the existing compiled-in `.origin` copy when there
+  are not. A fresh deployment must never show a gap where the section is.
+- `hasContent` moves to `shared/utils/` — the rich-text editor stores
+  `<p><br></p>` for "empty", so every surface that hides a block needs the same
+  test rather than its own.
+- `HomeComponent` renders identically to before. The markup and styles move
+  verbatim; this item changes what the landing page shows, not what members see.
+
+**Deliberately NOT in this item.** The signed-out root `/` still goes to the
+landing page rather than the member home page — showing a prospective customer
+the operator's own test community's events, stats and leaderboard is worse than
+the problem being fixed. Generalising editable pages beyond this one band is
+REQ-CMS-01.2/.4, and Rob has already said he wants the same treatment for
+tippenhauerworks.com and future app pages, so the band being shared is the
+down payment on that rather than a workaround for it.
+
+---
+
+# Post-migration backlog
+
+Everything known-broken as of the DinnerBears production cutover
+(2026-12-05), in one place. **None of it blocked the migration** — that call
+was made deliberately for each item, mostly on the night of 2026-12-04 — and
+none of it is a parity regression unless the entry says so.
+
+**Migration-only items have been dropped** (Rob, 2026-12-05): anything whose
+window closed when the production import ran is not a backlog item. `v2-53`
+(pre-cutover invite entries duplicating rather than updating — a one-time
+population, and the 2.0 note already tells members to delete the old one),
+`v2-54` (the email log not surviving the import — its own text said the
+decision had a one-shot window), and the `CUTOVER_RUNBOOK.md` corrections
+under `v2-70` went this way.
+
+Three groups, in rough order of how much they matter:
+
+**Found before the cutover, already written up above**
+
+| Item | What |
+| --- | --- |
+| `v2-50` | Move and cancel the calendar entry an invite already created |
+| `v2-51` | A guest who wants to join has nowhere to go |
+| `v2-52` | Enabling push can report success and subscribe nothing |
+| `v2-56` | Disabling Brevo does not disable Brevo — **the toggle stops the queue and nothing else**; `sendNow` never reads `brevoEnabled`, so password resets, security alerts and verifications keep going out through a provider the operator switched off |
+| `v2-57` | The email log calls Resend "gmail" |
+
+**Found during or after the cutover**
+
+| Item | What |
+| --- | --- |
+| `v2-59` | A single +1 stops Muse removing anybody from a Facebook event |
+| `v2-60` | The root tenant's front door tells nobody the story |
+| `v2-61` | **An uploaded file belongs to no community** — security |
+| `v2-62` | Calendar entries are stamped five hours early |
+| `v2-63` | A blocked email can never be retried |
+| `v2-64` | An invitation cannot be re-sent |
+| `v2-65` | Entering a provider's credentials does not turn the provider on |
+| `v2-66` | Every community's app installs as "CommunityEvents" |
+| `v2-67` | The push error names a setting that does not exist |
+| `v2-68` | The releases screen shows all 33 releases at once |
+| `v2-69` | Every community's Terms names the same legal entity |
+| `v2-70` | Documents and tooling still describe the pre-cutover world |
+| `v2-71` | **Member-only profile photos are cached by Cloudflare and served to anybody** — live, fix first |
+| `v2-72` | A token can be issued that no route will ever accept |
+| `v2-73` | A community can give Claude an account of its own — **wanted, not a defect** |
+
+---
+
+### v2-61 — An uploaded file belongs to no community
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, reasoning from the tenant purge to the thing
+underneath it: "that means we can't scope the photos to a tenant, you can see
+other tenants photos."
+
+**Uploads are partitioned by category, never by community.** `main.ts:130-142`
+mounts seven directories — `locations`, `achievements`, `custom-icons`,
+`branding`, `avatars`, `reports`, `feedback` — through `useStaticAssets`.
+Nothing in the path or the filename records which community a file belongs to,
+and `useStaticAssets` applies no guard: these are served to anybody who asks,
+signed in or not, tenant resolved or not.
+
+**So the only index of who owns a file is the database rows that point at it.**
+Every other scoping rule in this codebase is enforced by
+`tenant-scope.extension.ts`; uploads sit entirely outside it, because they are
+not rows.
+
+**Two consequences, and the second is the one that makes it urgent.**
+
+1. **A URL is the whole authorization.** A member of one community holding a
+   URL from another can fetch it, as can anyone who has never signed in. Files
+   cannot be enumerated — names are `<timestamp>-<random>.<ext>` and Express
+   serves no directory listing — so this is not a browsable archive. But it is
+   security by unguessable URL, and URLs leak the ordinary ways: a forwarded
+   mail carrying a story image, a cached page, a shared link, browser history.
+   `reports/` and `feedback/` are the sharp end — those are screenshots members
+   attached to bug reports, which is precisely the material most likely to show
+   somebody else's name or address.
+2. **Deleting a community orphans its files instead of erasing them.**
+   `tenant-purge.ts` performs no filesystem operations whatsoever — it deletes
+   rows, in a carefully worked out order, and stops. The rows it deletes are the
+   only record of which file belonged to the community being erased. So after a
+   deletion the files remain on disk and remain publicly fetchable, with nothing
+   left anywhere that could identify them for cleanup. A community erased at its
+   own request still has its members' photographs on the server.
+
+**Definition of done**
+
+- A file's owning community is recoverable **without the database row** — the
+  storage path is the obvious answer (`<category>/<tenantId>/<name>`), and it
+  is what makes the purge possible at all.
+- Serving goes through something that can refuse: resolve the tenant, compare
+  it with the file's, and 404 on mismatch rather than 403, which confirms
+  existence. `useStaticAssets` cannot do this, so these paths stop being static
+  mounts.
+- `tenant-purge.ts` deletes the community's upload directory in the same
+  operation that deletes its rows, and says in its own comment why it must.
+- **Existing files must be migrated, not left behind.** Every stored URL in
+  the database points at the old flat path; a change that only affects new
+  uploads breaks every photograph taken before it. This is a data-moving
+  migration and needs hand-testing against a populated database
+  (`docs/DATABASE_SCHEMA.md`, and the standing rule that the e2e harness only
+  ever sees an empty one).
+- Decide deliberately whether `branding/` is public. A community's logo appears
+  in mail that Brevo mirrors from its own servers, so it probably must be — but
+  that should be a decision in a comment, not an accident of the current mount.
+
+#### Orphan sweep, done 2026-12-05
+
+The first half of this item — finding what the missing ownership record has
+already cost — was run by hand on the production uploads volume.
+
+**57 files, 47.1 MB, quarantined** to
+`/mnt/user/appdata/communityevents/uploads-orphaned-2026-12-05/`, a sibling of
+`uploads/` and therefore outside every served path. Moved, not deleted, at
+Rob's call: **review for a week or two, then remove.**
+
+- `(root)` 10 · `branding/` 21 · `locations/` 22 · `profiles/` 4
+- Oldest 2026-06-07, newest **2026-11-23** — nothing from the cutover or
+  after, which is what made it safe to touch a live volume.
+- The 10 root-level files are the bug `main.ts` documents in its own comment:
+  attachments written to the uploads root and returned under a URL nothing
+  serves. They were never reachable.
+
+**How "orphaned" was established**, since a wrong answer deletes a member's
+photograph: a full `mysqldump` was searched for every filename-shaped token
+rather than a hand-listed set of columns — `about_story_html` and announcement
+bodies embed upload URLs in rich text, so a column list would have missed them.
+Three independent passes agreed on the same 57: raw match, a second pass with
+quoted-printable soft breaks unwrapped (stored mail splits long URLs across
+lines), and a stem search across the whole dump, which found zero hits. The
+detection was re-run immediately before the move and agreed exactly — no file
+newer than the first pass was swept up.
+
+**Verified after the move:** 1066 files on disk, 1066 referenced paths, zero
+referenced files missing. Every branding and custom-icon URL was fetched from
+the origin with a cache-buster and returned 200.
+
+The reverse check found no broken images: 35 referenced names had no file, and
+all 35 were benign — 34 `bear-*` avatar assets shipped in the frontend bundle,
+and one Google Fonts URL inside an email body that the pattern split on a line
+break.
+
+**This sweep is not the fix.** It cleans up what the missing ownership record
+has cost so far; the item stays open until a file's community is recoverable
+without the database row.
+
+**Why it did not block the cutover.** The deployment ran one real community
+until 2026-12-05. Cross-tenant reads need a second community whose files are
+worth reading, and the orphaning only matters once a community is deleted,
+which has never happened in production.
+
+---
+
+### v2-62 — Calendar entries are stamped five hours early
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, comparing calendar feeds either side of the
+import.
+
+v2 writes `LAST-MODIFIED:20261118T174237Z` where v1 wrote `224237Z`, and
+`SEQUENCE` is low to match. **The stored values are identical in both
+databases**, so nothing was lost in the import — this is the rendering of a
+stored timestamp, and the server stores local Eastern time rather than UTC,
+which is a five-hour difference in November.
+
+**Low impact today only by accident.** Every UID changed at the cutover, so
+calendars treated every entry as new and never had to compare sequences. The
+bug bites the next time an event is edited and a calendar has to decide which
+version is newer.
+
+**Definition of done**
+
+- Fix the conversion where it happens, not at the call site.
+- **Audit every other place the same conversion is made.** A timestamp written
+  five hours early in one file is a sign the rule is misunderstood, not that
+  one line was typed wrong; `DTSTAMP`, `CREATED` and the reminder arithmetic
+  all deserve the same look.
+- A spec that pins a known local time to its expected `Z` value, so the next
+  person cannot "fix" it back.
+
+---
+
+### v2-63 — A blocked email can never be retried
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, trying to re-send Don's invitation after
+enabling the provider. It had been queued while sending was off, so it sat at
+`blocked`, and the retry button did not touch it.
+
+`EmailService.retryFailed` (`email.service.ts:969`) updates only
+`status: FAILED`:
+
+```ts
+where: { status: EmailQueueStatus.FAILED },
+```
+
+`BLOCKED` is the status a message takes when the provider was off at queue
+time — which, per `v2-56`, is the normal landing state of every imported
+community. So the one status most likely to need a retry is the one status
+retry ignores, and the only way out was to revoke the invitation and have
+somebody send a new one.
+
+**Definition of done**
+
+- Retry covers `BLOCKED` as well as `FAILED`, or the screen offers a separate
+  action that does and says what it will send.
+- The count reported back distinguishes the two, because retrying a blocked
+  message is an operator saying "the provider is fixed now", which is a
+  different claim from "try that failure again".
+
+---
+
+### v2-64 — An invitation cannot be re-sent
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, same incident as `v2-63`.
+
+`InvitesService` (`invites.service.ts:61-71`) refuses a second invitation to an
+address that already has a live one — correct, or an admin pressing a button
+twice sends two. But there is no path that re-sends the existing invitation
+either, so when the first send fails for a reason outside the invitation
+(provider off, as here), the only route forward is to revoke the row so the
+duplicate guard stops matching, and ask somebody to create it again from
+scratch.
+
+**Definition of done**
+
+- A **Resend** action on an existing live invitation that re-queues the mail
+  without minting a new token, so links already sent keep working.
+- It must be visible where the failure is visible. An admin who sees an invite
+  stuck at `blocked` should be able to act on it there.
+- Resending does not extend the expiry silently — if it should, say so on the
+  button, because `v2-51`'s 48-hours-means-48-hours work is in the same area.
+
+---
+
+### v2-65 — Entering a provider's credentials does not turn the provider on
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05: "adding a new email provider should either turn
+it on or pop up a message that it needs turned on."
+
+Saving a Brevo key and From address leaves `brevoEnabled` exactly as it was,
+and nothing on the screen says so. The import sets it false deliberately, so
+for an imported community the natural sequence — paste the credentials, run
+the Setup check, see it pass (`v2-56`), send an invitation — ends with the
+invitation `blocked` and no indication why.
+
+**Definition of done**
+
+- Either saving credentials for a provider that is off offers to enable it, or
+  the screen states plainly that the provider is still off and will not send.
+  Silently saving half a configuration is the thing to stop doing.
+- Pairs with `v2-56`. That item makes the check tell the truth; this one stops
+  the operator needing the check to find out.
+
+**Explicitly not auto-enabling without saying so** (Rob, 2026-12-05). He
+enabled it by hand at 19:44 on 2026-12-04 after testing and expects that to
+stay a decision, not a side effect.
+
+---
+
+### v2-66 — Every community's app installs as "CommunityEvents"
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, adding DinnerBears to his iPhone Home Screen
+and being offered "CommunityEvents" with the DinnerBears icon.
+
+`public/manifest.webmanifest` and `index.html`'s `apple-mobile-web-app-title`
+are static files served before Angular boots, so they carry the deployment's
+name and icons rather than the community's. `frontend/CLAUDE.md` already warns
+that these two files have no CSS-variable indirection and do not follow admin
+branding; the consequence nobody had met until today is that the installed app
+— the icon on a member's phone — wears the wrong name.
+
+**Definition of done**
+
+- The manifest is served per tenant, resolved the way every other tenant
+  decision is, rather than shipped as a static asset.
+- `apple-mobile-web-app-title` and the icon set follow it.
+- **Members who already installed the app keep working.** An existing Home
+  Screen web clip holds the old manifest, and `v2-52`'s push findings came out
+  of exactly that staleness — so the item is not done until re-adding is
+  either unnecessary or clearly signposted.
+
+---
+
+### v2-67 — The push error names a setting that does not exist
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, after an announcement did not reach his phone.
+
+Enabling notifications failed with **"Could not enable push notifications.
+Please try again."**, and the in-app settings screen said notifications were
+blocked — pointing at a browser permission. On iOS, Web Push only works inside
+a standalone Home Screen PWA; the permission the message implies is not where
+the user is being sent, and "try again" does not describe the fix, which was to
+re-add the app to the Home Screen.
+
+**Definition of done**
+
+- On iOS, detect that the page is not running standalone and say that
+  specifically: this must be opened from the Home Screen icon.
+- Stop saying "try again" for a condition that repeating will not change.
+- Related to `v2-52`, which is about the subscription silently not happening;
+  this one is about what the member is told when it does not.
+
+---
+
+### v2-68 — The releases screen shows all 33 releases at once
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, after the release history rebuild restored v1's
+full list.
+
+The screen was written when there were eight entries and renders every release
+in full. There are now 33, and 2.0's note alone is long.
+
+**Definition of done**
+
+- Collapse to a list of versions with the newest expanded, or paginate — either
+  is fine, as long as a member can find a version without scrolling past every
+  one that came after it.
+- The unread/last-seen behaviour (`last_seen_release_id`) must survive it.
+
+---
+
+### v2-69 — Every community's Terms names the same legal entity
+
+**Status:** Not started
+**Found:** 2026-12-05, reviewing what the cutover made visible.
+
+`LEGAL_ENTITY_NAME` is a deployment-wide environment variable, but the Terms
+of Service and Privacy Policy it fills in are per-community documents. A
+community on its own domain, with its own mail and its own members, publishes
+legal documents naming somebody else's entity.
+
+**Definition of done**
+
+- The entity is a per-community setting, falling back to the deployment value
+  when blank — the same most-specific-first shape `AppConfigService` already
+  uses for contact addresses.
+- A community that has not set one must not silently publish the operator's.
+
+---
+
+### v2-70 — Documents and tooling still describe the pre-cutover world
+
+**Status:** Not started
+**Found:** 2026-12-05, during and after the cutover.
+
+Small, but each one misleads somebody doing something consequential:
+
+- `CLAUDE.md` and the `/stage` skill still say stage is
+  `stage.communityeventsproject.com`. It is `demo.` as of 2026-12-05 — renamed
+  to stop NPM's `$lan_only` map matching it, which was what broke every image
+  in stage mail.
+- `/v2-done` step 2 instructs an edit to CLAUDE.md sections that no longer
+  exist ("Completed v2 Items", "Current v2 Work Item", "V2 Rewrite Status"),
+  so the command cannot be followed as written and was skipped on 2026-12-05.
+
+---
+
+### Also deferred, not yet an item
+
+- **The email footer banner may read better as a header** (Rob, 2026-12-05,
+  on first seeing it in a real message). `v2-55` shipped it at the bottom; the
+  question is placement, not mechanism.
+- **The root tenant still wears DinnerBears' tagline.** `brand_tagline` on
+  tenant 1 is "Good food. Great company.", publicly visible in the landing
+  page footer. This is a settings change rather than code, left for Rob to
+  word.
+
+---
+
+### v2-71 — Member-only profile photos are cached by Cloudflare and served to anybody
+
+**Status:** Not started. **Live on dinnerbears.com as of 2026-12-05** — the
+most urgent item in this section.
+**Found:** 2026-12-05, while inventorying orphaned uploads for `v2-61`. An
+unauthenticated `curl` of a profile photo returned `200 image/jpeg`.
+
+**The code gets this right and the CDN undoes it.**
+`ProfilePhotosController` exists precisely so profile photos are not public —
+its own comment says "streamed through this route so they're only viewable by
+signed-in members, not the open web" — and `main.ts` deliberately leaves
+`profiles/` out of the static mounts for the same reason. The guard works: a
+request for a file that does not exist returns **401**.
+
+But the response for a file that *does* exist carries
+
+```
+cache-control: max-age=49586
+expires: Sun, 06 Dec 2026 05:30:00 GMT
+```
+
+with no `private` and no `no-store`, because it is `res.sendFile`'s default.
+Cloudflare caches image extensions by default, so the first signed-in member to
+view a photo puts it in the edge cache, and from then on **anyone** with the
+URL gets it without credentials, for roughly fourteen hours, renewed on every
+hit.
+
+**Proved, not inferred** (2026-12-05):
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/uploads/profiles/<real>.jpg` | `200 image/jpeg`, `cf-cache-status: HIT`, `age: 9019` |
+| the same URL with `?cb=<random>` | **401** — cache bypassed, guard enforced |
+| `GET .../profiles/<nonexistent>.jpg` | **401** |
+
+The query string is the whole difference, which is why this survived: every
+test anyone would run by hand, and the app itself, request the bare URL.
+
+**Definition of done**
+
+- The response sets `Cache-Control: private, no-store` (and no `Expires`)
+  before the body is sent. `res.sendFile` will not do this on its own.
+- **Purge the existing Cloudflare cache for this path** — fixing the header
+  does not evict what is already at the edge.
+- Decide whether an edge rule should refuse to cache `/api/v1/uploads/profiles/*`
+  regardless, as defence in depth: a header is one `sendFile` away from being
+  lost again, and the next private category added will inherit the same trap.
+- **Audit every other authenticated route that returns a file.** The report and
+  feedback attachment mounts are the ones to look at first, since those are
+  screenshots members attached to bug reports.
+- A spec asserting the header on this route, because nothing else in the
+  system will ever notice its absence.
+
+**Relationship to `v2-61`.** That item is about uploads having no owning
+community. This one is narrower and worse: a category the code *does* protect
+is unprotected in production anyway. Fixing `v2-61` by moving everything behind
+a guard does not fix this — a guarded response with a public cache header is
+still public.
+
+---
+
+### v2-72 — A token can be issued that no route will ever accept
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, after issuing a token on Admin → Automation
+Accounts for the Claude automation account imported from v1. The screen
+reported it connected, correctly — the token is real, stored, unrevoked and
+good until 2027-02-03. It authenticates nothing.
+
+**Issuing and verifying disagree about what an integration account is.**
+
+```ts
+// integrations.service.ts — requireIntegrationAccount
+account.role !== UserRole.MUSE && account.role !== UserRole.AUTOMATION
+    -> "That account is not an integration account."
+
+// api-token.service.ts — verify
+if (row.user.role !== UserRole.MUSE) return null;
+```
+
+An `automation`-role service account passes the first and fails the second, so
+a token issued to it is refused on every route that accepts one — and the only
+routes that accept one are `muse/{*splat}`, the single place
+`MuseTenantMiddleware` is mounted.
+
+**Neither half is wrong on its own, which is why this survived.** `verify`'s
+restriction is deliberate and commented: Claude's automation account is a
+service account too, and must not be able to drive the Muse endpoints. The
+issuing check is the looser, older idea of "an integration account". The defect
+is that nothing reconciles them, so the admin UI offers a credential the API
+cannot honour, and the operator finds out by a 401 that says only "A valid
+integration token is required."
+
+**Definition of done**
+
+- One answer to "may this account hold an integration token", used by both
+  sides. If `muse` is the only role a token can authenticate as, then it is the
+  only role a token may be issued to, and the screen should refuse — saying
+  why — rather than minting one.
+- If `automation`-role tokens are meant to be useful, they need a route that
+  accepts them; that is a larger decision and should be made explicitly rather
+  than implied by an issuing check.
+- The 401 should distinguish "no such token" from "this token's account cannot
+  use this route". The present message sends an operator to check the token,
+  which is the one thing that is fine.
+- A spec asserting that whatever `requireIntegrationAccount` permits,
+  `verify` accepts. The two live in different modules and nothing today
+  connects them.
+
+**Related:** the account's role is deliberately mutable — automation login flips
+it up to `admin` and back to browse role-gated pages — so any reconciliation
+must survive that flip rather than reading the role once at issue time.
+
+---
+
+### v2-73 — A community can give Claude an account of its own
+
+**Status:** Not started. **Wanted** (Rob, 2026-12-05): "I would like tenants to
+be able to create a claude account for their tenant only."
+
+**This is the answer to the question `v2-72` leaves open.** That item records
+that an `automation`-role account can be issued a token no route accepts. The
+reason not to simply delete the issuing path is this: a per-community Claude
+account is wanted, and once it exists those tokens have somewhere to go.
+
+**It also resolves a tension rather than weakening it.** Automation login is
+refused for non-root tenants in production, and the comment explains why:
+`CLAUDE_AUTOMATION_SECRET` is **one platform-wide value**, so accepting it on
+any community's host would be "the operator silently acting as someone inside
+their community". That objection is about a *platform* credential reaching
+*into* a community. It does not apply to a credential a community's own admin
+creates, holds and can revoke — that is the community deciding for itself, which
+is the opposite relationship.
+
+So the shape is already right: the token names its own tenant,
+`MuseTenantMiddleware` establishes the tenant from it, and `api_tokens` is a
+scoped model. What is missing is a role whose tokens verify, and routes that
+accept them.
+
+**Definition of done**
+
+- A community admin can create a Claude account on their own Automation
+  Accounts screen, issue a token, see the prefix, and revoke it. No operator
+  involvement, and nothing platform-wide.
+- **The token reaches that community and nothing else.** This is the whole
+  requirement. It must be impossible for a token issued by one community to
+  resolve anywhere but that community — proved by a spec that presents a
+  community's token to another community's host and asserts a 401, which is
+  the test that would have caught the `v2-72` class of mistake too.
+- **It must not be able to drive the Muse routes.** `verify`'s role check
+  exists for exactly that reason and should survive: Muse's integration and a
+  community's Claude account are different things that both happen to be
+  service accounts.
+- Decide what it *can* reach, explicitly and narrowly, rather than by
+  inheriting an existing guard. "Whatever an admin can do" is the easy answer
+  and the wrong one — an automation credential sitting in a config file should
+  not be able to delete the community.
+- **Its actions are attributable.** `audit_log` already records the actor;
+  a Claude account's writes must be distinguishable from a person's, or the
+  log stops answering "who changed this".
+- The platform-wide `CLAUDE_AUTOMATION_SECRET` path stays as it is — root
+  tenant only, stage only for anything else. This item does not relax it; it
+  makes it unnecessary for the case people actually want.
+
+**Decided** (Rob, 2026-12-05): **the community's admin creates it themselves**,
+and it behaves like v1's single-tenant Claude account. No operator-created
+variant, so no consent record is needed and the 2026-08-18 rule is untouched —
+the only way a Claude account exists inside a community is that community's own
+admin making one.
+
+"Functions like the one in v1" is the behavioural spec: v1 had exactly one
+community, so its Claude account had the run of it. The v2 reading of that is
+*the same capability, bounded by the tenant* — which is what the scoping
+extension already gives any correctly-scoped caller, and why the test that
+matters is a token from one community presented to another's host.
