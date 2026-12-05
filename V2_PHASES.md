@@ -5054,7 +5054,8 @@ With Brevo switched off, an invitation went out through Resend and the admin
 Email Log recorded its provider as **`gmail`**. The send itself is correct and
 `resend_sent_today` increments properly; only the label is wrong.
 
-`EmailDispatcherService.sendOne` writes it outright:
+**Two call sites write it**, as of `v2-56`. `EmailDispatcherService.sendOne`
+was the only one when this was found:
 
 ```ts
 await this.resend.send({ ... });
@@ -5062,10 +5063,16 @@ patch.provider = EmailProvider.GMAIL;
 providerConfig.resendSentToday += 1;
 ```
 
-because `enum email_queue_provider` still holds only `brevo` and `gmail`. v1's
-migration `1749000019000-ReplaceGmailWithResend` swapped the *service* and left
-the enum value alone, and v2 inherited it — so every Resend send ever made, in
-both versions, is filed under a provider neither codebase has.
+and `EmailService.recordImmediateSend` now does the same for the immediate
+path, which before `v2-56` could not reach Resend at all. **Both must change
+together**, or the rename fixes the queued sends and leaves every password
+reset, verification and invite still filed under `gmail`.
+
+The cause is that `enum email_queue_provider` still holds only `brevo` and
+`gmail`. v1's migration `1749000019000-ReplaceGmailWithResend` swapped the
+*service* and left the enum value alone, and v2 inherited it — so every
+Resend send ever made, in both versions, is filed under a provider neither
+codebase has.
 
 **Worth fixing for when it is read.** The Email Log is the screen an operator
 opens during a mail problem, and it currently names a provider that does not
@@ -5075,8 +5082,19 @@ settings that were deleted a year ago.
 **It is a data-moving migration**, so it needs hand-testing against a populated
 database: the e2e harness only ever builds an empty one, and existing rows must
 be rewritten. Add `resend` to the enum, backfill `gmail` → `resend`, drop
-`gmail`, then change the one line above. `docs/DATABASE_SCHEMA.md` and
+`gmail`, then change both call sites above. `docs/DATABASE_SCHEMA.md` and
 [[hand-testing-data-migrations]] cover the scratch-database procedure.
+
+**Dropping the value is safe, and is safest now** (confirmed with Rob,
+2026-12-05, who chose the pure rename over keeping `gmail` for a future Gmail
+sender). There is no Gmail transport anywhere in v2 — `GMAIL_USER` and
+`GMAIL_APP_PASSWORD` are classified in `env-classification.ts` but read by
+nothing, as `tenant-secret-keys.ts` says — so **no `gmail` row in either
+database is a genuine Gmail send**, and the backfill cannot mislabel one. Both
+v2 databases were checked on 2026-12-05: the only `gmail` rows are ids 268 and
+273 on stage tenant 44, both Resend. That stops being true the moment a real
+Gmail path writes a row, which is the argument for doing this before adding
+one rather than after.
 
 #### Stage check
 
