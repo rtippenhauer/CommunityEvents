@@ -5671,8 +5671,14 @@ accept them.
   tenant only, stage only for anything else. This item does not relax it; it
   makes it unnecessary for the case people actually want.
 
-**Open question for Rob.** Whether a community's Claude account is created by
-that community's admin alone, or whether the operator can offer it as a
-service. The first is simpler and is what the sentence above asks for; the
-second needs a consent record, because an operator-created account inside a
-customer's community is the thing the 2026-08-18 rule was written to prevent.
+**Decided** (Rob, 2026-12-05): **the community's admin creates it themselves**,
+and it behaves like v1's single-tenant Claude account. No operator-created
+variant, so no consent record is needed and the 2026-08-18 rule is untouched —
+the only way a Claude account exists inside a community is that community's own
+admin making one.
+
+"Functions like the one in v1" is the behavioural spec: v1 had exactly one
+community, so its Claude account had the run of it. The v2 reading of that is
+*the same capability, bounded by the tenant* — which is what the scoping
+extension already gives any correctly-scoped caller, and why the test that
+matters is a token from one community presented to another's host.
