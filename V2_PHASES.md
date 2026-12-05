@@ -4677,6 +4677,7 @@ in the history above with the rest of the completed work.
 | `v2-75` | The promote script tells you to deploy in a way that does nothing | after |
 | `v2-76` | A self-test keeps passing after the provider that passed it is switched off | after |
 | `v2-77` | Resend sends get no delivery, bounce or suppression feedback | after |
+| `v2-78` | The Resend daily limit matches no Resend plan, and its reset window is Brevo's | after |
 
 Ordered by how much being wrong costs, not by number. "Found" says whether the
 item predates the cutover or came out of it.
@@ -5960,3 +5961,75 @@ same class of bug as `v2-57`. Confirm empirically on stage first.
 On tenant 44, send to a known-bad address and confirm a suppression row appears,
 as it would for Brevo. Then run the setup check and confirm it reaches
 `delivered` rather than jumping `sent` → `passed`.
+---
+
+### v2-78 — The Resend daily limit matches no Resend plan, and its reset window is Brevo's
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05 — "I think resend has a larger daily limit"
+— and checked against Resend's own pricing and rate-limit pages the same day.
+He is right about a paid plan and the opposite of right about the free one,
+which is what makes the stored default wrong either way.
+
+**What Resend actually publishes** (resend.com/pricing and
+`docs/api-reference/rate-limit`, read 2026-12-05):
+
+| plan | monthly | daily |
+| --- | --- | --- |
+| Free | 3,000 | **100**, resetting at **midnight UTC** |
+| Pro, $20/mo | 50,000 | none |
+
+`EMAIL_PROVIDER_DEFAULTS.resendDailyLimit` is **1000**, which is neither.
+
+**On the free plan it is 10x too permissive, in the worst place.** The
+dispatcher's gate is `resendSentToday < resendDailyLimit`, so 900 sends that
+Resend will refuse are counted as available. Overflow is by definition what
+runs when Brevo is exhausted — so the ceiling is imaginary at exactly the
+moment it is the only ceiling left. On Pro it is the reverse and merely
+wasteful: 50,000/month is about 1,600/day, and the guard stops at 1000.
+
+**Resend's real constraint has nowhere to live.** The schema has
+`resendDailyLimit` and no monthly field, because Brevo's allowance is daily and
+the model was built around it. Resend's is monthly on every plan and daily only
+on Free. A community can sit under 100/day and still exhaust 3,000/month, and
+**several communities on one account will do it much sooner** — the
+account-versus-community distinction CLAUDE.md already names for allowances and
+template ids, in the dimension nothing currently measures.
+
+**And the reset window is the other provider's.** `quota-day.ts` exists
+precisely to stop our day and the provider's day diverging — its comment
+records the stage incident where four invites either side of UTC midnight read
+`1 / 300` while Brevo had counted all four. But `EMAIL_QUOTA_TIMEZONE` is one
+deployment-wide zone applied to **both** providers, and Resend's free daily
+quota is fixed to UTC: "a UTC calendar day (00:00–24:00 UTC) … not a rolling
+24-hour window".
+
+So the file's own advice, followed, breaks the provider it was not written for.
+Set the zone to `America/New_York` so Brevo's counter lines up — which is the
+documented reason the setting exists — and Resend's counter is then five hours
+out, reintroducing the exact bug for the second provider. **Latent today**:
+`EMAIL_QUOTA_TIMEZONE` is unset in `.env.example` and in the repo `.env`, so
+both fall back to UTC and agree by accident. Confirm it is also unset in the
+stage and prod appdata `.env` before assuming nothing is wrong now.
+
+**Definition of done.** The daily limit defaults to a figure that exists on some
+Resend plan, Resend's quota day is computed in UTC regardless of
+`EMAIL_QUOTA_TIMEZONE` (the zone describes the Brevo account, and the comment
+should say so rather than implying it is provider-neutral), and a monthly
+allowance is representable for Resend — or, if that is deferred, the admin
+screen stops implying the daily number is the whole budget. **Which daily
+default is correct depends on the plan the deployment's Resend account is on,
+which is Rob's to say; it is not derivable from the codebase.**
+
+**Brevo's 300 was not verified.** The pricing page served only a title to a
+plain fetch and the help centre answered 403, so the `brevoDailyLimit: 300`
+default is unconfirmed rather than confirmed. It has been in use and apparently
+working, which is weak evidence it is right. Worth checking in a real browser
+while this item is open.
+
+#### Stage check
+
+Set `resendDailyLimit` to 3 on a community, send four messages through overflow,
+and confirm the fourth is held rather than refused by Resend. Then, with
+`EMAIL_QUOTA_TIMEZONE` set to a non-UTC zone, confirm the Resend counter still
+rolls over at UTC midnight while Brevo's follows the configured zone.
