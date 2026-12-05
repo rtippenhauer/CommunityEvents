@@ -1,8 +1,18 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { BrandConfigService } from '../../core/services/brand-config.service';
+import { AppConfigService } from '../../core/services/app-config.service';
+import { StorySectionComponent } from '../../shared/components/story-section/story-section.component';
+import { hasContent } from '../../shared/utils/has-content';
 
 /**
  * The root tenant's public landing page (v2-13) — the marketing front door at
@@ -24,13 +34,38 @@ import { BrandConfigService } from '../../core/services/brand-config.service';
 @Component({
   selector: 'app-landing',
   standalone: true,
-  imports: [RouterLink, MatButtonModule, MatIconModule],
+  imports: [RouterLink, MatButtonModule, MatIconModule, StorySectionComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './landing.component.html',
   styleUrl: './landing.component.scss',
 })
-export class LandingComponent {
+export class LandingComponent implements OnInit {
   private readonly brandConfig = inject(BrandConfigService);
+  private readonly appConfigService = inject(AppConfigService);
+
+  /**
+   * The operator's own story (v2-60), shown in place of the compiled-in
+   * "Where this came from" copy once they have written one.
+   *
+   * Fetched here rather than read from branding because `about_story_html` is
+   * an `app_config` row, not part of the branding payload — the same source
+   * the member home page reads, so the two pages cannot disagree about what a
+   * community's story says.
+   */
+  readonly storyContent = signal('');
+  readonly storyImageUrl = computed(() => this.brandConfig.storyImageUrl());
+  readonly hasStory = computed(
+    () => this.storyImageUrl().length > 0 || hasContent(this.storyContent()),
+  );
+
+  ngOnInit(): void {
+    this.appConfigService.getValue('about_story_html').subscribe({
+      // A story that will not load is not worth an error on a marketing page;
+      // the compiled-in copy below is a complete answer on its own.
+      next: (value) => this.storyContent.set(value),
+      error: () => this.storyContent.set(''),
+    });
+  }
 
   /**
    * The root tenant's own configured name. This page is the platform's front
