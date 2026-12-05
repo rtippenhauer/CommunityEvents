@@ -252,6 +252,12 @@ describe('Muse integration (e2e)', () => {
       expect(typeof res.body.tokenExpiresAt).toBe('string');
       // Additive: v1 is single-tenant and could not answer this.
       expect(res.body.community.id).toBe(TEST_TENANT_ID);
+      // Also additive (v2-58). Muse cannot open the site it drives -- stage is
+      // IP-locked and prod is nobody's browser -- so this is the only place it
+      // learns which build answered. `gitCommit` is 'unknown' outside a built
+      // image, which is why this asserts the shape rather than a value.
+      expect(typeof res.body.build.version).toBe('string');
+      expect(typeof res.body.build.gitCommit).toBe('string');
     });
 
     it('stamps last_used_at, so "has Muse ever called us" is answerable', async () => {

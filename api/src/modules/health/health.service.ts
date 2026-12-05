@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { TenantResolutionService } from '../../common/tenant/tenant-resolution.service';
-import { readFileSync } from 'fs';
-import { join } from 'path';
+import { APP_VERSION, GIT_COMMIT } from '../../common/utils/build-info';
 
 /**
  * How the requesting Host resolved (REQ-TENANT-01.2).
@@ -25,12 +24,6 @@ export interface HealthStatus {
   gitCommit: string;
 }
 
-// Read once at module load — the container's WORKDIR (/app) always has
-// package.json alongside dist/, so this reflects whatever was actually
-// baked into the deployed image, not just what's tagged in git.
-const { version: appVersion } = JSON.parse(
-  readFileSync(join(process.cwd(), 'package.json'), 'utf-8'),
-);
 
 @Injectable()
 export class HealthService {
@@ -64,8 +57,8 @@ export class HealthService {
       timestamp: new Date().toISOString(),
       database,
       tenant,
-      version: appVersion,
-      gitCommit: process.env.GIT_COMMIT ?? 'unknown',
+      version: APP_VERSION,
+      gitCommit: GIT_COMMIT,
     };
   }
 
