@@ -4676,6 +4676,7 @@ in the history above with the rest of the completed work.
 | `v2-74` | Both containers report `(unhealthy)` forever — cosmetic | after |
 | `v2-75` | The promote script tells you to deploy in a way that does nothing | after |
 | `v2-76` | A self-test keeps passing after the provider that passed it is switched off | after |
+| `v2-77` | Resend sends get no delivery, bounce or suppression feedback | after |
 
 Ordered by how much being wrong costs, not by number. "Found" says whether the
 item predates the cutover or came out of it.
@@ -5050,14 +5051,17 @@ there so the recorded pass describes the provider that now sends.
 `delivered`.** Stage tenant 44 is exactly that shape — Brevo off with a key,
 Resend overflow on — so it is the one that will show this. The self-test's
 delivered leg comes only from `recordDelivered`, which matches on a provider
-message id, and the sole webhook route is `@Post('brevo')`: Resend reports
-nothing back. `sendBranded` returns `messageId: null` for a Resend send
-accordingly. The test still **passes**, because `recordReply` keys on the
-nonce alone and sets `passed` whatever the prior state — it simply skips the
-middle state. So a stalled Resend self-test cannot distinguish "not
-delivered" from "delivered, not replied to", which is a real loss of signal
-and not a regression: the dispatcher's Resend path always behaved this way,
-and `v2-56` is only what makes the self-test able to reach it.
+message id, and the sole webhook route is `@Post('brevo')`. The test still
+**passes**, because `recordReply` keys on the nonce alone and sets `passed`
+whatever the prior state — it simply skips the middle state. So a stalled
+Resend self-test cannot distinguish "not delivered" from "delivered, not
+replied to", which is a real loss of signal and not a regression: the
+dispatcher's Resend path always behaved this way, and `v2-56` is only what
+makes the self-test able to reach it.
+
+**This is our gap and not Resend's** — see `v2-77`. Resend does report
+delivery events, and `sendBranded` returning `messageId: null` for a Resend
+send is a choice this codebase makes, not a limit it is under.
 
 ---
 
@@ -5882,3 +5886,61 @@ On a community with a Brevo key, passed self-test and overflow configured:
 switch Brevo off and confirm the state drops to `never_run` rather than
 continuing to claim a pass. Then switch overflow on with Brevo still on and
 confirm the pass is **kept**, since nothing about what sends has changed.
+---
+
+### v2-77 — Resend sends get no delivery, bounce or suppression feedback
+
+**Status:** Not started
+**Found:** by Claude, 2026-12-05, after asserting to Rob that "Resend reports
+nothing back" and being asked to check. **The claim was wrong.** Resend has had
+webhooks all along; this deployment has never registered or implemented one, so
+the Resend half of the mail system is write-only.
+
+**What is missing is ours.** Verified against Resend's own documentation on
+2026-12-05:
+
+- The send endpoint returns `{"id": "<uuid>"}`. `ResendService.send` is
+  `Promise<void>` and never parses the success body, so that id is **discarded
+  at the moment it arrives**. That is why `sendBranded` answers
+  `messageId: null` for a Resend send — a choice, not a constraint.
+- Resend emits `email.delivered`, `email.bounced`, `email.complained`,
+  `email.failed`, `email.delivery_delayed`, `email.suppressed`, `email.sent`,
+  `email.opened`, `email.clicked` — a superset of what this codebase already
+  consumes from Brevo.
+- Requests are Svix-signed, verified against the **raw** body (re-stringifying
+  the parsed JSON breaks the signature) using headers `svix-id`,
+  `svix-timestamp`, `svix-signature`. The signing secret is per endpoint and is
+  returned by Resend's create/retrieve/list webhook API calls.
+
+**The consequence is worse than the self-test leg.**
+`email-webhook.controller.ts` holds the only webhook route, `@Post('brevo')`,
+and it is the sole writer of delivery events and the suppression list. So a
+community sending on Resend overflow accrues **no bounce handling and no
+suppressions at all**: dead addresses are mailed again indefinitely, and
+nothing records a complaint. For stage tenant 44, which Rob deliberately
+switched to Resend, that is its current state.
+
+Pre-existing — the dispatcher has always been able to send via Resend — and
+`v2-56` widens the exposure by letting the immediate path reach Resend too.
+
+**Definition of done.** `ResendService.send` returns the response `id` and
+`sendBranded` stores it; a `@Post('resend')` route verifies the Svix headers
+against a per-endpoint signing secret and maps the delivery, bounce, complaint
+and suppression events onto the same tables the Brevo route writes. The secret
+is a credential, so it belongs in the encrypted-column list and must never be
+returned by the admin view — `email-config.view.ts` is a deny-list and a new
+secret column has to be decided about explicitly. The self-test's delivered leg
+then works on Resend as a by-product.
+
+**Verify the id mapping before relying on it.** The docs show the send response
+as `id` and the webhook payload as `data.email_id`, both UUID-shaped, but they
+never state the two are the same value — and `data.message_id` is a different
+thing entirely, an RFC Message-ID like `<111-222@email.example.com>`. Matching
+`selftestMessageId` against the wrong one of those fails silently, which is the
+same class of bug as `v2-57`. Confirm empirically on stage first.
+
+#### Stage check
+
+On tenant 44, send to a known-bad address and confirm a suppression row appears,
+as it would for Brevo. Then run the setup check and confirm it reaches
+`delivered` rather than jumping `sent` → `passed`.
