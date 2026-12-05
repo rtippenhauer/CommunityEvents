@@ -5041,6 +5041,19 @@ The Setup check must now fail, and say so in terms of the toggle. Switch it back
 on, re-run, and confirm it passes — then send an invite and watch the queue row
 reach `sent`, which is the thing the check is standing in for.
 
+**On a community that falls through to Resend, expect `sent` and not
+`delivered`.** Stage tenant 44 is exactly that shape — Brevo off with a key,
+Resend overflow on — so it is the one that will show this. The self-test's
+delivered leg comes only from `recordDelivered`, which matches on a provider
+message id, and the sole webhook route is `@Post('brevo')`: Resend reports
+nothing back. `sendBranded` returns `messageId: null` for a Resend send
+accordingly. The test still **passes**, because `recordReply` keys on the
+nonce alone and sets `passed` whatever the prior state — it simply skips the
+middle state. So a stalled Resend self-test cannot distinguish "not
+delivered" from "delivered, not replied to", which is a real loss of signal
+and not a regression: the dispatcher's Resend path always behaved this way,
+and `v2-56` is only what makes the self-test able to reach it.
+
 ---
 
 ### v2-57 — The email log calls Resend "gmail"
