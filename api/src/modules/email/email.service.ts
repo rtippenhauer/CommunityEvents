@@ -10,12 +10,39 @@ import { PrismaService } from '../../database/prisma/prisma.service';
 import { EmailProvider, EmailQueueStatus, EmailStatus, SuppressionReason } from '../../database/enums';
 import { EmailCategory, EmailCategoryName, EmailTemplateName, NOTIFICATION_PREF_KEY } from './email.constants';
 import { BrevoService, EmailAttachment, type BrevoSendResult } from './brevo.service';
+import { ResendService } from './resend.service';
 import { quotaDayStart, resolveQuotaTimeZone } from '../../common/email/quota-day';
+import { EMAIL_PROVIDER_DEFAULTS } from '../../common/email/email-config-defaults';
 import { AppConfigService } from '../app-config/app-config.service';
 import { currentTenantId, requireTenantId } from '../../common/tenant/tenant-store';
 import { emailPalette } from '../../common/utils/color.util';
 import { emailFooterRows } from '../../common/utils/email-footer.util';
 import { EmailLogQueryDto } from './dto/email-log-query.dto';
+
+/** Which provider an immediate send is permitted to use. */
+export type ImmediateProvider = 'brevo' | 'resend';
+
+/**
+ * Thrown when a community has switched off every provider it could send on
+ * (v2-56).
+ *
+ * **A distinct type because the two callers must do opposite things with it.**
+ * `sendNow` queues the message, so a password reset waits for the operator to
+ * fix the setting rather than vanishing. `sendNowOrThrow` lets it out, because
+ * the mail-chain self-test exists to report exactly this and a queued copy
+ * would have it sitting in `sent` describing a delivery fault.
+ *
+ * The message names the toggle rather than the credentials. That is the whole
+ * point of the item: the old failure said "not configured" while the key was
+ * present and correct, and sent whoever read it to check the one thing that
+ * was fine.
+ */
+export class NoPermittedEmailProviderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NoPermittedEmailProviderError';
+  }
+}
 
 /**
  * One row of the email log (v2-31).
@@ -179,6 +206,7 @@ export class EmailService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly brevo: BrevoService,
+    private readonly resend: ResendService,
     private readonly appConfig: AppConfigService,
   ) {
     this.suppressionSalt = this.config.get<string>('EMAIL_SUPPRESSION_SALT', 'default-salt');
@@ -442,6 +470,14 @@ ${emailFooterRows({
     try {
       await this.sendBranded(dto);
     } catch (err) {
+      // **A disabled provider queues rather than fails** (v2-56). It arrives
+      // here by the same route as a provider outage because, from the point of
+      // view of this caller, it is one: nothing can be sent right now and
+      // somebody is waiting on the mail. Queued, the message goes out the
+      // moment the toggle is turned back on, and until then it is visible in
+      // the log as `blocked` with the dispatcher's own reason on it -- which is
+      // the screen an operator is already looking at. Dropped, it would be a
+      // password reset that never came and left no trace.
       this.logger.warn(`Immediate send failed for ${dto.toEmail}, falling back to queue: ${(err as Error).message}`);
       await this.queue({ ...dto, bypassSuppression: true });
     }
@@ -472,18 +508,84 @@ ${emailFooterRows({
     return this.sendBranded(await this.applyBranding(input));
   }
 
-  /** The provider call itself, plus the bookkeeping that must follow a success. */
+  /**
+   * Which provider this community is permitted to send on right now (v2-56).
+   *
+   * **The same question the dispatcher asks, minus the budgets.** Enabled and
+   * configured are settings an operator chose and this path must respect; a
+   * spent daily allowance is not, and `countImmediateSend` says why at length
+   * -- a quota is a worse reason to withhold a password reset than it is to
+   * delay a queued invite. So the two paths agree about what is switched on and
+   * deliberately disagree about what is affordable.
+   *
+   * `findFirst` returning nothing is not "off". A community that has never
+   * saved email settings has no row, and `EMAIL_PROVIDER_DEFAULTS` says Brevo
+   * is enabled -- which is the state almost every community is in, and it sent
+   * mail perfectly well before this method existed. Reading a missing row as
+   * disabled would have made this change an outage rather than a fix.
+   */
+  async resolveImmediateProvider(): Promise<ImmediateProvider | null> {
+    const config = await this.prisma.email_provider_config.findFirst();
+    const brevoEnabled = config?.brevoEnabled ?? EMAIL_PROVIDER_DEFAULTS.brevoEnabled;
+    const resendEnabled =
+      config?.resendOverflowEnabled ?? EMAIL_PROVIDER_DEFAULTS.resendOverflowEnabled;
+
+    if (brevoEnabled && (await this.brevo.isConfigured())) return 'brevo';
+    if (resendEnabled && (await this.resend.isConfigured())) return 'resend';
+    return null;
+  }
+
+  /**
+   * The provider call itself, plus the bookkeeping that must follow a success.
+   *
+   * **This used to call `brevo.send` outright** (v2-56), which is how switching
+   * Brevo off stopped the queue and nothing else: password resets, security
+   * alerts, verifications and two event mails kept going out through a provider
+   * the operator had disabled, and the email log recorded `brevo` beside each
+   * one while the screen above it showed the provider as off. A control that
+   * does not control is worse than no control, because the operator believes
+   * the leaked key or the overspent account is now out of use.
+   */
   private async sendBranded(dto: QueueEmailDto): Promise<BrevoSendResult> {
-    const result = await this.brevo.send({
-      toEmail: dto.toEmail,
-      toName: dto.toName,
-      subject: dto.subject,
-      htmlBody: dto.htmlBody,
-      textBody: dto.textBody,
-      attachments: dto.attachments,
-    });
-    await this.countImmediateSend();
-    await this.recordImmediateSend(dto);
+    const provider = await this.resolveImmediateProvider();
+
+    if (provider === null) {
+      throw new NoPermittedEmailProviderError(
+        'No email provider is switched on for this community, so nothing was sent. ' +
+          'Enable Brevo (or Resend overflow) on Admin → Email and make sure its ' +
+          'API key and From address are set.',
+      );
+    }
+
+    let result: BrevoSendResult;
+    if (provider === 'brevo') {
+      result = await this.brevo.send({
+        toEmail: dto.toEmail,
+        toName: dto.toName,
+        subject: dto.subject,
+        htmlBody: dto.htmlBody,
+        textBody: dto.textBody,
+        attachments: dto.attachments,
+      });
+    } else {
+      await this.resend.send({
+        toEmail: dto.toEmail,
+        toName: dto.toName,
+        subject: dto.subject,
+        htmlBody: dto.htmlBody,
+        textBody: dto.textBody,
+        attachments: dto.attachments,
+      });
+      // No id to report. Resend's response carries one, but the only consumer
+      // of this value matches Brevo's deliverability callbacks against it
+      // (v2-48), and a Resend id presented there would match nothing while
+      // looking like it should. `BrevoSendResult` already documents that
+      // nothing may depend on it being non-null.
+      result = { messageId: null };
+    }
+
+    await this.countImmediateSend(provider);
+    await this.recordImmediateSend(dto, provider);
     // The account allowance we hold is now one send out of date. Dropping it
     // rather than re-reading it is what keeps this off the critical path: a
     // password reset is something a person is waiting on, and clearing a map
@@ -515,7 +617,7 @@ ${emailFooterRows({
    * withhold those than it is to delay a queued invite. The counter still tells
    * the truth about what was used.
    */
-  private async countImmediateSend(): Promise<void> {
+  private async countImmediateSend(provider: ImmediateProvider): Promise<void> {
     try {
       const dayStart = quotaDayStart(new Date(), this.quotaTimeZone);
 
@@ -531,8 +633,18 @@ ${emailFooterRows({
         data: { brevoSentToday: 0, resendSentToday: 0, lastResetDate: dayStart },
       });
 
+      // The counter that moves is the one belonging to the provider that
+      // actually sent (v2-56). Before the immediate path could use Resend this
+      // was unconditionally `brevoSentToday`, which was right only while Brevo
+      // was the sole possibility; left as it was, an overflow send would have
+      // spent Brevo's budget on a message Brevo never saw.
       await this.prisma.email_provider_config.updateMany({
-        data: { brevoSentToday: { increment: 1 }, lastSuccessfulSendAt: new Date() },
+        data: {
+          ...(provider === 'brevo'
+            ? { brevoSentToday: { increment: 1 } }
+            : { resendSentToday: { increment: 1 } }),
+          lastSuccessfulSendAt: new Date(),
+        },
       });
     } catch (err) {
       // Never let bookkeeping fail the send it is describing.
@@ -563,7 +675,10 @@ ${emailFooterRows({
    * swallows its own: the message has already gone, and losing its log entry is
    * much better than throwing on a caller who believes the send succeeded.
    */
-  private async recordImmediateSend(dto: QueueEmailDto): Promise<void> {
+  private async recordImmediateSend(
+    dto: QueueEmailDto,
+    provider: ImmediateProvider,
+  ): Promise<void> {
     try {
       await this.prisma.email_queue.create({
         data: {
@@ -577,7 +692,11 @@ ${emailFooterRows({
           textBody: dto.textBody ?? null,
           priority: dto.priority ?? 5,
           status: EmailQueueStatus.SENT,
-          provider: EmailProvider.BREVO,
+          // `GMAIL` is what the enum calls Resend, and it is wrong -- see
+          // `v2-57`, which renames the value with a backfill. Spelled the same
+          // way the dispatcher spells it so that one migration corrects both
+          // paths at once rather than leaving this one behind.
+          provider: provider === 'brevo' ? EmailProvider.BREVO : EmailProvider.GMAIL,
           attempts: 1,
           lastAttemptAt: new Date(),
           sentAt: new Date(),
@@ -966,12 +1085,43 @@ ${emailFooterRows({
     });
   }
 
-  async retryFailed(): Promise<number> {
-    const result = await this.prisma.email_queue.updateMany({
-      where: { status: EmailQueueStatus.FAILED },
-      data: { status: EmailQueueStatus.PENDING, attempts: 0, errorMessage: null },
-    });
-    return result.count;
+  /**
+   * Puts failed and blocked messages back in the queue (v2-63).
+   *
+   * **`BLOCKED` used to be excluded, and it is the status most likely to need
+   * this.** A message takes it when no provider was permitted at the moment the
+   * dispatcher reached it -- which, per `v2-56` and `v2-65`, is the normal
+   * landing state of every imported community until somebody turns the provider
+   * on. So the one button an operator presses after fixing the setting ignored
+   * precisely the mail the setting had stopped. Found trying to re-send an
+   * invitation: the only way out was to revoke the invite and have somebody
+   * create it again (`v2-64`).
+   *
+   * **The two counts come back separately because they are different claims.**
+   * Retrying a failure is "try that again"; releasing a blocked message is "the
+   * provider is fixed now, send what you held". An operator who has just
+   * changed a toggle wants to see the second number, and a single total would
+   * hide it.
+   *
+   * `attempts` is reset for both. A blocked message has usually made no attempt
+   * at all -- the dispatcher refuses before calling anybody -- so this is a
+   * no-op there and matters only for the failures, where it is what buys them a
+   * fresh run at `MAX_ATTEMPTS`.
+   */
+  async retryFailed(): Promise<{ retried: number; released: number }> {
+    // Two statements rather than one `in`, because the response distinguishes
+    // them and `updateMany` reports only a total.
+    const [failed, blocked] = await Promise.all([
+      this.prisma.email_queue.updateMany({
+        where: { status: EmailQueueStatus.FAILED },
+        data: { status: EmailQueueStatus.PENDING, attempts: 0, errorMessage: null },
+      }),
+      this.prisma.email_queue.updateMany({
+        where: { status: EmailQueueStatus.BLOCKED },
+        data: { status: EmailQueueStatus.PENDING, attempts: 0, errorMessage: null },
+      }),
+    ]);
+    return { retried: failed.count, released: blocked.count };
   }
 
   async getNotificationPrefs(userId: number): Promise<NotificationPreferences> {

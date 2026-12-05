@@ -4,6 +4,7 @@ import { PrismaService } from '../../database/prisma/prisma.service';
 import { requireTenantId } from '../../common/tenant/tenant-store';
 import { TenantResolutionService } from '../../common/tenant/tenant-resolution.service';
 import { EMAIL_SEND_TIMEOUT_MS } from './email.constants';
+import type { EmailAttachment } from './brevo.service';
 
 export interface ResendSendPayload {
   toEmail: string;
@@ -11,6 +12,18 @@ export interface ResendSendPayload {
   subject: string;
   htmlBody?: string | null;
   textBody?: string | null;
+  /**
+   * Carried for the same reason Brevo's payload carries them (v2-56).
+   *
+   * Until the immediate-send path honoured `brevoEnabled`, nothing that
+   * attached a file could ever reach Resend -- only the dispatcher did, and
+   * `queue()` drops attachments (see `v2-50`). Now that an invite or a
+   * self-test send falls through to Resend when Brevo is switched off, a
+   * provider that silently ignored the `.ics` would turn "we used the overflow
+   * provider" into "the calendar entry never arrived", which is a far worse
+   * failure than the one the fallback is there to prevent.
+   */
+  attachments?: EmailAttachment[];
 }
 
 @Injectable()
@@ -74,6 +87,19 @@ export class ResendService {
 
     if (payload.htmlBody) body['html'] = payload.htmlBody;
     if (payload.textBody) body['text'] = payload.textBody;
+
+    // Base64 at the edge, exactly as BrevoService does it: `content` on an
+    // EmailAttachment is utf-8 text (an `.ics` body, in every present caller),
+    // and both providers want it encoded. `content_type` is snake_case here
+    // and absent from Brevo's payload -- the two APIs differ, which is why
+    // this is spelled out per provider rather than shared.
+    if (payload.attachments?.length) {
+      body['attachments'] = payload.attachments.map((a) => ({
+        filename: a.name,
+        content: Buffer.from(a.content, 'utf-8').toString('base64'),
+        ...(a.contentType ? { content_type: a.contentType } : {}),
+      }));
+    }
 
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',

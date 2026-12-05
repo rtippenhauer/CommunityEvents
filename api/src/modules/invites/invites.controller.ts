@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseIntPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { InvitesService } from './invites.service';
 import { CreateInviteDto } from './dto/create-invite.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -46,6 +46,21 @@ export class InvitesController {
   @Roles(UserRole.ADMIN)
   revoke(@Param('id', ParseIntPipe) id: number) {
     return this.invitesService.revoke(id);
+  }
+
+  /**
+   * Send an existing invitation again, on the same token (v2-64).
+   *
+   * `JwtAuthGuard` only, with the ownership check in the service: an admin may
+   * re-send anybody's, a member only their own. That is the same split
+   * `revoke`/`revokeOwn` express as two routes; here it is one route because
+   * the action is identical either way and only the permission differs.
+   */
+  @Post(':id/resend')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  resend(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: User) {
+    return this.invitesService.resend(id, user);
   }
 
   @Patch(':id/revoke-own')

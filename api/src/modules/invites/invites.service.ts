@@ -14,6 +14,7 @@ import { onColorFor } from '../../common/utils/color.util';
 import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
 import { toPublicUser } from '../../common/utils/public-user.util';
 import { TenantResolutionService } from '../../common/tenant/tenant-resolution.service';
+import { isElevatedRole } from '../../common/utils/roles.util';
 
 const EVENT_INVITE_MAX_USES = 10;
 
@@ -100,46 +101,138 @@ export class InvitesService {
     });
 
     if (dto.type === InviteType.MEMBER && dto.boundToEmail) {
-      // The invite's own tenant. `invites` is scoped, so a link to another
-      // community's host cannot find the token and the invite reads as invalid.
-      const appUrl = await this.tenantResolution.baseUrlFor(saved.tenantId);
-      const brandName = await this.appConfig.getSiteSetting('brand_name');
-      // The line under the invitation is the community's own tagline, the one
-      // it edits in Site Settings. It used to be a hardcoded "people who love
-      // good food and great company" — true of DinnerBears, an assertion about
-      // a stranger's community anywhere else.
-      const tagline = (await this.appConfig.getSiteSetting('brand_tagline')).trim();
-      // The button used to be a hardcoded #1e4d8c, a blue belonging to no
-      // community at all (v2-10).
-      const primary = await this.appConfig.getSiteSetting('theme_color_primary');
-      const onPrimary = onColorFor(primary);
-      const inviteUrl = `${appUrl}/login?token=${saved.token}`;
-      const inviterName = creator.fullName || `A ${brandName} member`;
+      await this.sendMemberInviteEmail(saved, creator);
+    }
 
-      await this.emailService.queue({
-        toEmail: dto.boundToEmail,
-        toName: dto.boundToName ?? undefined,
-        subject: `${inviterName} invited you to ${brandName}!`,
-        category: EmailCategory.INVITE,
-        templateId: EmailTemplate.INVITE,
-        templateParams: {
-          inviter_name: inviterName,
-          invite_url: inviteUrl,
-          invitee_name: dto.boundToName ?? dto.boundToEmail,
-          brand_name: brandName,
-          brand_tagline: tagline,
-        },
-        htmlBody: `
+    return saved;
+  }
+
+  /**
+   * Composes and queues the invitation email for a bound member invite.
+   *
+   * **Extracted from `create` so it can be sent a second time** (v2-64). It
+   * takes the saved row rather than the DTO, which is what makes a re-send
+   * possible at all: every value in the message that identifies the invitation
+   * comes from the row, so the link it builds is the link the first attempt
+   * built. Nothing here mints a token or moves an expiry.
+   */
+  private async sendMemberInviteEmail(invite: Invite, creator: User): Promise<void> {
+    if (!invite.boundToEmail) return;
+
+    // The invite's own tenant. `invites` is scoped, so a link to another
+    // community's host cannot find the token and the invite reads as invalid.
+    const appUrl = await this.tenantResolution.baseUrlFor(invite.tenantId);
+    const brandName = await this.appConfig.getSiteSetting('brand_name');
+    // The line under the invitation is the community's own tagline, the one
+    // it edits in Site Settings. It used to be a hardcoded "people who love
+    // good food and great company" — true of DinnerBears, an assertion about
+    // a stranger's community anywhere else.
+    const tagline = (await this.appConfig.getSiteSetting('brand_tagline')).trim();
+    // The button used to be a hardcoded #1e4d8c, a blue belonging to no
+    // community at all (v2-10).
+    const primary = await this.appConfig.getSiteSetting('theme_color_primary');
+    const onPrimary = onColorFor(primary);
+    const inviteUrl = `${appUrl}/login?token=${invite.token}`;
+    const inviterName = creator.fullName || `A ${brandName} member`;
+
+    // **The copy says when the link expires, and it is computed from the row**
+    // (v2-64). It was a hardcoded "expires in 48 hours", which is true of a
+    // first send and a lie on a re-send made a day later -- the expiry does not
+    // move, so the sentence has to.
+    //
+    // **Nearest hour, not up and not down.** Rounding up turns a freshly
+    // created invite's 5h 59m 59s into "6 hours", but also turns an even 6
+    // hours into 7 -- promising time that does not exist. Rounding down reads
+    // "47 hours" on a first send, where the window is 48 and the old copy said
+    // so. Nearest is right on both, and a floor of 1 keeps the sentence sane in
+    // the last minutes rather than saying "expires in 0 hours", which reads as
+    // already dead when the link still works.
+    const hoursLeft = Math.max(
+      1,
+      Math.round((invite.expiresAt.getTime() - Date.now()) / (60 * 60 * 1000)),
+    );
+    const expiryLine =
+      hoursLeft === 1 ? 'This link expires within the hour' : `This link expires in ${hoursLeft} hours`;
+
+    await this.emailService.queue({
+      toEmail: invite.boundToEmail,
+      toName: invite.boundToName ?? undefined,
+      subject: `${inviterName} invited you to ${brandName}!`,
+      category: EmailCategory.INVITE,
+      templateId: EmailTemplate.INVITE,
+      templateParams: {
+        inviter_name: inviterName,
+        invite_url: inviteUrl,
+        invitee_name: invite.boundToName ?? invite.boundToEmail,
+        brand_name: brandName,
+        brand_tagline: tagline,
+      },
+      htmlBody: `
           <h2>You're invited to ${brandName}!</h2>
           <p><strong>${inviterName}</strong> has invited you to join ${brandName}.</p>
           ${tagline ? `<p style="color:#666">${tagline}</p>` : ''}
           <p><a href="${inviteUrl}" style="background:${primary};color:${onPrimary};padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;margin:16px 0">Accept Invite</a></p>
-          <p style="color:#888;font-size:0.85em">This link expires in 48 hours and can only be used by this email address.</p>
+          <p style="color:#888;font-size:0.85em">${expiryLine} and can only be used by this email address.</p>
         `,
-      });
+    });
+  }
+
+  /**
+   * Sends the invitation again, on the same token (v2-64).
+   *
+   * **The duplicate guard in `create` has no release valve, and that was the
+   * defect.** A second invitation to an address that already has a live one is
+   * refused, correctly -- an admin pressing a button twice should not send two.
+   * But when the first send failed for a reason outside the invitation, which
+   * is exactly what happened on the day of the cutover (the provider was off,
+   * so the mail sat at `blocked`), there was no way to try again either. The
+   * only route forward was to revoke the row so the guard stopped matching and
+   * ask somebody to create the whole thing from scratch.
+   *
+   * **It re-queues; it does not re-issue.** The token is untouched, so a link
+   * already in somebody's inbox keeps working and the two copies are the same
+   * invitation rather than a race between two. That is also why this cannot
+   * extend the expiry: a member holding the first mail would find their link
+   * dead while a later copy of the same invitation still worked, and nothing
+   * would explain the difference. The 48 hours are counted from when the
+   * invitation was created, which is what the invitation says.
+   *
+   * Returns the row so the caller can show the unchanged expiry rather than
+   * implying it moved.
+   */
+  async resend(id: number, actor: User): Promise<Invite> {
+    const invite = await this.prisma.invites.findUnique({ where: { id } });
+    if (!invite) throw new NotFoundException('Invite not found');
+
+    // An admin may re-send anybody's; a member only their own, matching
+    // `revoke` and `revokeOwn`.
+    if (!isElevatedRole(actor.role) && invite.createdBy !== actor.id) {
+      throw new ForbiddenException('Not your invite');
     }
 
-    return saved;
+    if (invite.type !== InviteType.MEMBER || !invite.boundToEmail) {
+      // A link invite has no address to send to. It is shared by whoever holds
+      // it, which is why it has no email in the first place.
+      throw new BadRequestException('Only an emailed member invitation can be re-sent');
+    }
+    if (invite.isRevoked) throw new BadRequestException('This invite has been revoked');
+    if (invite.redeemedAt) throw new BadRequestException('Invite has already been accepted');
+    if (invite.expiresAt <= new Date()) {
+      // Deliberately not re-sending an expired invitation rather than quietly
+      // extending it. The recipient would get a link that fails, and the fix is
+      // a new invitation -- which the duplicate guard now permits, because an
+      // expired row does not match it (`create` requires `expiresAt > now`).
+      throw new BadRequestException('This invite has expired — create a new one instead');
+    }
+
+    // The inviter named in the message stays the original one. The person
+    // pressing the button is re-sending somebody else's invitation, not issuing
+    // their own, and the recipient knows the first name rather than this one.
+    const creator = await this.prisma.users.findUnique({ where: { id: invite.createdBy } });
+    if (!creator) throw new BadRequestException('The member who created this invitation no longer exists');
+
+    await this.sendMemberInviteEmail(invite, creator);
+    return invite;
   }
 
   async validate(token: string, email?: string): Promise<Invite> {

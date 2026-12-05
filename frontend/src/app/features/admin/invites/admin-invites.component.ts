@@ -192,7 +192,15 @@ interface Invite {
           </div>
         </mat-card-header>
         <mat-card-content>
-          <table mat-table [dataSource]="filteredInvites()" class="invites-table">
+          <!-- Scrolls inside the card rather than overflowing it. At phone
+               width the six columns need about 580px, and without this the
+               actions column simply fell off the end: Copy, Hide, Revoke and
+               (v2-64) Send again all sat at the same off-screen coordinates,
+               unreachable. Pre-existing — all four are affected equally — but
+               an action nobody can reach is not an action, so it is fixed here
+               rather than left for the one button that is new. -->
+          <div class="table-scroll">
+            <table mat-table [dataSource]="filteredInvites()" class="invites-table">
             <ng-container matColumnDef="type">
               <th mat-header-cell *matHeaderCellDef>Type</th>
               <td mat-cell *matCellDef="let row">
@@ -245,8 +253,8 @@ interface Invite {
             </ng-container>
 
             <ng-container matColumnDef="actions">
-              <th mat-header-cell *matHeaderCellDef></th>
-              <td mat-cell *matCellDef="let row">
+              <th mat-header-cell *matHeaderCellDef class="actions-cell"></th>
+              <td mat-cell *matCellDef="let row" class="actions-cell">
                 <button
                   mat-icon-button
                   (click)="copyToken(row.token)"
@@ -263,6 +271,24 @@ interface Invite {
                 >
                   <mat-icon>{{ isHidden(row.id) ? 'visibility' : 'visibility_off' }}</mat-icon>
                 </button>
+                <!-- Re-send, on the same token (v2-64). Offered only for an
+                     emailed invitation that is still live: a link invite has no
+                     address, and an expired one needs a new invitation rather
+                     than a second copy of a dead link. Before this existed the
+                     only way to get an invitation out after a failed send was
+                     to revoke it — the button beside this one — and ask
+                     somebody to create the whole thing again. -->
+                @if (canResend(row)) {
+                  <button
+                    mat-icon-button
+                    (click)="resend(row)"
+                    [disabled]="resendingId() === row.id"
+                    aria-label="Send this invitation again"
+                    title="Send again (same link, same expiry)"
+                  >
+                    <mat-icon>forward_to_inbox</mat-icon>
+                  </button>
+                }
                 @if (!row.isRevoked && !isExpired(row) && !isHidden(row.id)) {
                   <button
                     mat-icon-button
@@ -284,7 +310,8 @@ interface Invite {
               [class.row-hidden]="isHidden(row.id)"
               [class.row-inactive]="row.isRevoked || isExpired(row)"
             ></tr>
-          </table>
+            </table>
+          </div>
           @if (filteredInvites().length === 0) {
             <p class="empty-state">No invites match the current filters.</p>
           }
@@ -349,8 +376,26 @@ interface Invite {
         align-items: center;
         font-size: 0.85rem;
       }
+      .table-scroll {
+        overflow-x: auto;
+        /* Momentum scrolling on iOS, and a scrollbar that does not sit on top
+           of the last row on platforms that reserve space for one. */
+        -webkit-overflow-scrolling: touch;
+      }
       .invites-table {
         width: 100%;
+        /* Below this the columns compress until the action buttons stack
+           instead of the row scrolling, which is the state that hid them. */
+        min-width: 700px;
+      }
+      /* Four 40px icon buttons on one line. Left to itself the column took the
+         width of one of them and stacked the rest four rows deep, which is
+         what a narrow viewport did to this column before the fourth button
+         existed as well. */
+      .actions-cell {
+        width: 180px;
+        min-width: 180px;
+        white-space: nowrap;
       }
       .type-cell {
         display: flex;
@@ -401,6 +446,8 @@ export class AdminInvitesComponent implements OnInit {
 
   readonly invites = signal<Invite[]>([]);
   readonly newInviteUrl = signal<string | null>(null);
+  /** The row whose re-send is in flight, so only its button is disabled. */
+  readonly resendingId = signal<number | null>(null);
   readonly columns = ['type', 'boundToEmail', 'uses', 'expires', 'status', 'actions'];
 
   showExpired = false;
@@ -467,6 +514,47 @@ export class AdminInvitesComponent implements OnInit {
       error: (err) => {
         const msg = err?.error?.message ?? 'Failed to create invite';
         this.snackBar.open(msg, 'OK', { duration: 4000 });
+      },
+    });
+  }
+
+  /**
+   * Whether this row can be re-sent (v2-64).
+   *
+   * The same conditions the API enforces, so the button is absent rather than
+   * present-and-refused. An emailed member invitation only: a link invite has
+   * nobody to send it to, and it is shared by whoever holds it.
+   */
+  canResend(row: Invite): boolean {
+    return (
+      row.type === 'member' &&
+      !!row.boundToEmail &&
+      !row.isRevoked &&
+      !row.redeemedAt &&
+      !this.isExpired(row)
+    );
+  }
+
+  resend(row: Invite): void {
+    this.resendingId.set(row.id);
+    this.http.post(`/api/v1/invites/${row.id}/resend`, {}).subscribe({
+      next: () => {
+        // Says what it did and what it did not do. The recipient's existing
+        // link still works and the expiry has not moved, which is the thing an
+        // admin would otherwise have to guess at.
+        this.snackBar.open(
+          `Invitation re-sent to ${row.boundToEmail} — same link, same expiry`,
+          'OK',
+          { duration: 4000 },
+        );
+        this.resendingId.set(null);
+        this.loadInvites();
+      },
+      error: (err: { error?: { message?: string } }) => {
+        this.snackBar.open(err?.error?.message ?? 'Could not re-send the invitation', 'OK', {
+          duration: 5000,
+        });
+        this.resendingId.set(null);
       },
     });
   }

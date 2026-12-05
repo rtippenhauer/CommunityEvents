@@ -491,8 +491,11 @@ export class AdminController {
   @Roles(UserRole.ADMIN)
   @HttpCode(200)
   async retryFailed() {
-    const count = await this.emailService.retryFailed();
-    return { retried: count };
+    // Both numbers go to the screen (v2-63). `retried` is failures given
+    // another run; `released` is messages that were blocked because no provider
+    // was permitted and are now queued again. The second is the one an operator
+    // who has just enabled a provider is looking for.
+    return this.emailService.retryFailed();
   }
 
   @Delete('email/:id')

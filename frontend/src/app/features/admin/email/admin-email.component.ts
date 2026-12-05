@@ -155,6 +155,19 @@ interface EmailConfig {
    * an empty key field means "cannot send at all" rather than "inheriting".
    */
   mayUseDeploymentCredentials: boolean;
+  /**
+   * Whether credentials are stored for a provider that is switched off, so
+   * nothing will ever be sent through them (v2-65).
+   *
+   * Derived by the API rather than here, so the screen and the endpoint agree
+   * on what "configured but off" means. Saving a key deliberately does not
+   * flip the toggle — enabling a provider stays a decision — and until this
+   * existed nothing said so, which is how an imported community's natural
+   * sequence (paste the key, run the setup check, send an invitation) ended
+   * with the invitation blocked and no explanation.
+   */
+  brevoConfiguredButOff: boolean;
+  resendConfiguredButOff: boolean;
   // Deliverability callbacks. The token itself never reaches the browser --
   // it is minted server-side, handed to Brevo through their API and stored
   // encrypted, so the screen only ever learns whether one is registered.
@@ -242,14 +255,15 @@ interface EmailConfig {
           <mat-card-header>
             <mat-card-title>Today's Send Counts</mat-card-title>
             <div class="header-actions">
-              @if (failedCount() > 0) {
+              @if (retryableCount() > 0) {
                 <button
                   mat-stroked-button
                   color="warn"
                   (click)="retryFailed()"
                   [disabled]="retrying()"
+                  [matTooltip]="retryTooltip()"
                 >
-                  <mat-icon>replay</mat-icon> Retry {{ failedCount() }} Failed
+                  <mat-icon>replay</mat-icon> Retry {{ retryableCount() }}
                 </button>
               }
               <button
@@ -275,6 +289,22 @@ interface EmailConfig {
                     (change)="patchConfig({ brevoEnabled: $event.checked })"
                   />
                 </div>
+                @if (cfg.brevoConfiguredButOff) {
+                  <p class="provider-off-warning">
+                    <mat-icon inline>warning</mat-icon>
+                    <!-- One span, not loose text and <strong>s. The row is a
+                         flex container so the icon can sit beside the message,
+                         and every direct child of a flex container becomes a
+                         flex item -- which turned each emphasised word into its
+                         own column and shredded the sentence at phone width. -->
+                    <span>
+                      Brevo has credentials but is switched off, so nothing will send
+                      through it. Mail that is queued meanwhile is held as
+                      <strong>blocked</strong> — turn the toggle on and use
+                      <strong>Retry</strong> below to release it.
+                    </span>
+                  </p>
+                }
                 <div class="provider-stat">
                   <span>This community sent</span>
                   <strong>{{ cfg.brevoSentToday }} / {{ cfg.brevoDailyLimit }}</strong>
@@ -300,6 +330,15 @@ interface EmailConfig {
                     (change)="patchConfig({ resendOverflowEnabled: $event.checked })"
                   />
                 </div>
+                @if (cfg.resendConfiguredButOff) {
+                  <p class="provider-off-warning">
+                    <mat-icon inline>warning</mat-icon>
+                    <span>
+                      Resend has an API key but overflow is switched off, so it will
+                      never be used.
+                    </span>
+                  </p>
+                }
                 <div class="provider-stat">
                   <span>Sent today</span>
                   <strong>{{ cfg.resendSentToday }} / {{ cfg.resendDailyLimit }}</strong>
@@ -629,7 +668,9 @@ interface EmailConfig {
             <mat-card-title>Email Log</mat-card-title>
             <mat-card-subtitle>
               Everything this community has sent. {{ pendingCount() }} waiting,
-              {{ failedCount() }} failed.
+              {{ failedCount() }} failed@if (blockedCount() > 0) {<span
+                >, {{ blockedCount() }} blocked because no provider was on</span
+              >}.
             </mat-card-subtitle>
           </mat-card-header>
           <mat-card-content>
@@ -925,6 +966,33 @@ interface EmailConfig {
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
+      /* A caution tint, which CLAUDE.md permits alongside success and error:
+         the same amber this file already uses for the in-flight self-test
+         states, rather than a fourth colour meaning nearly the same thing. */
+      .provider-off-warning {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+
+        /* The icon keeps its size; the sentence takes the rest and wraps as
+           one block. Without the shrink guard a long message squeezes the
+           icon to a sliver instead of wrapping. */
+        mat-icon {
+          flex: 0 0 auto;
+        }
+
+        span {
+          flex: 1 1 auto;
+          min-width: 0;
+        }
+        margin: 8px 0 10px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: rgba(138, 109, 59, 0.1);
+        color: #8a6d3b;
+        font-size: 0.8rem;
+        line-height: 1.45;
+      }
       .counter-note {
         margin: 10px 0 0;
         color: #777;
@@ -1348,6 +1416,17 @@ export class AdminEmailComponent implements OnInit {
    * vanish with work still outstanding.
    */
   readonly failedCount = computed(() => this.counts()['failed'] ?? 0);
+  /**
+   * Messages the dispatcher refused to send because no provider was permitted
+   * (v2-63).
+   *
+   * Beside `failedCount` rather than folded into it, because the button acts on
+   * both and the sentence it shows has to name them separately — an operator
+   * who has just switched a provider on is looking for this number, and a
+   * combined total would hide it behind whatever happened to have failed.
+   */
+  readonly blockedCount = computed(() => this.counts()['blocked'] ?? 0);
+  readonly retryableCount = computed(() => this.failedCount() + this.blockedCount());
   readonly pendingCount = computed(() => this.counts()['pending'] ?? 0);
 
   readonly expandedRowId = signal<number | null>(null);
@@ -1965,11 +2044,32 @@ export class AdminEmailComponent implements OnInit {
     });
   }
 
+  /** What the button will do, spelled out, because it does two things (v2-63). */
+  readonly retryTooltip = computed(() => {
+    const failed = this.failedCount();
+    const blocked = this.blockedCount();
+    const parts: string[] = [];
+    if (failed > 0) parts.push(`retry ${failed} that failed`);
+    if (blocked > 0) parts.push(`release ${blocked} held because no provider was on`);
+    return parts.join(' and ');
+  });
+
   retryFailed(): void {
     this.retrying.set(true);
-    this.http.post<{ retried: number }>('/api/v1/admin/email/retry-failed', {}).subscribe({
+    this.http
+      .post<{ retried: number; released: number }>('/api/v1/admin/email/retry-failed', {})
+      .subscribe({
       next: (res) => {
-        this.snackBar.open(`${res.retried} email(s) queued for retry`, 'OK', { duration: 3000 });
+        // Both numbers, because they are different claims and the operator
+        // pressed one button meaning one of them. A blocked message being
+        // released is "the provider is fixed now"; a failure being retried is
+        // "try that again".
+        const parts: string[] = [];
+        if (res.retried > 0) parts.push(`${res.retried} failed email(s) queued for retry`);
+        if (res.released > 0) parts.push(`${res.released} blocked email(s) released`);
+        this.snackBar.open(parts.length > 0 ? parts.join(', ') : 'Nothing to retry', 'OK', {
+          duration: 4000,
+        });
         this.retrying.set(false);
         this.loadLog();
       },
