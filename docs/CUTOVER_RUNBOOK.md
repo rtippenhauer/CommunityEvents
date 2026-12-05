@@ -350,10 +350,28 @@ docker exec CommunityEvents-v2-Prod sh -c 'ls /app/uploads | head; echo "---"; l
 **9a. Log in** at the host with your **existing v1 password** — `password_hash`
 is imported, so there is nothing to reset.
 
-**9b. Brevo** — Admin → Email. Enter the API key and enable the provider. The
-import deliberately brings the config across with the key withheld and both
-providers off, so **mail does not work until you do this**, and registration,
-verification and password resets are all mail.
+**9b. Brevo** — Admin → Email. Enter the API key, the From address, **and
+switch the provider on**. The import deliberately brings the config across with
+the key withheld and both providers off, so **mail does not work until you do
+this**, and registration, verification and password resets are all mail.
+
+The toggle is a *separate field from the key*, and entering a key does not flip
+it. Confirmed on stage, 2026-12-04: key and sender set, `brevo_enabled = 0`, and
+the result was an invitation stuck at `blocked` with
+`No provider available or daily limit reached`.
+
+**The Setup check does not prove this.** It can report "mail works both ways"
+while every queued message is dead, because an immediate send
+(`sendNowOrThrow` → `brevo.send`) gates only on `isConfigured()` — key plus From
+address — and never reads `brevoEnabled`. Only the dispatcher reads the flag.
+So after enabling, **prove a queued message sends**: invite somebody and watch
+the Email Log row reach `sent`. The self-test alone is not evidence.
+
+**A `blocked` row never retries.** The sweep claims `status: PENDING` only, and
+the admin "retry failed" button covers `FAILED`, not `BLOCKED`. Anything blocked
+before you fixed the toggle stays blocked forever — re-send it from the UI, or
+`UPDATE email_queue SET status='pending', attempts=0, error_message=NULL WHERE
+id=? AND status='blocked'`.
 
 **9c. Google OAuth** — Admin → the community's integrations. `tenant_secrets`
 is not imported, so these are entered by hand. Redirect URIs must match the
@@ -362,6 +380,66 @@ live host.
 **9d. VAPID** — web push needs this deployment to carry **v1's** keys or every
 existing subscription is dead. Prod was confirmed matching on `BNgDaojn…`;
 check rather than assume.
+
+**9e. Contact addresses and inbound mail — order matters.** Admin → Settings,
+"Contact Addresses". Four keys, all blank by default and all inheriting the
+deployment's values, which is why a DinnerBears calendar entry otherwise tells
+members to reply to `hello@communityeventsproject.com`.
+
+Set **Support / reply-to** to `hello@dinnerbears.com`. Verified 2026-12-04 to
+forward to `rtippenhauer+hellodinnerbear@gmail.com`, so it is a real mailbox.
+
+**Do not set Mail domain until the Worker is repointed.** Setting it moves the
+calendar organizer and event organizer too, and
+`calendar@dinnerbears.com` currently routes to **v1's** Worker
+(`dinnerbear_calendar`), which POSTs to v1's API. Replies would not bounce —
+they would be accepted and filed against v1, with Cloudflare reporting them
+Handled. A silent wrong-system delivery, which is harder to spot than an error.
+
+`API_URL` on `communityevents_calendar` is already
+`https://communityeventsproject.com` (confirmed 2026-12-04), so there is
+nothing to set there.
+
+**Repointing `calendar@dinnerbears.com` is REQUIRED, and not because of Mail
+domain.** Every invitation v1 already sent carries
+`ORGANIZER: calendar@dinnerbears.com`. Once v1 stops, a member pressing Accept
+on any of those mails that address — which still routes to `dinnerbear_calendar`
+and a dead v1 API. Repoint it to `communityevents_calendar` (Cloudflare →
+dinnerbears.com → Email → Email Routing) **at cutover, after v1 stops** — until
+then that address is v1's and must keep working.
+
+Once repointed, replies to old invitations resolve correctly: the address is not
+`calendar-stage@`, so the Worker posts to `API_URL`; `parseEventUid` accepts
+v1's legacy `dinnerbears-event-N@dinnerbears.com` form; and `--preserve-event-ids`
+means `N` still names the right dinner. The event is found via `runUnscoped`, so
+the host being `communityeventsproject.com` is a logged note, not a failure.
+
+**Mail domain is optional polish and goes last.** Blank works — that is what
+stage runs. The only difference is the organizer address in entry metadata,
+which most clients never surface; members see the reply-to. Defer it to a quiet
+week rather than spending cutover night on it.
+
+Both zones carry a catch-all `drop`, so every address needs its own explicit
+rule — there is no inheritance to fall back on.
+
+**9f. Facebook sync.** The import carries `facebook_accounts` across verbatim,
+including stale test rows. Stage's import brought over a "Zqx Testperson" from
+September 2026. Before the first prod sync, list them so the review queue holds
+no surprises:
+
+```sql
+SELECT id, display_name, facebook_user_id, status, user_id, created_at, last_seen_at
+FROM facebook_accounts ORDER BY last_seen_at DESC;
+```
+
+Anything stale and `unmatched` should be marked `not_member` — **still counted
+in the headcount**, but out of the queue. Do not delete the row; the next sync
+recreates it from the same `facebook_user_id`.
+
+Note also that `recordSeen` trusts the payload completely: whoever holds the
+Muse token can introduce a person who was never in the Facebook group, and they
+will count toward a restaurant booking. Treat the Muse token as a real
+credential.
 
 ---
 
@@ -450,6 +528,20 @@ repeatable as often as needed.
 ---
 
 ## Known, accepted, not to be fixed on the day
+
+**Calendar entries re-create themselves once.** v1 emitted
+`dinnerbears-event-N@dinnerbears.com`; v2 emits
+`communityevents-event-N@communityeventsproject.com` — the platform's domain on
+purpose, so a community changing its domain does not re-identify every event it
+ever published. A UID is a calendar entry's identity, so subscribed members will
+see their existing entries drop and the new ones arrive. Because
+`--preserve-event-ids` keeps `N` identical, it is a one-time re-create rather
+than duplicates, though alarms may re-fire once. Worth one sentence in the
+cutover announcement.
+
+Replies are unaffected: `parseEventUid` accepts both the v2 form and v1's legacy
+`dinnerbears-event-N@dinnerbears.com`, so invitations already sitting in members'
+mailboxes still resolve.
 
 - **Duplicate calendar entries (`v2-53`).** Outbound UIDs use the v2 format, so
   a member's existing invite entry is not updated — they get a second one
