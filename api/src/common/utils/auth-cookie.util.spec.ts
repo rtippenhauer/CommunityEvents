@@ -108,10 +108,25 @@ describe('access token cookie', () => {
       expect(legacyCookieDomainsForHost('dinnerbears.com')).toEqual(['dinnerbears.com']);
     });
 
-    it('strips a leading www. and any port', () => {
+    it('strips a port but KEEPS a leading www.', () => {
+      // The www host is a candidate in its own right: v1 scoped its cookie to
+      // whatever BASE_DOMAIN held, which on DinnerBears production was the www
+      // host. Dropping it here left a live v1 cookie on `.www.dinnerbears.com`
+      // that no Set-Cookie from v2 could reach, and rolled back a cutover.
       expect(legacyCookieDomainsForHost('www.dinnerbears.com:8443')).toEqual([
+        'www.dinnerbears.com',
         'dinnerbears.com',
       ]);
+    });
+
+    it('covers both scopes a v1 cookie could sit on for a www host', () => {
+      const domains = legacyCookieDomainsForHost('www.dinnerbears.com');
+      expect(domains).toContain('www.dinnerbears.com');
+      expect(domains).toContain('dinnerbears.com');
+    });
+
+    it('ignores a trailing dot on the host', () => {
+      expect(legacyCookieDomainsForHost('dinnerbears.com.')).toEqual(['dinnerbears.com']);
     });
 
     it('is case-insensitive', () => {

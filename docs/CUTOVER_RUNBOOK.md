@@ -350,6 +350,22 @@ docker exec CommunityEvents-v2-Prod sh -c 'ls /app/uploads | head; echo "---"; l
 **9a. Log in** at the host with your **existing v1 password** — `password_hash`
 is imported, so there is nothing to reset.
 
+**Then open DevTools → Application → Cookies and confirm there is exactly ONE
+`access_token`.** Two means a v1 cookie survived: v1 scoped its cookie to
+`BASE_DOMAIN`, v2 sets host-only, and a host-only `Set-Cookie` cannot overwrite
+a domain-scoped one, so they sit side by side and the browser sends both. The
+server reads whichever comes first and the dead v1 token wins — a correct
+password appears to work and the session never sticks, with nothing in any log.
+**Incognito working while the normal window fails is the signature.**
+
+This is what rolled back the 2026-12-04 production attempt. v1 production's
+cookie was on `.www.dinnerbears.com`, and `legacyCookieDomainsForHost` stripped
+the `www.` before building its clear list, so it named a domain no cookie was
+ever on. Fixed in `bugfix-legacy-www-cookie-domain` — the host is now emitted
+alongside each parent. **Check anyway**: the clear list is derived from the
+request host, and a community whose v1 `BASE_DOMAIN` pointed somewhere else
+again is still unclearable from here.
+
 **9b. Brevo** — Admin → Email. Enter the API key, the From address, **and
 switch the provider on**. The import deliberately brings the config across with
 the key withheld and both providers off, so **mail does not work until you do

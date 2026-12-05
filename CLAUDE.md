@@ -44,8 +44,11 @@ builder; `e2e/` is Playwright at the repo root.
 v2 items run `/v2-start <N>` → `/v2-testing <N>` → `/v2-done <N>` (branch
 `v2-<N>-<slug>`, tag `v2-<N>`; only `/v2-done` touches `main`). Ad hoc work
 still needs a branch — the current item's, else `bugfix-`/`chore-<slug>` —
-merged by PR with a real merge commit, **never squashed**. `package.json` stays
-on v1's version.
+merged by PR with a real merge commit, **never squashed**. **`package.json` is
+`2.0.0`** as of the cutover build — it tracked v1's version through the rewrite
+so the two deployments stayed comparable, and v1 has since moved on to 1.6.4
+independently. The displayed version comes from `api/package.json` by way of
+`/health`; the other two are kept in step by hand.
 
 **Ports: see `C:\Users\rtipp\source\repos\PORTS.md`** -- one list for every
 project on this machine. CommunityEvents is project 02: stage web 20025, dev
