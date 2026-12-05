@@ -5137,7 +5137,8 @@ are really going, and the dinner loses its headcount with no error anywhere.
 
 ### v2-60 — The root tenant's front door tells nobody the story
 
-**Status:** In progress
+**Status:** Merged to `main` 2026-12-05 (PR #74). **Not yet deployed** — the
+story and image stay invisible to visitors until the image ships.
 **Found:** by Rob, 2026-12-05, hours after the cutover. He had just rewritten
 the root tenant's Our Story and uploaded a story image, saw neither on
 communityeventsproject.com, and asked the right question: "Why is the image not
@@ -5519,8 +5520,10 @@ chain on stage requires either the swap above or an exemption in the
 
 ### v2-71 — Member-only profile photos are cached by Cloudflare and served to anybody
 
-**Status:** Not started. **Live on dinnerbears.com as of 2026-12-05** — the
-most urgent item in this section.
+**Status:** Fix merged to `main` 2026-12-05 (PR #75). **STILL LIVE on
+dinnerbears.com until the image deploys**, and the edge cache must be purged
+afterwards — the header stops new caching but evicts nothing already there.
+Not closed until both are done.
 **Found:** 2026-12-05, while inventorying orphaned uploads for `v2-61`. An
 unauthenticated `curl` of a profile photo returned `200 image/jpeg`.
 
