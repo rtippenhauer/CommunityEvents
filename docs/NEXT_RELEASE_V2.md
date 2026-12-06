@@ -1242,3 +1242,78 @@ version number, in your own branding.
 
 Communities hosted on communityeventsproject.com itself do not see it — there is
 nothing to tell them.
+
+## Email that goes out when you say it should
+
+**Switching your email provider on and off now decides every message, not
+most of them.** Password resets, address verifications and invitations took a
+different path from the rest of your mail, and that path ignored the
+switches — so a community that had turned a provider off could still have mail
+go out through it, and a community relying on the overflow provider found
+those messages never sent at all. Both now follow the same rules as everything
+else.
+
+**Mail that could not be sent is held, not lost.** When no provider is
+available a message is marked **blocked** and waits. Turn a provider back on,
+press **Retry**, and it goes. Blocked mail used to be skipped by Retry, so it
+sat there permanently with nothing on the screen suggesting otherwise.
+
+**Retry tells you what it actually did** — how many held messages it released
+and how many previously failed ones it tried again — rather than one combined
+number covering two different situations.
+
+**Email Admin warns you when a provider is configured but switched off.**
+Saving an API key deliberately does not switch the provider on, which is
+sensible but used to be silent: the natural sequence of pasting a key, running
+the setup check and sending an invitation ended with the invitation blocked
+and nothing explaining why. The warning now sits beside the toggle, and when
+*both* providers are off it says plainly that nothing will send at all.
+
+**Both credential panels now tell you the same things**, including the date
+each key was last set.
+
+## Invitations
+
+**You can send an invitation again.** If it was missed, went to spam or was
+deleted, there is now a re-send button — on the admin invite list and on your
+own **Your Invites** list. It is the *same* invitation: the link does not
+change and the expiry does not move, so anything the recipient already has
+still works.
+
+Members can re-send their own invitations. Admins can re-send anyone's.
+
+**The expiry is quoted from the invitation itself**, so a re-sent invitation
+tells the recipient how long is genuinely left rather than repeating the
+original window.
+
+**Accepted invitations no longer offer a Revoke button.** Revoking one did
+nothing useful — the member had already joined — but it relabelled the entry
+"Revoked", which read as though their access had been withdrawn. Removing a
+member is a separate action. A multi-use invitation link that has only been
+partly used can still be revoked, which stops the remaining uses.
+
+## RSVPs close properly
+
+**Once the RSVP deadline passes, your response is fixed.** Before, the
+deadline only blocked *some* changes: you could still switch to Maybe, or
+withdraw entirely, and then could not switch back — so a member could leave
+themselves outside the count with no way to return. Hosts need a settled
+number to book a table, which is what the deadline is for.
+
+The event page now says so clearly rather than leaving buttons that fail, and
+the guest count and what-you're-bringing fields lock at the same moment.
+
+**Organisers and moderators are unaffected** and can still adjust anybody's
+RSVP after the deadline, which is how a late change actually gets handled.
+
+## On a phone
+
+Several admin and member screens were awkward or unusable on a phone:
+
+- **The invitations list** no longer scrolls sideways. Each invitation is a
+  card with its details on their own lines, so nothing is hidden off the edge
+  of the screen.
+- **Your Invites** no longer runs the email address underneath the status
+  badge.
+- **Email Admin's credential sections** no longer overlap each other, and a
+  hint no longer prints on top of the field below it.

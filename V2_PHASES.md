@@ -4977,7 +4977,9 @@ tolerating.
 
 ### v2-56 — Disabling Brevo does not disable Brevo
 
-**Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**Status:** Complete — merged to `main` 2026-12-06, tag `v2-56`. Confirmed on
+stage by Rob the same day. Superseded detail follows:
+**Was:** code complete on `v2-56-email-provider-controls` (`7e5d79e`),
 **awaiting the stage pass** — not yet built into a v2-stage image
 **Reproduced live on stage, 2026-12-06**, which is the clearest evidence
 this item has. Stage tenant 1 has `brevo_enabled = 0`, and two password
@@ -5265,7 +5267,7 @@ down payment on that rather than a workaround for it.
 
 ### v2-61 — An uploaded file belongs to no community
 
-**Status:** Not started
+**Status:** In Progress — next up after `v2-56`'s merge, 2026-12-06.
 **Found:** by Rob, 2026-12-05, reasoning from the tenant purge to the thing
 underneath it: "that means we can't scope the photos to a tenant, you can see
 other tenants photos."
@@ -5400,7 +5402,9 @@ version is newer.
 
 ### v2-63 — A blocked email can never be retried
 
-**Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**Status:** Complete — merged to `main` 2026-12-06, tag `v2-56`. Confirmed on
+stage by Rob the same day. Superseded detail follows:
+**Was:** code complete on `v2-56-email-provider-controls` (`7e5d79e`),
 **awaiting the stage pass** — not yet built into a v2-stage image
 **Found:** by Rob, 2026-12-05, trying to re-send Don's invitation after
 enabling the provider. It had been queued while sending was off, so it sat at
@@ -5431,7 +5435,9 @@ somebody send a new one.
 
 ### v2-64 — An invitation cannot be re-sent
 
-**Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**Status:** Complete — merged to `main` 2026-12-06, tag `v2-56`. Confirmed on
+stage by Rob the same day. Superseded detail follows:
+**Was:** code complete on `v2-56-email-provider-controls` (`7e5d79e`),
 **awaiting the stage pass** — not yet built into a v2-stage image
 **Found:** by Rob, 2026-12-05, same incident as `v2-63`.
 
@@ -5456,7 +5462,9 @@ scratch.
 
 ### v2-65 — Entering a provider's credentials does not turn the provider on
 
-**Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**Status:** Complete — merged to `main` 2026-12-06, tag `v2-56`. Confirmed on
+stage by Rob the same day. Superseded detail follows:
+**Was:** code complete on `v2-56-email-provider-controls` (`7e5d79e`),
 **awaiting the stage pass** — not yet built into a v2-stage image
 **Found:** by Rob, 2026-12-05: "adding a new email provider should either turn
 it on or pop up a message that it needs turned on."
