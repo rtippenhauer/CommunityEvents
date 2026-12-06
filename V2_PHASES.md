@@ -7162,3 +7162,80 @@ falls back to the A record and replies time out rather than being refused.
 Send a self-test from the stage domain with its own restricted key, and
 confirm the reply leg arrives — the full round trip, per `v2-48`, not just
 an accepted send.
+
+---
+
+### v2-85 — An invitation reads "Pending" whether or not its email was sent
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, while testing v2-56 on stage: "maybe give
+the time it actually sent, show pending send. Add status queued then
+pending once sent." Deferred to the next phase in the same session.
+
+**The invite chip is derived from the invite row alone** — revoked,
+redeemed, expired, else "Pending" — on both `features/invite` (the member's
+"Your Invites") and `features/admin/invites` ("All Invites"). The
+invitation email is handed to `emailService.queue()` in
+`InvitesService.sendMemberInviteEmail` and **nothing links the two rows
+back together**, so the screen cannot tell a delivered invitation from one
+whose email is still queued, or from one that never left.
+
+**This is not hypothetical.** With both providers switched off on stage,
+Rob's invitation showed "Pending" while its `email_queue` row sat
+`blocked`. "Pending" is the same word the screen uses for a healthy
+invitation waiting to be accepted, so the failure is invisible on the one
+screen somebody would check. The admin email log knew; the invite screen,
+which is where an inviter actually looks, did not.
+
+#### Proposed states
+
+| Chip | Condition |
+| --- | --- |
+| **Queued** | the email row is `pending` or `sending` |
+| **Pending** | the email row is `sent`, shown with "Sent <time>" |
+| **Not sent** | the email row is `blocked`, `failed` or `cancelled` |
+| Joined / Revoked / Expired | unchanged |
+
+"Sent \<time\>" is Rob's "time it actually sent": `email_queue.sent_at`,
+not the invite's `created_at`, which is what both screens show today.
+
+A link invitation has no address and queues no email, so it keeps a plain
+"Pending" with no time. The chip must not imply a send that was never
+attempted.
+
+#### Linking the two rows
+
+**Add a nullable `invites.email_queue_id`**, written when the invitation is
+queued — in `sendMemberInviteEmail`, so `create` and `resend` both set it,
+the resend repointing it at the newer row. Additive nullable column plus an
+index; safe on populated data, and a new migration rather than an edit to
+one stage has already applied.
+
+**The alternative was considered and rejected.** Matching the newest
+`invite`-category `email_queue` row by address needs no migration, and
+`to_email` is not encrypted so it is expressible — but it is a correlation
+standing in for a fact. It reads correctly today only because `create`'s
+duplicate guard allows one live invitation per address, and it starts
+lying as soon as the queue's retention pass removes the row it depends on.
+An invitation would then silently fall back to "Pending", which is the
+defect this item exists to remove.
+
+#### Definition of Done
+
+- `invites.email_queue_id` exists, is written on create and on resend, and
+  the invites API returns the email's status and `sentAt` alongside it.
+- Both invite screens render the five states above, with the send time on
+  a sent invitation and no time on a link invitation.
+- An invitation queued while every provider is off reads **Not sent** on
+  both screens, and reads **Pending** with a time once a provider is turned
+  on and Retry releases it.
+- Phone width checked on both screens — `features/invite`'s row already
+  overflowed once (fixed in v2-56's branch) and this adds to it.
+
+#### Deferred alongside
+
+`features/invite/invite.component.ts` calls `HttpClient` directly, against
+CLAUDE.md's typed-services rule, and carries colour literals (`#222`,
+`#f0f0f0`) against the palette rule. Both predate this work and were left
+alone rather than widening v2-56's branch; this item touches that file
+anyway, so it is the natural place to fix them.
