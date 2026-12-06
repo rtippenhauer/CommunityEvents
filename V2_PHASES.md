@@ -6249,6 +6249,52 @@ with a reason — a `resend_api_key_fingerprint` column will trip it, and the
 waiver is the right answer rather than registration, since a fingerprint
 must stay filterable.
 
+**The account is shared across deployments, not just tenants** (Rob,
+2026-12-05: "I will most likely use that same token for stage and we are
+back to the 2 database problem"). He added the v1 key to prod tenant 11 the
+same day, and stage tenant 44 already holds one. Stage and prod are separate
+databases by design, so no row in either can see the other's sends.
+
+**Measured 2026-12-05.** prod 11: key set, overflow on, limit 500, Brevo
+**on**. stage 44: key set, overflow on, limit 500, Brevo **off** — so every
+stage email falls through to Resend, spending the allowance prod's password
+resets and verifications depend on.
+
+**The counter design survives this; the fingerprint does not reach across.**
+
+- **Survives, and this is why the header mattered.** `x-resend-daily-quota`
+  reports the **account's** used count, not ours. The response stage
+  receives already includes prod's sends and vice versa, so each database
+  caches the same account-wide truth and neither needs to see the other.
+  The decision to mirror the provider's number rather than sum our own is
+  exactly what makes two databases safe; a local tally could not have been
+  made correct here at all.
+- **Does not reach across.** The fingerprint is an HMAC peppered with the
+  deployment's own encryption key, and stage and prod hold different keys,
+  so one token fingerprints differently in each database. That is harmless
+  — each only ever groups within itself — but it must be written down, or
+  somebody later compares the two and concludes they are different
+  accounts. **Fingerprints are deployment-local by construction and are not
+  comparable between deployments.**
+
+**The residual risk is staleness, and it fails cleanly.** Each deployment's
+cached figure is only as fresh as its own last send. If prod burns 95 of
+100 while stage is idle, stage still believes there is room and attempts a
+send — and gets `429 daily_quota_exceeded`, which this item already
+requires the dispatcher to tell apart from a rate limit. Worst case is one
+wasted attempt per deployment per window, refused rather than lost.
+
+**But the sharing is itself the problem, and no counter fixes it.** With
+stage's Brevo off, a morning of stage testing can consume the whole 100/day
+and leave prod unable to send a password reset until UTC midnight. An
+accurate counter would only explain why. The real options are a separate
+Resend account for stage, or a stage limit small enough that stage cannot
+starve prod — and the second works today, before any of this is built:
+setting stage 44's `resend_daily_limit` to something like 10 caps stage at
+a tenth of the shared allowance using the per-community limit that already
+exists. **Both deployments currently carry 500 against a 100/day account**,
+which is the v1 Gmail cap and is wrong in both.
+
 **It is not Resend-specific.** Several communities already share one Brevo
 key — that is how "Account has left 293" counts sends this deployment did
 not make — so the Brevo allowance lookup wants the same grouping.
