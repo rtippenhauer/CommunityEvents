@@ -7453,10 +7453,16 @@ all once there are more than a few releases.
 
 #### The popup
 
-Truncate to roughly **200 characters** with an expand (or "more info") that
-goes to the release page. The number is Rob's estimate and explicitly open --
-it wants checking against the real 2.0.0 note at phone width before it is
-fixed.
+Truncate with an expand (or "more info") that goes to the release page.
+**Start at 750-1000 characters** (Rob, revising his own 200 shortly after
+proposing it -- 200 is about two sentences, which is a teaser rather than an
+update).
+
+The two ends of that range pull against the reason for the item, and this is
+what looking at it is meant to settle: 1000 characters of a v2 note is still
+several paragraphs, which on a phone is the scrolling the truncation exists to
+stop. Build the limit as one number in one place so it can be moved while he
+is looking at it, and judge it at phone width, not desktop.
 
 Truncating **rendered HTML** is the trap here: `releases.body` is sanitized
 HTML by the time it is stored (`parseNote` runs `marked` then `sanitizeHtml`),
