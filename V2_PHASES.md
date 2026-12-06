@@ -7330,3 +7330,94 @@ one shipped on reasoning alone came back twice, and its first explanation
 (a `<table>` with no table-row children shrinking to fit) was disproved by a
 probe of that exact markup. **`check-ui-in-a-browser-before-pushing` applies to
 the explanation as much as the result.**
+
+---
+
+### v2-86 — A release note has one audience, so operator detail cannot be written down
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, alongside wanting the release page easier to
+read: "I'd like to be able to Hide certain non public notes from standard
+users... maybe we just have an Admin Item and a Member Item for each release.
+Then when you view it adds them together based on what you have access to, two
+boxes in the release, admin notes, member notes."
+
+**`releases.body` is one blob with one audience.** Members and above read it
+([`releases.controller.ts`](api/src/modules/releases/releases.controller.ts)
+admits `member` upward), so anything an operator needs recorded about a
+release — a migration that must be run by hand, a provider that has to be
+re-enabled, why a version was skipped — either goes into member-facing copy or
+goes nowhere. In practice it goes nowhere, and the knowledge lives in a commit
+message nobody reads at upgrade time.
+
+#### The design: two bodies, two audiences
+
+`releases.body` **stays as the member body.** Every note that exists today is
+member-voiced copy, so that is the correct default and the migration touches no
+data. Add `body_admin TEXT NULL`.
+
+| Reader | Sees |
+| --- | --- |
+| `member` | member body |
+| `moderator`, `admin`, `system_admin` | member body **and** admin body, as two boxes |
+
+**Moderators are lumped in with admins deliberately** (Rob, when asked: "I
+don't think we should split out into 3 sections, so maybe just let the
+moderators and admins be lumped together?"). That is `isElevatedRole` from
+`common/utils/roles.util.ts`, whose doc comment already describes exactly this
+job — "roles that see moderator/admin-only fields" — not `hasAdminRights`.
+Three bodies was considered and rejected as not worth the authoring burden.
+
+**The member read path selects `body` alone.** This is the point of the design
+and not an implementation detail: the hidden text is never in a column the
+member endpoint reads, so a future mistake in a guard cannot leak it. An
+earlier sketch filtered marked blocks out of one body on read, which is
+fail-open — and marker syntax inside the body would have had to survive both
+raw markdown in the shipped files and Quill's HTML in the composer.
+
+Three read paths need it, not one: `findPublishedList`, `findOnePublished`,
+and the what's-new payload at `community.controller.ts`'s
+`members/me/whats-new`. Gating only the changelog leaks the body through the
+unseen-release badge.
+
+#### File convention
+
+The importer derives the version from the filename
+(`file.slice(0, -'.md'.length)`), so a second body needs a convention. Use a
+second file, excluded from the version loop the way `_draft.md` already is and
+paired in by version:
+
+- `api/release-notes/<version>.md` — member body
+- `api/release-notes/<version>.admin.md` — admin body
+
+`parseNote` works unchanged on both; the admin file's `# Title` is ignored.
+Without the exclusion a file named `2.0.1.admin.md` inserts a release at
+version `2.0.1.admin`.
+
+**Two files rather than a separator inside one, deliberately.** A mistyped
+separator puts admin text into the member body — fail-open, the same failure
+the two-column split exists to prevent. A mistake with two files leaves admin
+text in a file the member path never reads.
+
+The upsert at `release-notes-importer.service.ts`
+(`ON DUPLICATE KEY UPDATE title = VALUES(title), body = VALUES(body)`) grows
+`body_admin`, and the composer grows a second Quill editor.
+
+#### Still to decide
+
+- **What the admin box is called.** "Admin notes" is wrong once moderators see
+  it. The codebase has precedent both ways — `system_reports.admin_note` and
+  `locations`' moderator notes. The column can stay `body_admin` for
+  consistency with `admin_note`; it is the heading that needs a word.
+- **Whether `substituteTerms` runs on the admin body too.** Probably yes, for
+  consistency, but operator copy is the one place a literal `{{points}}` is
+  arguably correct.
+- Hide the admin box when `body_admin` is null rather than rendering an empty
+  panel — most releases will not have one.
+
+#### Companion
+
+Rob raised this while describing wanting the release page **easier to read**,
+which is not itself specified anywhere yet. The two-box layout is the natural
+place that work lands, so they should be designed together rather than the
+boxes being bolted onto the current layout.
