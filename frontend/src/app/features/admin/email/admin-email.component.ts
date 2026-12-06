@@ -179,6 +179,7 @@ interface EmailConfig {
   // Brevo deactivates a key after 90 days of inactivity, so a community that
   // has gone quiet is heading for a broken key with nothing here changing.
   brevoApiKeySetAt: string | null;
+  resendApiKeySetAt: string | null;
   lastSuccessfulSendAt: string | null;
   brevoFromEmail: string | null;
   brevoFromName: string | null;
@@ -400,7 +401,11 @@ interface EmailConfig {
                   community or get back into it.
                 </p>
               }
-              <mat-form-field appearance="outline" class="full-width">
+              <!-- subscriptSizing="dynamic": the default reserves one line for
+                   the hint, so "A key is stored ... Set Dec 4, 2026" wrapped to
+                   two and the second line sat on top of the From Email label
+                   below it. -->
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width">
                 <mat-label>API Key</mat-label>
                 <input matInput formControlName="brevoApiKey" type="password" autocomplete="off" />
                 <mat-hint>
@@ -503,12 +508,19 @@ interface EmailConfig {
               <mat-panel-description>API key and sender address for overflow</mat-panel-description>
             </mat-expansion-panel-header>
             <form [formGroup]="resendForm" (ngSubmit)="saveResend()" class="creds-form">
-              <mat-form-field appearance="outline" class="full-width">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width">
                 <mat-label>API Key</mat-label>
                 <input matInput formControlName="resendApiKey" type="password" autocomplete="off" />
+                <!-- Word for word what the Brevo panel says, including the date
+                     the key was set. They describe the same fact about the same
+                     kind of credential, and saying it two different ways reads
+                     as one panel knowing less than the other. -->
                 <mat-hint>
                   @if (config()?.resendApiKeySet) {
                     A key is stored — leave blank to keep it.
+                    @if (config()?.resendApiKeySetAt) {
+                      Set {{ config()!.resendApiKeySetAt | date: 'MMM d, y' }}.
+                    }
                   } @else {
                     Not set; falls back to the RESEND_API_KEY env var.
                   }

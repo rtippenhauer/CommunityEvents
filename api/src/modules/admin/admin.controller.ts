@@ -368,9 +368,18 @@ export class AdminController {
     // also what lets the client leave a key alone: an omitted key is undefined
     // and untouched, an explicit null clears it.
     const keyChanged = body.brevoApiKey !== undefined && body.brevoApiKey !== config.brevoApiKey;
+    // The same test for the overflow provider. Only the stamp is shared logic:
+    // replacing a Resend key triggers no webhook re-registration and no
+    // self-test reset, because neither exists for it yet (v2-77).
+    const resendKeyChanged =
+      body.resendApiKey !== undefined && body.resendApiKey !== config.resendApiKey;
     const updated = await this.prisma.email_provider_config.update({
       where: { id: config.id },
-      data: { ...body, ...(keyChanged ? { brevoApiKeySetAt: new Date() } : {}) },
+      data: {
+        ...body,
+        ...(keyChanged ? { brevoApiKeySetAt: new Date() } : {}),
+        ...(resendKeyChanged ? { resendApiKeySetAt: new Date() } : {}),
+      },
     });
 
     // A changed key may belong to a different Brevo account, where the webhook

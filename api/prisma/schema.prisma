@@ -675,6 +675,10 @@ model email_provider_config {
   /// a key nothing can auto-rotate schedules an outage. It is here so the screen
   /// can show the key's age rather than assert a policy.
   brevoApiKeySetAt          DateTime? @map("brevo_api_key_set_at") @db.DateTime(0)
+  /// The same for the overflow provider's key, so the screen can say the same
+  /// thing about both. Without it the two credential panels said different
+  /// things about identical facts, which reads as one of them knowing less.
+  resendApiKeySetAt         DateTime? @map("resend_api_key_set_at") @db.DateTime(0)
   /// The last message this community actually got out of a provider. Brevo
   /// deactivates an API key after 90 days of inactivity, so a community that
   /// has gone quiet is heading for a broken key with nothing in this codebase

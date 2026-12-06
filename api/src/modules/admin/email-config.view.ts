@@ -142,6 +142,7 @@ function unconfigured(tenantId: number, timeZone: string): EmailProviderConfig {
     webhookError: null,
     webhookId: null,
     brevoApiKeySetAt: null,
+    resendApiKeySetAt: null,
     lastSuccessfulSendAt: null,
     // A community with no row has never run the mail-chain self-test, which is
     // exactly what `never_run` says (v2-48). None of these is a secret: the
