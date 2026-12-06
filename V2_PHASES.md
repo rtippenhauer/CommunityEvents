@@ -7661,23 +7661,33 @@ filters client-side out of `monthEvents`, so its `0` means "every city in what
 I was given" -- and what it was given was already narrowed by the same server
 rule.
 
-#### Why it is not a one-line fix
+#### The API is already fine; the frontend never uses it
 
-`user_city_preferences` is **many-to-many** -- a member may follow several
-cities -- so the single-value select cannot always display the standing
-preference as a city name. And there is currently no way to ask the API for
-genuinely every city: absent `cityId` *means* "apply preferences", so "all"
-has no representation.
+**`cityId=all` exists** and means genuinely every city
+(`events.controller.ts:74-78`), for precisely this reason:
 
-Two pieces, then:
+> "no cities named" already means "all" in storage, so without this there
+> would be no way to say it in a query
 
-1. **A way to say "all".** An explicit parameter, or `cityId=0` meaning no
-   filter, so the endpoint can tell "I did not choose" from "I chose
-   everything".
-2. **A label that is true.** Where the member follows exactly one city, show
-   that city's name -- Rob's "it should show Cincinnati as filtered". Where
-   they follow several, a distinct **My cities** option, with **All cities**
-   beside it meaning what it says.
+The events list never sends it. `cityId: this.cityCtrl.value || undefined`
+turns the `0` sentinel into `undefined`, and `undefined` is the one value that
+means "apply preferences". So the "All cities" option sends the opposite of
+what it says, and fixing that is two lines in `events-list.component.ts`.
+
+(An earlier draft of this entry claimed the API had no way to express "all".
+It does.)
+
+#### The label still needs work
+
+`user_city_preferences` is many-to-many -- `setCityIds` takes an array and
+replaces the whole set, and selecting every city is stored as **zero rows**,
+not one per city. So a single-value select cannot always display the standing
+preference as a city name.
+
+Where the member follows exactly one city, show that city's name -- Rob's "it
+should show Cincinnati as filtered". Where they follow several or none, a
+distinct **My cities** option, with **All cities** beside it now meaning what
+it says.
 
 Note `events.service.ts:186` also admits `cityId: null` rows alongside the
 preferred ones, so "my cities" already means "my cities plus the events that
