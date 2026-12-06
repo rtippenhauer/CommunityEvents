@@ -5074,6 +5074,19 @@ send is a choice this codebase makes, not a limit it is under.
 stage cutover. **Explicitly not a blocker for the prod migration** (Rob,
 2026-12-04).
 
+**Confirmed to go ahead, 2026-12-05**: "adding another provider, let's fix the
+enum, we will keep both." This closes a sequencing worry raised the same day.
+A provider comparison had put Resend's replacement in question, and `v2-57`,
+`v2-77` and `v2-78` all commit to Resend more deeply — renaming the stored
+value to `resend` and then dropping the provider would have left a third
+fossil beside the `gmail` value and the 500 limit, both of which came from
+exactly that. Resend stays, so the rename is safe to run.
+
+**A third provider is a later enum value, not a reason to redesign this.**
+Adding one costs a migration whether the enum holds two values or three, so
+there is nothing to pre-build here; what matters is that the two values it
+holds name the providers that exist.
+
 With Brevo switched off, an invitation went out through Resend and the admin
 Email Log recorded its provider as **`gmail`**. The send itself is correct and
 `resend_sent_today` increments properly; only the label is wrong.
@@ -5893,6 +5906,8 @@ confirm the pass is **kept**, since nothing about what sends has changed.
 ### v2-77 — Resend sends get no delivery, bounce or suppression feedback
 
 **Status:** Not started
+**Wanted, confirmed by Rob 2026-12-05**: "I do want to add the web hook for
+resend."
 **Found:** by Claude, 2026-12-05, after asserting to Rob that "Resend reports
 nothing back" and being asked to check. **The claim was wrong.** Resend has had
 webhooks all along; this deployment has never registered or implemented one, so
@@ -6145,12 +6160,40 @@ appear on an ordinary send before building on them.
 
 **So the gate is built from the send response, which is the same change
 `v2-77` needs.** `ResendService.send` discards the response whole; it holds
-the `id` that `v2-77` wants and these headers. Capture both, persist the
-account counters deployment-wide rather than per tenant — they describe the
-account — and the Brevo-shaped `accountHasRoom` test becomes expressible
-without a second API call. Summing `resendSentToday` across tenants is then
-unnecessary and would be worse: it counts only what this deployment sent,
-while the header counts the account.
+the `id` that `v2-77` wants and these headers. Capture both and the
+Brevo-shaped `accountHasRoom` test becomes expressible without a second API
+call. Summing `resendSentToday` across tenants is then unnecessary and would
+be worse: it counts only what this deployment sent, while the header counts
+the account.
+
+**The counter is per account, and the account is not the deployment** (Rob,
+2026-12-05: "I don't want it to be global limit because there might be
+multiple accounts"). An earlier draft of this item said to persist it
+deployment-wide, which is wrong for the same reason per-tenant is wrong.
+Neither is the unit the quota belongs to:
+
+- **Per tenant** undercounts. Two communities on one key each see only their
+  own share of an allowance they are spending together — the failure the
+  dispatcher's own comment describes.
+- **Deployment-wide** overcounts once any community brings its own key. A
+  community on its own Resend account would be braked by sends made from an
+  account it has no part in, and would stop sending while its own allowance
+  sat unused.
+
+**So key the counter on the account, identified by the API key that was
+used.** Tenants sharing a key share one row and see the true shared figure;
+a tenant with its own key gets its own. This also needs no extra call: the
+header came back on a response to that key, so the value and its owner
+arrive together.
+
+**Identify the account by a fingerprint, never by the key.** `resend_api_key`
+is in `encrypted-columns.ts` under a randomised cipher, so it cannot be
+filtered, grouped or joined on — the constraint CLAUDE.md states, and the one
+that makes a key column useless as a grouping key. Store a one-way digest of
+the key instead: filterable, stable across tenants holding the same key, and
+not a credential, so it is safe in a column that is read rather than
+decrypted. Note this is unrelated to the encryption key id already carried in
+each envelope, which names the key that encrypts, not the account that sends.
 
 **And handle the refusal, because Resend will not.** A quota refusal is
 `429` with `daily_quota_exceeded` or `monthly_quota_exceeded`, distinct from
@@ -6221,3 +6264,82 @@ markup; it has not been reproduced locally.
 
 Open Email Admin at phone width and confirm all three panel headers are legible
 and separate, collapsed and expanded.
+
+---
+
+### v2-80 — Changing to Maybe inside the RSVP window cannot be undone
+
+**Status:** Not started
+**Found:** by Rob, earlier, and asked again on 2026-12-05: "someone able to
+mark maybe within 2.5 hours of the event but you can't change back to going."
+**Checked the same day: not fixed.** Both layers still behave as described,
+and nothing was logged about it before this entry.
+
+**The rule is one-way by construction.** `events.service.ts` blocks the
+upgrade and leaves the downgrade open:
+
+```ts
+// Block upgrading to GOING after cutoff — applies to new RSVPs and existing
+// non-Going RSVPs
+if (status === RsvpStatus.GOING &&
+    existing?.status !== RsvpStatus.GOING &&
+    isPastCutoff && !isPrivileged) {
+  throw new ForbiddenException('RSVP is closed — the deadline has passed');
+}
+```
+
+So a member who is Going inside the window may move to Maybe or Not Going
+freely, and the moment they do, the condition that let them back in is false.
+There is no record that they were ever Going, so nothing can distinguish an
+accidental tap from somebody who genuinely was never coming.
+
+**The frontend mirrors it exactly, which is what makes it a trap rather than
+a refusal.** `event-detail.component.ts` disables only the Going toggle:
+
+```html
+<mat-button-toggle value="going" [disabled]="
+    !isAdminOrMod() && isPastCutoff() && myRsvp()!.status !== 'going'" >
+<mat-button-toggle value="maybe">
+<mat-button-toggle value="not_going">
+```
+
+Maybe and Not Going stay enabled after the cutoff with no warning, and the
+toggle is bound to `myRsvp()!.status`, so Going greys out in the same frame
+the change lands. A member sees three live buttons, presses one, and watches
+the one they came from go dead. Nothing told them beforehand, and the only
+way back is an organiser using `addToGoing`, which exists precisely to skip
+this gate.
+
+**Why it is not simply a missing `else`.** The asymmetry is deliberate for
+guest counts directly below — "already-Going users can decrease but not add"
+— and the cutoff exists so an organiser can hold a headcount to a
+restaurant. Letting any Maybe become Going after close would hand back the
+guarantee the cutoff is there to give. The defect is that an *accidental or
+reconsidered* change is irreversible, not that the gate exists.
+
+**Open question for Rob, because it is a product decision.** Two shapes:
+
+- **Make it reversible.** Remember that the RSVP was Going at the cutoff and
+  let that member return to Going, since the headcount already counts them.
+  Correct, and needs somewhere to keep the prior state — a column, or a read
+  of the audit trail.
+- **Make it honest.** Keep the rule and confirm before the downgrade: "RSVP
+  has closed. If you change this you will not be able to switch back to
+  Going — an organiser would have to add you." Cheap, no schema change, and
+  it removes the surprise without touching the headcount guarantee.
+
+They are not exclusive, and the second is worth doing even if the first
+lands, since Not Going after the cutoff still strands a guest count.
+
+**Definition of done.** A member who is Going inside the cutoff window either
+can get back to Going or is told plainly, before the change, that they
+cannot. Admins and moderators are unaffected — `isElevatedRole` already
+exempts them. Whichever shape is chosen, the frontend's disabled condition
+and the service's guard must agree, or one of them lies about what the other
+will accept.
+
+#### Stage check
+
+As an ordinary member with a Going RSVP, inside 2.5 hours of an event, switch
+to Maybe and try to switch back. Then repeat as a moderator and confirm the
+window does not apply.
