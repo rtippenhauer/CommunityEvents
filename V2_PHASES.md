@@ -6675,17 +6675,100 @@ first" is not available until a stage-only domain exists. Adding a
 subdomain for stage is the cheap way to buy that, and it is worth doing
 before Activate is clicked rather than after.
 
-**The rest is still unverified.** The banner sentence is the whole of what
-we know, and it is marketing copy on a button, not documentation — see
-[[verify-provider-claims-not-comments]], which exists because of exactly
-this kind of claim. Before anybody clicks Activate:
+**Answered from Resend's own documentation, 2026-12-06** (`docs/forge.md`,
+the `enable-forge` and `verify-domain` API references, and the 2026-12-03
+changelog; the dashboard's own `domains/forge` page 404s).
 
-- Does it change the API surface, the response shape, or only the sending
-  path behind it? `v2-78` is about to depend on `x-resend-daily-quota` and
-  `v2-77` on the webhook event names, so a change to either matters.
-- Is it reversible? An irreversible change to the one domain that carries
-  prod's overflow is not a thing to try on a hunch.
-- Does it change the webhook payloads or their signing?
+**It is irreversible, and that is the headline.** The FAQ "Can I turn Forge
+off or move back to the previous engine?" answers: *"There's no option to
+switch a domain back, and you won't need one."* Domains that move to Forge
+stay on it, and removing the DNS record does not move one back. The one
+mitigation offered is automatic: if Forge cannot complete a delivery, the
+mail *"automatically goes out through the engine Resend has used for
+years."*
+
+**What it is.** *"Resend's next-generation email infrastructure"*, fully
+managed, on Resend's own IPs and their own sending and receiving engine.
+Free on every plan. Runs only in `us-east-1`, which is where
+`dinnerbears.com` already is.
+
+**What it needs from DNS: one CNAME, and that is all for sending.** A
+Return-Path label such as `forge.dinnerbears.com` pointing at
+`send.forge.rmta.net`. Two constraints matter here: it must be **DNS only,
+not proxied** in Cloudflare or it will not verify, and *"a CNAME can't
+coexist with other records at the same name"* — `forge.dinnerbears.com` is
+free today, so no collision.
+
+**Existing records stay.** *"Your existing DNS records stay untouched.
+Don't remove them."* The domain keeps sending through its current records
+while the Forge record verifies, so the change is additive.
+
+**The MX step does not apply to us, and must not be applied anyway.** The
+MX record is a *receiving* concern, and `dinnerbears.com` has
+`receiving: disabled`. The instruction says to replace the MX pointing at
+Resend (`inbound-smtp.<region>.amazonaws.com`) — **we have no such
+record**. What the apex does have is Cloudflare Email Routing
+(`route1/2/3.mx.cloudflare.net`), which is what carries inbound calendar
+replies to the Worker — the reply leg of `v2-48`'s self-test and of
+calendar RSVPs. Resend's existing MX sits on `send.dinnerbears.com`, not
+the apex. **Applying that step literally to the apex would silently kill
+inbound mail**, and the docs do not state what a receiving-disabled domain
+is offered, so the response has to be read rather than assumed.
+
+**Tracking would have blocked it, and does not.** Open and click tracking
+are unsupported on Forge; a domain with either on stays "Ready" and keeps
+using the old infrastructure. Both are `false` on `dinnerbears.com`.
+
+**One possible blocker to find out about from the call itself.** Forge
+returns `forge_unavailable` for dedicated-IP domains, domains with **legacy
+DKIM**, and domains claimed by another team. Our DKIM is a short
+`resend._domainkey` RSA key from June; whether that counts as legacy is not
+something the docs let us determine in advance.
+
+**It migrates gradually, and that is the risk to `v2-78`.** Status runs
+Disabled → Pending → Ready → Active, with *"no fixed timeline"*, and it
+*"can't be sped up, paused or limited"*. During it, *"part of your email
+still goes out the usual way"* — the FAQ exists to answer *"I have
+activated Forge but I'm still seeing the old headers."* The docs **do not
+state** whether `x-resend-daily-quota` and `x-resend-monthly-quota` survive
+on Forge. `v2-78`'s whole gate reads those headers, so a quota counter
+built mid-migration could see them intermittently and draw the wrong
+conclusion.
+
+**Webhooks are said to be unaffected** — *"your API calls, SMTP
+credentials, and webhook events keep working exactly as today"*, and
+receiving keeps *"the same `email.received` webhook events, API, and
+retention"*. Svix signature verification specifically is **not stated**.
+
+#### Plan, if it is done
+
+1. **Not on `dinnerbears.com` first.** It is irreversible and it is prod's
+   only sending domain. `v2-84` adds `communityeventsproject.com` and a
+   stage host; Forge one of those and let it reach Active while prod keeps
+   sending as it does today. The Free plan's three-domain allowance is
+   exactly enough.
+2. **`POST /domains/{id}/forge`** on that domain, and read the response
+   rather than assuming it — specifically whether any Receiving MX record
+   appears at all for a receiving-disabled domain.
+3. **Add only the CNAME**, DNS-only, unproxied. **Touch no MX record.** The
+   apex MX belongs to Cloudflare Email Routing and is not Resend's to
+   replace. Adding the record via the Cloudflare API is possible here but
+   is a live-DNS change on a real domain and wants saying out loud first.
+4. **`POST /domains/{id}/verify`** with `{"scope": ["forge"]}`, then poll
+   `GET /domains/{id}` until verified; stop at 30 minutes and report which
+   records are pending.
+5. **Watch the send headers on that domain** through Pending → Ready →
+   Active, and record whether the quota headers persist. That is the
+   question `v2-78` needs answered and the reason to do this on a domain
+   that does not matter yet.
+6. **Only then consider `dinnerbears.com`**, with the self-test's full
+   round trip (`v2-48`) as the acceptance test, not an accepted send.
+
+**Sequence against the other items.** Either finish `v2-77` and `v2-78`
+against the current infrastructure and move afterwards, or move the
+throwaway domain first and build against Forge. Not both at once: the
+migration is gradual, so a half-migrated domain is the one state in which
+neither answer is stable.
 
 **Sequence it after `v2-77` and `v2-78`, or deliberately before — not in the
 middle.** Building the webhook and the quota gate against one sending stack
