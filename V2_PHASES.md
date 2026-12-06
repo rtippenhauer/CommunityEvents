@@ -6783,22 +6783,46 @@ evidence that it does not: a Return-Path already exists on legacy
 after exactly two sends the usage page reads **2 / 3,000** rather than
 more. Suggestive, not proof.
 
-**Adding a domain does not commit it to Forge** — or at least, nothing says
-it does. The docs describe Forge as opt-in throughout: *"Under
-Configuration, click Activate Resend Forge"*, and "Disabled" is defined as
-*"The domain sends through the current infrastructure and Forge hasn't been
-activated."* Whether a newly created domain starts there is **not stated**,
-and no way to decline Forge at creation is documented either.
+**A new domain IS created on Forge. Rob was right and this item was
+wrong.** Recorded here because the docs do not say so anywhere — they
+describe Forge as opt-in throughout ("Under Configuration, click Activate
+Resend Forge"), which is what the earlier draft of this paragraph reasoned
+from. Observation beat the documentation.
 
-**It is answerable without committing to anything**, which is the useful
-part. Forge status is not a field on the domain — it is read from the
-`records[]` entry that is a CNAME pointing at `send.forge.rmta.net`, whose
-own `status` is the Forge status (`not_started`, `pending`, `verified`,
-`failed`). `dinnerbears.com` has no such record, consistent with never
-having activated. So adding `communityeventsproject.com` and immediately
-reading `GET /domains/{id}` settles the question by observation, and
-activation still requires the dashboard button or `POST
-/domains/{id}/forge`.
+**Measured 2026-12-06**, minutes after `communityeventsproject.com` was
+added through Resend's Cloudflare integration. `GET /domains/{id}` returns
+`status: verified` with three records, all `verified`:
+
+```
+DKIM  TXT    resend._domainkey  -> p=MIGfMA0GCSqGSIb3...
+SPF   CNAME  rsend              -> rsend.forge.rmta.net
+SPF   CNAME  send               -> send.forge.rmta.net
+```
+
+Those CNAMEs are the Forge records — Forge status is read from the entry
+pointing at `send.forge.rmta.net`, and it is `verified`. No
+`POST /domains/{id}/forge` was called and no choice was offered. Compare
+`dinnerbears.com`, added in June, whose `send` record is an **MX** to
+`feedback-smtp.us-east-1.amazonses.com` with a TXT SPF beside it: the
+legacy shape.
+
+**So the account now holds one Forge domain and one legacy domain**, which
+is exactly the arrangement this item wanted and could not safely create —
+`v2-78`'s header question is now answerable by sending from
+`communityeventsproject.com` while DinnerBears stays untouched.
+
+**A receiving-disabled domain is offered no Receiving MX at all.** The docs
+were silent on this; the record set above settles it. The MX step in the
+pasted prompt is a non-event for both our domains, rather than a hazard to
+be careful around.
+
+**And the Cloudflare integration did not touch the apex MX.** Verified
+against the zone: `communityeventsproject.com` still has
+`route1/2/3.mx.cloudflare.net`, and the Email Routing rules are intact —
+`calendar@` and `calendar-stage@` to the `communityevents_calendar` Worker,
+`admin@` forwarded, catch-all drop. Inbound calendar replies are unaffected.
+Worth having checked, because that zone *does* receive: prod's
+`inbound_emails` holds replies to `calendar@communityeventsproject.com`.
 
 #### Plan, if it is done
 
