@@ -384,7 +384,7 @@ interface EmailConfig {
         </mat-card>
 
         <!-- Credentials & Templates (expansion panel) -->
-        <mat-accordion>
+        <mat-accordion class="creds-accordion">
           <mat-expansion-panel>
             <mat-expansion-panel-header>
               <mat-panel-title>Brevo Credentials</mat-panel-title>
@@ -1372,6 +1372,49 @@ interface EmailConfig {
       .chip-blocked {
         background: #e0e0e0 !important;
       }
+
+      /* Panel headers at phone width (v2-79).
+         .....................................................................
+         Material gives the header a fixed height -- 48px collapsed, 64px
+         expanded -- and lays the title and description out in a row. On a
+         phone neither fits: "Brevo Template IDs" and "Numeric IDs from your
+         Brevo template library" each wrap to two lines inside a 48px box, so
+         they overflowed it and ran into the panel below.
+
+         The height comes from Material's own custom properties, so it is set
+         here rather than overridden -- no specificity fight, and no risk of
+         the value drifting from whatever Material does next. The rest needs
+         ::ng-deep because .mat-content belongs to the child component and
+         this component's styles are scoped; three other admin screens do the
+         same thing for the same reason. */
+      @media (max-width: 700px) {
+        .creds-accordion {
+          --mat-expansion-header-collapsed-state-height: auto;
+          --mat-expansion-header-expanded-state-height: auto;
+        }
+        .creds-accordion ::ng-deep .mat-expansion-panel-header {
+          /* Material's padding is horizontal only, which with an automatic
+             height would leave the text touching both edges. */
+          padding-top: 12px;
+          padding-bottom: 12px;
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+        .creds-accordion ::ng-deep .mat-content {
+          /* Title above description rather than beside it: side by side, each
+             gets about half of 340px and both wrap. */
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 2px;
+          /* Material hides the overflow, which is what clipped "Brevo
+             Template IDs" mid-word rather than letting it wrap. */
+          overflow: visible;
+        }
+        .creds-accordion ::ng-deep .mat-expansion-panel-header-description {
+          margin-right: 0;
+        }
+      }
+
     `,
   ],
 })
