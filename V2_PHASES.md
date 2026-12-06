@@ -5975,6 +5975,27 @@ which is what makes the stored default wrong either way.
 **Rob confirmed the account is on the Free plan** (2026-12-05), which settles
 the daily default at 100 and makes the monthly ceiling the one that binds.
 
+**Nothing on prod can send through Resend today, which is why none of this
+has bitten yet.** `RESEND_API_KEY` is unset and all eight prod tenants have
+`resend_api_key` NULL. The reason is cutover provenance, not a defect: the
+import withholds both credentials unless `--with-email-credentials` is
+given, and it ran without it, so DinnerBears arrived with its From address,
+sender name and 500 limit — none of them credentials — and neither key.
+`brevo_api_key_set_at` on tenant 11 is 2026-12-05 15:46, which only the
+admin screen writes: Brevo was restored by hand after the cutover and Resend
+never was. **v1's key is still in the retired `dinnerbears` database**,
+`email_provider_config.resend_api_key`, 36 characters, `re_` prefix, and in
+**plaintext** — v1 predates `v2-7`'s column encryption. Worth rotating on
+restore rather than copying forward.
+
+**Restoring it is what arms everything above.** The 500/day on tenant 11 is
+five times the Free plan's 100, and the moment a key exists the unbraked
+overflow path becomes reachable on prod. The limit should come down before
+the key goes in, not after. The key must be written through the admin screen
+or the admin API, never by SQL: `resend_api_key` is in
+`encrypted-columns.ts`, so a raw write would store plaintext in a column the
+extension will try to decrypt.
+
 **The headline is not the default, it is that the Resend branch has no account
 gate at all.** `EmailDispatcherService.sendOne` reads, with the comment intact
 above it:
