@@ -4977,7 +4977,8 @@ tolerating.
 
 ### v2-56 — Disabling Brevo does not disable Brevo
 
-**Status:** Not started
+**Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**awaiting the stage pass** — not yet built into a v2-stage image
 **Found:** by Rob, 2026-12-04, during the DinnerBears stage cutover.
 **Does not block the prod migration** (Rob, 2026-12-04) — the cutover is
 protected by `docs/CUTOVER_RUNBOOK.md` step 9b, which says to enable the
@@ -5375,7 +5376,8 @@ version is newer.
 
 ### v2-63 — A blocked email can never be retried
 
-**Status:** Not started
+**Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**awaiting the stage pass** — not yet built into a v2-stage image
 **Found:** by Rob, 2026-12-05, trying to re-send Don's invitation after
 enabling the provider. It had been queued while sending was off, so it sat at
 `blocked`, and the retry button did not touch it.
@@ -5405,7 +5407,8 @@ somebody send a new one.
 
 ### v2-64 — An invitation cannot be re-sent
 
-**Status:** Not started
+**Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**awaiting the stage pass** — not yet built into a v2-stage image
 **Found:** by Rob, 2026-12-05, same incident as `v2-63`.
 
 `InvitesService` (`invites.service.ts:61-71`) refuses a second invitation to an
@@ -5429,7 +5432,8 @@ scratch.
 
 ### v2-65 — Entering a provider's credentials does not turn the provider on
 
-**Status:** Not started
+**Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**awaiting the stage pass** — not yet built into a v2-stage image
 **Found:** by Rob, 2026-12-05: "adding a new email provider should either turn
 it on or pop up a message that it needs turned on."
 
