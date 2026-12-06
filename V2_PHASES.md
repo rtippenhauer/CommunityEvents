@@ -6883,6 +6883,23 @@ showing it.
 - **A tenant brings its own service**, which is the actual requirement
   behind this and the thing the current shape cannot express at all.
 
+**A measured example of the cost, found 2026-12-06.** The sender address is
+per provider, not per tenant: `brevo_from_email` and `resend_from_email`
+are separate columns. Stage tenant 44 holds `no-reply@dinnerbears.com` for
+Brevo and `hello@dinnerbears.com` for Resend, so **the same community sends
+from a different address depending on which provider happened to carry the
+message**. Prod tenant 11 has them in step only because somebody kept them
+in step by hand.
+
+That is worse than untidy. A recipient's reply goes wherever the From or
+Reply-To points, and the inbound path is routed per address — so a calendar
+reply or a self-test reply could land on an address nothing is listening
+to, depending on which provider sent the invitation. **Worth checking
+against the Cloudflare Worker's routing before `v2-83` lands**, because if
+it only routes one of those two addresses the bug exists today on stage.
+One sender identity per tenant, with the provider as a carrier rather than
+an identity, is the shape to aim for.
+
 **Shape that fits this codebase.** The provider *catalogue* stays in code —
 one descriptor per provider naming its required fields, its webhook
 payload, its quota semantics — and the database holds only a tenant's
@@ -6979,6 +6996,42 @@ discovering it later.
 **The third slot is still the pressure point.** The next community wanting
 to send from its own domain through *our* Resend account takes it, and the
 one after that forces Pro.
+
+**And it is already past that, measured.** Stage alone has five tenants
+with sender addresses on **four distinct mail domains** —
+`communityeventsproject.com`, `rtippenhauer.com`, `tippenhauerworks.com`,
+`magickmusings.com` and `dinnerbears.com`. Prod has two. Resend covers one
+of them, and only works today because DinnerBears is the sole tenant using
+it. Three domains does not cover what exists, let alone what is coming.
+
+**Resend's own subdomain guidance sharpens this rather than softening it**
+(Rob, 2026-12-06, quoting their docs). They recommend sending from
+subdomains such as `updates.example.com` to isolate reputation and signal
+intent, and warn that lookalikes (`example-alerts.com` rather than
+`alerts.example.com`) read as phishing. But: *"You must add each subdomain
+individually, and they will be displayed in the Domains Dashboard page as
+separate entries."* **A subdomain is a domain for billing.** So the
+recommended practice costs more slots, not fewer.
+
+**For a multi-tenant platform that is the whole question.** Communities
+sharing one sending domain share one reputation, so one community's spam
+complaints degrade delivery for every other. Isolating them is exactly what
+subdomains are for, and it costs a domain slot per community — Pro's ten,
+then the $20/month hundred. That is the real price of reputation isolation
+here, and it is worth deciding deliberately rather than discovering at the
+third community.
+
+**DinnerBears should not move to a subdomain**, and Resend says so: *"If
+you're moving email from another provider that already sends from an
+address with an established reputation, keep that address instead."* Prod
+tenant 11 sends as `rob@dinnerbears.com` on both providers. That address
+has the history; it stays.
+
+**One benefit does apply to us later.** Tracking is per domain, so a
+marketing or announcement subdomain could enable open and click tracking
+while transactional mail keeps it off — which is also the thing that
+currently blocks Forge for any domain with tracking on. Today every domain
+has it off, which is correct for transactional-only sending.
 
 **And that is an argument for `v2-83` rather than for Pro.** A community
 bringing its own email service does not consume our domain allowance at
