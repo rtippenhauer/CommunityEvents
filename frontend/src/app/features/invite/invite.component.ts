@@ -158,6 +158,24 @@ interface Invite {
                     >
                       <mat-icon>content_copy</mat-icon>
                     </button>
+                    <!-- Only an emailed invitation can be re-sent: a link
+                         invite has no address to send to, and the API rejects
+                         it. Hiding the button is better than offering one that
+                         always fails. -->
+                    @if (invite.boundToEmail) {
+                      <button
+                        mat-icon-button
+                        matTooltip="Send this invitation again"
+                        [disabled]="resendingId() === invite.id"
+                        (click)="resend(invite.id)"
+                      >
+                        @if (resendingId() === invite.id) {
+                          <mat-spinner diameter="16" />
+                        } @else {
+                          <mat-icon>forward_to_inbox</mat-icon>
+                        }
+                      </button>
+                    }
                     <button
                       mat-icon-button
                       matTooltip="Revoke invite"
@@ -300,6 +318,11 @@ interface Invite {
       .invite-row {
         display: flex;
         align-items: center;
+        /* Wraps rather than squeezing: the actions are fixed-width (a chip plus
+           up to three icon buttons) and do not shrink, so on a phone they ate
+           the address column until the address ran underneath the chip. Given a
+           second line they sit below it instead. */
+        flex-wrap: wrap;
         gap: 12px;
         padding: 12px 0;
         border-bottom: 1px solid #f0f0f0;
@@ -318,6 +341,10 @@ interface Invite {
         font-size: 0.9rem;
         font-weight: 600;
         color: #222;
+        /* An email address is one unbroken word, so without this it overflows
+           its own column instead of wrapping -- which is what put the address
+           under the Pending chip rather than beside it. */
+        overflow-wrap: anywhere;
       }
       .invite-name {
         font-size: 0.8rem;
@@ -332,6 +359,17 @@ interface Invite {
         align-items: center;
         gap: 4px;
         flex-shrink: 0;
+        margin-left: auto;
+      }
+      /* Below this the address needs the whole width to stay readable, so the
+         chip and buttons move to their own line under it. */
+      @media (max-width: 560px) {
+        .invite-info {
+          flex-basis: 100%;
+        }
+        .invite-actions {
+          margin-left: 0;
+        }
       }
 
       mat-chip {
@@ -371,6 +409,7 @@ export class InviteComponent implements OnInit {
   readonly invites = signal<Invite[]>([]);
   readonly creating = signal(false);
   readonly revokingId = signal<number | null>(null);
+  readonly resendingId = signal<number | null>(null);
   readonly newInviteUrl = signal<string | null>(null);
 
   readonly showExpired = signal(false);
@@ -442,6 +481,36 @@ export class InviteComponent implements OnInit {
       error: () => {
         this.revokingId.set(null);
         this.snackBar.open('Failed to revoke invite', 'OK', { duration: 3000 });
+      },
+    });
+  }
+
+  /**
+   * Re-send an invitation the member sent themselves (v2-64).
+   *
+   * The same `POST /invites/:id/resend` the admin screen uses -- the route
+   * carries no role guard, only an ownership check in the service, so a member
+   * reaching it for their own invitation was always allowed. Until now nothing
+   * in the member UI called it.
+   *
+   * The token does not change and the expiry does not move, so there is no
+   * local state to patch: the row on screen is still correct afterwards.
+   */
+  resend(id: number): void {
+    this.resendingId.set(id);
+    this.http.post(`/api/v1/invites/${id}/resend`, {}).subscribe({
+      next: () => {
+        this.resendingId.set(null);
+        this.snackBar.open('Invitation sent again', undefined, { duration: 3000 });
+      },
+      error: (err: { error?: { message?: string } }) => {
+        this.resendingId.set(null);
+        // The API's own message is the useful one here -- revoked, already
+        // accepted and expired each need a different response from the member,
+        // and a generic failure notice would hide which it was.
+        this.snackBar.open(err?.error?.message ?? 'Failed to re-send invitation', 'OK', {
+          duration: 5000,
+        });
       },
     });
   }

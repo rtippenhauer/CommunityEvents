@@ -9,9 +9,26 @@
   letter-spacing: 0.1em;
   text-transform: uppercase;
   padding: 4px 0;
-  position: sticky;
-  top: 0;
-  z-index: 1001;
+  /**
+   * Scrolls away with the page, deliberately.
+   *
+   * It used to be `position: sticky; top: 0; z-index: 1001`, which is the same
+   * corner `.app-header` sticks to -- so once the page scrolled, both pinned at
+   * 0 and the banner, being the higher layer, sat on top of the toolbar.
+   * Measured on stage at 390px: the banner occupies 0-23px, the toolbar 0-60px,
+   * and the navigation button 5-45px, leaving 18 of its 40px underneath the
+   * banner. The centre still responded, which is why it read as intermittent
+   * rather than broken -- you aim at the visible middle of a button whose top
+   * half is not there.
+   *
+   * Pinning the header below the banner instead would mean hard-coding the
+   * banner's height into `.app-header`'s `top`, and that number is wrong as
+   * soon as the text wraps or the font scales.
+   *
+   * Nothing is lost by letting it go: `.stage-badge` sits beside the logo in
+   * the toolbar, which *is* pinned, and the document title carries "(Stage)".
+   * The warning that follows you around is the badge, not this band.
+   */
 }
 
 /**

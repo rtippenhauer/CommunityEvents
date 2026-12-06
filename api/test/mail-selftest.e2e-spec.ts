@@ -77,9 +77,11 @@ describe('Mail-chain self-test (e2e)', () => {
     };
     (brevo as unknown as { invalidateAccountQuota: () => Promise<void> }).invalidateAccountQuota =
       async () => {};
-    // The test tenant has no Brevo key, and the self-test now refuses to run
-    // without one -- so this stands in for a configured community. The one test
-    // that cares flips it back.
+    // The self-test refuses to run unless a provider is both configured and
+    // switched on, so this stands in for a configured community and the one
+    // test that cares flips it back. Stubbed rather than left to the env
+    // credentials in `setup-env.ts`, because that is the only way a spec can
+    // ask for the unconfigured case at all (v2-56).
     (brevo as unknown as { isConfigured: () => Promise<boolean> }).isConfigured = async () =>
       configured;
   });

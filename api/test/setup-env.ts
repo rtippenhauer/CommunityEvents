@@ -35,6 +35,21 @@ setDefault('UPLOAD_PATH', '/tmp/dinnerbears-test-uploads');
 setDefault('CLAUDE_AUTOMATION_SECRET', 'test-automation-secret-not-for-real-use');
 setDefault('CLOUDFLARE_EMAIL_SECRET', 'test-cloudflare-email-secret-not-for-real-use');
 setDefault('BREVO_WEBHOOK_SECRET', 'test-brevo-webhook-secret-not-for-real-use');
+// **The deployment has sending credentials, because almost every spec assumes a
+// community that can send** (v2-56). Nothing reaches Brevo: the specs that care
+// stub `BrevoService.send`. What these buy is that `isConfigured()` answers true,
+// which the immediate-send path now consults -- it has to, since it chooses
+// between Brevo and the Resend overflow the way the dispatcher does. Without
+// them every `sendNow` in the suite would resolve no permitted provider and
+// queue instead, which is correct behaviour for a community with no credentials
+// and the wrong fixture for a test about what a send writes down.
+//
+// A spec that wants the no-credentials case clears them on its own tenant's
+// `email_provider_config` row, or uses a tenant on its own domain -- those get
+// no env fallback at all, by v2-12.
+setDefault('BREVO_API_KEY', 'test-brevo-api-key-not-for-real-use');
+setDefault('BREVO_FROM_EMAIL', 'noreply@localhost');
+setDefault('BREVO_FROM_NAME', 'CommunityEvents Test');
 setDefault('RELEASE_NOTES_DIR', path.join(TEST_DIR, 'fixtures', 'release-notes'));
 
 /**

@@ -675,6 +675,10 @@ model email_provider_config {
   /// a key nothing can auto-rotate schedules an outage. It is here so the screen
   /// can show the key's age rather than assert a policy.
   brevoApiKeySetAt          DateTime? @map("brevo_api_key_set_at") @db.DateTime(0)
+  /// The same for the overflow provider's key, so the screen can say the same
+  /// thing about both. Without it the two credential panels said different
+  /// things about identical facts, which reads as one of them knowing less.
+  resendApiKeySetAt         DateTime? @map("resend_api_key_set_at") @db.DateTime(0)
   /// The last message this community actually got out of a provider. Brevo
   /// deactivates an API key after 90 days of inactivity, so a community that
   /// has gone quiet is heading for a broken key with nothing in this codebase
@@ -694,10 +698,16 @@ model email_provider_config {
   /// for no gain.
   ///
   /// `delivered` is an **optional waypoint, not a step between `sent` and
-  /// `passed`**. Only Brevo reports deliverability -- there is no Resend webhook
-  /// anywhere in this codebase -- and the reply leg is provider-independent, so
-  /// a strict chain would make the Resend version of this test impossible to
-  /// pass: nothing would ever move it off `sent`.
+  /// `passed`**. Only Brevo's callbacks are implemented here -- Resend does
+  /// support delivery webhooks, but no Resend webhook has ever been registered
+  /// in this codebase or in v1's (`v2-77`) -- and the reply leg is
+  /// provider-independent, so a strict chain would make the Resend version of
+  /// this test impossible to pass: nothing would ever move it off `sent`.
+  ///
+  /// **The waypoint should stay optional even once `v2-77` closes that gap.**
+  /// The reply is the only leg that proves all five, and requiring `delivered`
+  /// would tie the test to whichever providers happen to be integrated on the
+  /// day it runs.
   selftestState             email_provider_config_selftest_state @default(never_run) @map("selftest_state")
   /// The nonce in the invite's UID, which is how a reply finds its way back to
   /// this row with no ambient tenant.
@@ -2138,9 +2148,9 @@ enum email_provider_config_selftest_state {
   /// The invite reached the provider. Everything after this depends on somebody
   /// opening their mail client.
   sent
-  /// Brevo said it landed in the mailbox. **An optional waypoint, not a
-  /// required step**: Resend reports nothing, so a test can go straight from
-  /// `sent` to `passed`.
+  /// The provider said it landed in the mailbox. **An optional waypoint, not a
+  /// required step**: only Brevo's callbacks are implemented here, so a test
+  /// carried by Resend goes straight from `sent` to `passed` (`v2-77`).
   delivered
   /// A reply came back through the MX, the Cloudflare Worker and
   /// `POST /calendar/rsvp-reply`. The only state that means all five legs work.

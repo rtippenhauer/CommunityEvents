@@ -104,6 +104,26 @@ describe('Email/Push Dispatch (e2e)', () => {
 
   describe('POST /admin/email/flush (EmailDispatcherService.dispatchPending)', () => {
     it('marks a pending email as blocked when no provider is configured', async () => {
+      // **The condition is stated rather than inherited from the environment**
+      // (v2-56). This used to rest on `setup-env.ts` defining no
+      // `BREVO_API_KEY`, which stopped being true when the suite was given
+      // deployment credentials -- the immediate-send path now consults
+      // `isConfigured()`, so almost every other spec needs them. A test about
+      // what happens with no provider should set up no provider; depending on
+      // the absence of an env var made it pass for a reason it never named.
+      await prisma.email_provider_config.deleteMany({});
+      await prisma.email_provider_config.create({
+        data: {
+          brevoEnabled: false,
+          resendOverflowEnabled: false,
+          brevoDailyLimit: 300,
+          resendDailyLimit: 1000,
+          brevoSentToday: 0,
+          resendSentToday: 0,
+          lastResetDate: new Date(),
+        },
+      });
+
       const row = await emailService.queue({ toEmail: 'flush-me@example.test', subject: 'Hi', htmlBody: '<p>hi</p>' });
 
       await request(server).post('/api/v1/admin/email/flush').set('Cookie', adminCookie).expect(200);

@@ -312,6 +312,56 @@ it('accepts a CAMPAIGN_FACEBOOK invite with no city, which is the common case', 
     it('rejects unauthenticated requests', async () => {
       await request(server).patch('/api/v1/invites/1/revoke').expect(401);
     });
+
+    it('refuses to revoke a single-use invite that has been accepted', async () => {
+      const created = await request(server)
+        .post('/api/v1/invites')
+        .set('Cookie', memberCookie)
+        .send({ type: 'member', boundToEmail: 'admin-revoke-used@example.test' })
+        .expect(201);
+      await prisma.invites.update({
+        where: { id: created.body.id },
+        data: { redeemedAt: new Date(), redeemedBy: member.id, useCount: 1 },
+      });
+
+      // The member has already joined, so this cancels nothing -- it only
+      // relabels the row "Revoked", which reads as access withdrawn.
+      await request(server)
+        .patch(`/api/v1/invites/${created.body.id}/revoke`)
+        .set('Cookie', adminCookie)
+        .expect(400);
+
+      const invite = await prisma.invites.findFirst({ where: { id: created.body.id } });
+      expect(invite!.isRevoked).toBe(false);
+    });
+
+    it('still revokes a multi-use link that has only been partly used', async () => {
+      const created = await request(server)
+        .post('/api/v1/invites')
+        .set('Cookie', adminCookie)
+        .send({ type: 'member', boundToEmail: 'multi-use@example.test' })
+        .expect(201);
+      // Redeemed once of ten: eight invitations' worth of access is still live,
+      // and stopping it is exactly what revoking is for.
+      await prisma.invites.update({
+        where: { id: created.body.id },
+        data: { redeemedAt: new Date(), redeemedBy: member.id, useCount: 2, maxUses: 10 },
+      });
+
+      await request(server)
+        .patch(`/api/v1/invites/${created.body.id}/revoke`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      const invite = await prisma.invites.findFirst({ where: { id: created.body.id } });
+      expect(invite!.isRevoked).toBe(true);
+    });
+
+    it('returns 404 rather than a 500 for an invite that is gone', async () => {
+      // update() by id throws P2025 when the row has vanished, which on this
+      // route surfaced as an unhandled 500.
+      await request(server).patch('/api/v1/invites/999999/revoke').set('Cookie', adminCookie).expect(404);
+    });
   });
 
   describe('PATCH /invites/:id/revoke-own', () => {

@@ -889,19 +889,26 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     const isPastCutoff = isPastRsvpCutoff(toDateString(event.eventDate), toTimeString(event.eventTime));
     const isPrivileged = isElevatedRole(userRole);
 
-    // Block upgrading to GOING after cutoff — applies to new RSVPs and existing non-Going RSVPs
-    if (status === RsvpStatus.GOING &&
-        existing?.status !== RsvpStatus.GOING &&
-        isPastCutoff && !isPrivileged) {
+    // Past the cutoff an ordinary member may not change their RSVP at all
+    // (v2-80, Rob: "do not allow any changes except admin/moderator").
+    //
+    // This used to block only the moves that *raised* the headcount -- an
+    // upgrade to Going and an increase in guests -- on the reasoning that a
+    // member may always give a place back. It made the cutoff a one-way door.
+    // Somebody who was Going could press Maybe inside the window and had no
+    // way back, because nothing records that they were ever Going, so the
+    // service cannot tell a mis-tap from a change of heart. Worse, the
+    // frontend's Not Going calls `removeRsvp` below, which had no cutoff gate
+    // of any kind: a confirmed attendee could delete themselves out of a
+    // reservation minutes before the dinner.
+    //
+    // A single gate, both directions. The cutoff exists so an organiser can
+    // hold a headcount to a restaurant, and that is as much about the number
+    // falling as rising. After it passes, changes go through an organiser --
+    // `addToGoing` and the attendance dialog exist for exactly that and
+    // deliberately skip this check.
+    if (isPastCutoff && !isPrivileged) {
       throw new ForbiddenException('RSVP is closed — the deadline has passed');
-    }
-
-    // Block increasing guest count after cutoff — already-Going users can decrease but not add
-    if (status === RsvpStatus.GOING &&
-        existing?.status === RsvpStatus.GOING &&
-        additionalGuests > existing.additionalGuests &&
-        isPastCutoff && !isPrivileged) {
-      throw new ForbiddenException('RSVP is closed — cannot increase guest count after the deadline');
     }
 
     // Membership fee (Phase 35): once a member has attended at least one event
@@ -1166,9 +1173,26 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     });
   }
 
-  async removeRsvp(eventId: number, userId: number): Promise<void> {
+  /**
+   * A member withdrawing their own RSVP. `userRole` is the caller's, and it is
+   * required rather than optional: this is the path the frontend's "Not Going"
+   * takes, so an omitted role here reopens the hole `v2-80` closed -- a member
+   * deleting themselves out of a held reservation after the cutoff.
+   */
+  async removeRsvp(eventId: number, userId: number, userRole: UserRole): Promise<void> {
     const rsvp = await this.prisma.event_rsvps.findFirst({ where: { eventId, userId } });
     if (rsvp) {
+      // Same gate as `upsertRsvp` (v2-80). Checked only when there is a row to
+      // delete, so a no-op withdrawal does not need the event loaded.
+      const event = await this.prisma.events.findFirst({ where: { id: eventId } });
+      if (
+        event &&
+        !isElevatedRole(userRole) &&
+        isPastRsvpCutoff(toDateString(event.eventDate), toTimeString(event.eventTime))
+      ) {
+        throw new ForbiddenException('RSVP is closed — the deadline has passed');
+      }
+
       await this.prisma.event_rsvps.delete({ where: { id: rsvp.id } });
       this.calendarService.invalidateForUser(userId);
     }

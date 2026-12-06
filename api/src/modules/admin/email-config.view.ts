@@ -50,6 +50,45 @@ export type EmailConfigView = Omit<
    * send mail at all", which are opposite messages.
    */
   readonly mayUseDeploymentCredentials: boolean;
+  /**
+   * Whether this community has credentials that will never be used, because
+   * the provider holding them is switched off (v2-65).
+   *
+   * **Derived here rather than computed in the browser**, so the screen and
+   * anything else that reads this endpoint agree about what "configured but
+   * off" means. The screen renders it as a warning beside the toggle: saving a
+   * key leaves `brevoEnabled` exactly as it was, deliberately (Rob,
+   * 2026-12-05 — enabling a provider stays a decision), and until this field
+   * existed nothing said so. For an imported community, whose settings arrive
+   * with the flag false on purpose, the natural sequence — paste the key, run
+   * the setup check, send an invitation — ended with the invitation `blocked`
+   * and no indication why.
+   *
+   * `mayUseDeploymentCredentials` is part of the question for Brevo: a
+   * community on a subdomain of this deployment has working credentials with
+   * an empty key field, so "off with credentials available" is true there too.
+   * A community on its own domain with no key of its own has nothing to
+   * warn about — it cannot send either way, which the screen says separately.
+   */
+  readonly brevoConfiguredButOff: boolean;
+  /** The same question for the overflow provider. It has no env fallback. */
+  readonly resendConfiguredButOff: boolean;
+  /**
+   * Whether Brevo is both switched on and holding credentials, i.e. whether
+   * anything is carrying mail at all.
+   *
+   * The screen needs it to word the overflow provider's warning honestly. With
+   * Brevo healthy, Resend being off costs nothing -- it is the overflow, and
+   * overflow that never runs is the normal case. With Brevo down as well,
+   * Resend being off is equally the reason mail is piling up, and a notice
+   * that still reads "it will never be used" describes a harmless state while
+   * the queue fills with `blocked`.
+   *
+   * Derived here rather than in the template because the Brevo half of it is
+   * two fields and an env fallback, and the template already had one copy of
+   * that reasoning too many.
+   */
+  readonly brevoWillSend: boolean;
 };
 
 /**
@@ -103,6 +142,7 @@ function unconfigured(tenantId: number, timeZone: string): EmailProviderConfig {
     webhookError: null,
     webhookId: null,
     brevoApiKeySetAt: null,
+    resendApiKeySetAt: null,
     lastSuccessfulSendAt: null,
     // A community with no row has never run the mail-chain self-test, which is
     // exactly what `never_run` says (v2-48). None of these is a secret: the
@@ -192,10 +232,17 @@ export function toEmailConfigView(
     selftestNonce: _selftestNonce,
     ...rest
   } = config;
+  const brevoCredentialsAvailable = Boolean(brevoApiKey) || mayUseDeploymentCredentials;
   return {
     ...rest,
     brevoApiKeySet: Boolean(brevoApiKey),
     resendApiKeySet: Boolean(resendApiKey),
+    brevoConfiguredButOff: !config.brevoEnabled && brevoCredentialsAvailable,
+    // No env fallback for the overflow provider on this side: `ResendService`
+    // does fall back for a community on the deployment's domain, but a key it
+    // has never been given is not something to warn an admin about owning.
+    resendConfiguredButOff: !config.resendOverflowEnabled && Boolean(resendApiKey),
+    brevoWillSend: config.brevoEnabled && brevoCredentialsAvailable,
     // The id is Brevo's, not a secret — it is left out because the screen has
     // no use for it, and "is it registered" is the question it asks.
     webhookRegistered: Boolean(webhookId),
