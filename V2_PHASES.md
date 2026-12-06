@@ -7330,3 +7330,167 @@ one shipped on reasoning alone came back twice, and its first explanation
 (a `<table>` with no table-row children shrinking to fit) was disproved by a
 probe of that exact markup. **`check-ui-in-a-browser-before-pushing` applies to
 the explanation as much as the result.**
+
+---
+
+### v2-86 — A release note has one audience, so operator detail cannot be written down
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, alongside wanting the release page easier to
+read: "I'd like to be able to Hide certain non public notes from standard
+users... maybe we just have an Admin Item and a Member Item for each release.
+Then when you view it adds them together based on what you have access to, two
+boxes in the release, admin notes, member notes."
+
+**`releases.body` is one blob with one audience.** Members and above read it
+([`releases.controller.ts`](api/src/modules/releases/releases.controller.ts)
+admits `member` upward), so anything an operator needs recorded about a
+release — a migration that must be run by hand, a provider that has to be
+re-enabled, why a version was skipped — either goes into member-facing copy or
+goes nowhere. In practice it goes nowhere, and the knowledge lives in a commit
+message nobody reads at upgrade time.
+
+#### The design: two bodies, two audiences
+
+`releases.body` **stays as the member body.** Every note that exists today is
+member-voiced copy, so that is the correct default and the migration touches no
+data. Add `body_admin TEXT NULL`.
+
+| Reader | Sees |
+| --- | --- |
+| `member` | member body |
+| `moderator`, `admin`, `system_admin` | member body **and** admin body, as two boxes |
+
+**Moderators are lumped in with admins deliberately** (Rob, when asked: "I
+don't think we should split out into 3 sections, so maybe just let the
+moderators and admins be lumped together?"). That is `isElevatedRole` from
+`common/utils/roles.util.ts`, whose doc comment already describes exactly this
+job — "roles that see moderator/admin-only fields" — not `hasAdminRights`.
+Three bodies was considered and rejected as not worth the authoring burden.
+
+**The member read path selects `body` alone.** This is the point of the design
+and not an implementation detail: the hidden text is never in a column the
+member endpoint reads, so a future mistake in a guard cannot leak it. An
+earlier sketch filtered marked blocks out of one body on read, which is
+fail-open — and marker syntax inside the body would have had to survive both
+raw markdown in the shipped files and Quill's HTML in the composer.
+
+Three read paths need it, not one: `findPublishedList`, `findOnePublished`,
+and the what's-new payload at `community.controller.ts`'s
+`members/me/whats-new`. Gating only the changelog leaks the body through the
+unseen-release badge.
+
+#### File convention
+
+The importer derives the version from the filename
+(`file.slice(0, -'.md'.length)`), so a second body needs a convention. Use a
+second file, excluded from the version loop the way `_draft.md` already is and
+paired in by version:
+
+- `api/release-notes/<version>.md` — member body
+- `api/release-notes/<version>.admin.md` — admin body
+
+`parseNote` works unchanged on both; the admin file's `# Title` is ignored.
+Without the exclusion a file named `2.0.1.admin.md` inserts a release at
+version `2.0.1.admin`.
+
+**Two files rather than a separator inside one, deliberately.** A mistyped
+separator puts admin text into the member body — fail-open, the same failure
+the two-column split exists to prevent. A mistake with two files leaves admin
+text in a file the member path never reads.
+
+The upsert at `release-notes-importer.service.ts`
+(`ON DUPLICATE KEY UPDATE title = VALUES(title), body = VALUES(body)`) grows
+`body_admin`, and the composer grows a second Quill editor.
+
+#### Settled
+
+- **The headings are "Member Notes" and "Staff Notes"** (Rob, 2026-12-06),
+  the second subtitled *Admin/Moderator* so the audience is stated rather than
+  inferred from a role name. The column stays `body_admin`, for consistency
+  with `system_reports.admin_note`.
+- **`substituteTerms` runs on the staff body too** — "so we have a single way
+  to generate the notes." One substitution path, not two, and no surface where
+  a literal `{{points}}` is correct.
+- Hide the staff box when `body_admin` is null rather than rendering an empty
+  panel — most releases will not have one.
+
+#### "Admin Only" inside Staff Notes is a label, not a boundary
+
+Rob: "We might in the Staff notes denote things that are Admin Only." Worth
+being exact about what that can mean. The staff body is **one column, sent
+whole to every elevated reader**, so a moderator's browser holds the text
+whatever it is labelled. Marking a paragraph "Admin only" is a convention for
+the people writing and reading the notes — useful, and free — but it is not
+enforcement, and nothing should be written there that a moderator must not
+see. Enforcing it means a third column and a third audience, which Rob
+considered and rejected above.
+
+#### Companion
+
+Rob raised this while describing wanting the release page **easier to read**,
+now specified as **v2-87**. The two-box layout and that page's new shape are
+the same screen, so they want building together rather than the boxes being
+bolted onto the current layout.
+
+---
+
+### v2-87 — The changelog shows everything at once, and the popup makes you scroll
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, in the same conversation as v2-86: "For the
+Popup, limit it to 200? characters so you don't have to scroll down, but give
+you an expand or more info that takes you to the release page. On the release
+page show the last 10 releases collapsed with their titles, and a `... more`
+button at the bottom to pull in another 10."
+
+**Both surfaces render whole release bodies.** `/updates` lists every
+published release expanded, and the what's-new popup shows an unseen release
+in full. A v2 note is long -- `api/release-notes/2.0.0.md` is 178 lines -- so
+the popup is a scrolling wall on first login after an upgrade, which is the
+one moment it is guaranteed to be seen, and the changelog page has no shape at
+all once there are more than a few releases.
+
+#### The popup
+
+Truncate with an expand (or "more info") that goes to the release page.
+**Start at 750-1000 characters** (Rob, revising his own 200 shortly after
+proposing it -- 200 is about two sentences, which is a teaser rather than an
+update).
+
+The two ends of that range pull against the reason for the item, and this is
+what looking at it is meant to settle: 1000 characters of a v2 note is still
+several paragraphs, which on a phone is the scrolling the truncation exists to
+stop. Build the limit as one number in one place so it can be moved while he
+is looking at it, and judge it at phone width, not desktop.
+
+Truncating **rendered HTML** is the trap here: `releases.body` is sanitized
+HTML by the time it is stored (`parseNote` runs `marked` then `sanitizeHtml`),
+so a naive `slice(0, 200)` cuts mid-tag and the sanitizer is no longer there
+to catch it. Truncate on text content and rebuild, or keep a plain-text
+summary alongside the body.
+
+#### The page
+
+Last **10 releases, collapsed, showing titles**, with a `... more` button
+pulling another 10. That makes `findPublishedList` paged, which it is not
+today -- it returns every published release in one response with full bodies
+and credit data. Paging it is most of the work in this item.
+
+Collapsed-by-default also changes what "seen" means for the what's-new
+watermark; check `whats-new-watermark.spec.ts` still describes the truth once
+a release can be on screen without being read.
+
+#### Rob wants to see it before it is fixed
+
+"I think I'll need to see what the v2.0.0 release looks like with the new
+popup, and how the new page looks with 10 releases, I might change that." So
+the 200 characters and the 10 rows are starting values to show him, not a
+specification to implement and close. Build it where he can look at the real
+2.0.0 note and a full page of releases, at phone width as well as desktop,
+before either number is settled.
+
+#### Related
+
+Builds the same screens as **v2-86** (Member Notes / Staff Notes). Doing them
+separately means laying the page out twice.
