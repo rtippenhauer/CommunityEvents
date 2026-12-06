@@ -6699,3 +6699,156 @@ quietly stops matching its documentation.
 Whatever it turns out to be, a stage-only domain goes first and sends a
 self-test through it before `dinnerbears.com` is touched. That domain does
 not exist yet — see above.
+
+---
+
+### v2-83 — Email providers should be rows, not columns
+
+**Status:** Not started (its own phase — this is the largest item here)
+**Proposed:** by Rob, 2026-12-06: "I think we should support multiple email
+providers (the more the better) and let each tenant determine which ones
+they want to use and priority. If we are storing the email information as
+`<provider>_api_key`, I think we need to do that in a different fashion with
+a set of values that any provider might use. For Resend, we could include
+the ability to specify the plan or the limit. We can default but allow them
+to update. This gives us enough flexibility to support tenants using their
+existing email services."
+
+**The current shape does not survive a third provider.**
+`email_provider_config` has a column per provider per concern —
+`brevo_api_key`, `brevo_enabled`, `brevo_daily_limit`, `brevo_sent_today`,
+`resend_api_key`, `resend_overflow_enabled`, `resend_daily_limit`,
+`resend_sent_today` — and the dispatcher hardcodes the order between
+exactly two of them. Adding Mailjet means eight more columns, another
+branch, another `isConfigured`, another fallback copy, and another entry in
+every screen that renders them. The cost is linear and the code is already
+showing it.
+
+**Three things fall out for free once it is rows.**
+
+- **Priority is data.** `useBrevo` / `useResend` becomes a loop over a
+  tenant's providers in their chosen order, and the "overflow" concept
+  stops being a special second slot. A tenant with one provider has a list
+  of one.
+- **The three-copy fallback rule collapses.** CLAUDE.md records that the
+  deployment-credential fallback has three copies — `BrevoService`,
+  `ResendService`, `BrevoWebhookService.register` — and that a new one must
+  be gated too. One resolver over a registry is one copy.
+- **A tenant brings its own service**, which is the actual requirement
+  behind this and the thing the current shape cannot express at all.
+
+**Shape that fits this codebase.** The provider *catalogue* stays in code —
+one descriptor per provider naming its required fields, its webhook
+payload, its quota semantics — and the database holds only a tenant's
+choices against it. That keeps the property the codebase relies on
+everywhere else: adding a provider is a code change the compiler checks,
+not a free-form blob a typo silently breaks. `tenant-scoped-models.ts` is
+exhaustive over `Prisma.ModelName` for the same reason.
+
+**Constraints any design here has to respect.**
+
+- **One encrypted column, not per-provider ones.** `encrypted-columns.ts`
+  registers model-and-column pairs at the type level, so a single
+  `credential` column on a per-tenant-per-provider table works and scales;
+  a column per provider does not. The randomised cipher still means that
+  column cannot be filtered or grouped on — see the fingerprint discussion
+  in `v2-78`, which this design inherits rather than replaces.
+- **New models must be classified** in `tenant-scoped-models.ts` or the
+  build fails. Deliberately.
+- **Template ids belong to the account, not the community** (CLAUDE.md), so
+  they travel with the credential row, not the tenant.
+- **It is a data-moving migration on two populated databases**, which the
+  e2e harness never exercises — it builds an empty one. Hand-testing per
+  [[hand-testing-data-migrations]].
+
+**Where it collides with work already queued.**
+
+- **`v2-57` is the sharp one.** It renames the `email_queue_provider` enum
+  value `gmail` → `resend`, as a migration against populated data. If
+  providers become rows, that column becomes a reference to one, and the
+  rename is a migration performed twice. **Fold `v2-57` into this item, or
+  run it knowing it is interim** — the thing to avoid is doing it, then
+  redesigning, which is how the `gmail` value and the 500 limit became
+  fossils in the first place.
+- **`v2-77` should be built provider-shaped.** A webhook route of
+  `/webhooks/:provider` with the descriptor supplying payload and
+  signature handling costs little more than `/webhooks/resend` and does not
+  have to be unpicked later. Rob wants that item sooner rather than later,
+  so this is the cheap way to have both.
+- **`v2-78` survives intact.** Its account-level quota gate, the
+  header-derived counter and the fingerprint all become properties of a
+  provider descriptor rather than of Resend specifically — which is what
+  "specify the plan or the limit, defaulted but editable" asks for.
+
+**Not urgent.** Two sends in the last month, both tests. The argument for
+doing it is that every item above gets cheaper after it, not that anything
+is failing now.
+
+#### Stage check
+
+A tenant with two providers configured, reordered so the second is first,
+sends successfully through the new first. Then disable it and confirm the
+fallthrough reaches the second. Then a tenant with one provider, and a
+tenant with none, both behave as they do today.
+
+---
+
+### v2-84 — Domains and API keys for the deployment's own sending
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06: "we should setup communityeventsproject.com
+with a token, and I like having a separate token for stage.<domain>.com,
+but not sure if there was a limit on the number of tokens we can generate.
+Today Resend is not active on any other tenant, so no urgency."
+
+**Verified from Resend's own documentation, 2026-12-06.**
+
+- **API keys: no stated maximum.** Nothing in the dashboard docs, the API
+  reference or the pricing page caps the count; the docs only advise
+  deleting a key "that hasn't been used in the last 30 days". So mint one
+  per domain per deployment freely.
+- **Domains are capped, and the cap binds.** Free allows **3 verified
+  domains**; Pro 10, Scale 1,000, with a $20/month add-on for 100 more on
+  Pro and Scale only. Free has no add-on.
+- **A sending key can be restricted to one domain**, but only when its
+  permission is `sending_access` rather than `full_access`. Permission and
+  domain restriction are **dashboard-only** — the API can change a key's
+  name and nothing else.
+
+**Which means the plan is already at its limit.** `dinnerbears.com` plus
+`communityeventsproject.com` plus `stage.communityeventsproject.com` is
+exactly three. It works, and it leaves no room for a fourth — so the next
+community that wants to send from its own domain through *our* Resend
+account forces a Pro upgrade.
+
+**And that is an argument for `v2-83` rather than for Pro.** A community
+bringing its own email service does not consume our domain allowance at
+all. The redesign is what keeps this from becoming a per-tenant cost.
+
+**Shape to aim for.** One `sending_access` key per domain per deployment,
+restricted to that domain, so stage cannot send as prod and a leaked key
+costs one domain rather than the account. The full-access key stays a
+short-lived administrative tool, not a stored credential.
+
+**Housekeeping, done the same day.** Rob removed the `Onboarding` key,
+unused since June. It held `sending_access`, not full access — so the risk
+it carried was smaller than this item first implied, since the key list the
+API returns does not show permissions and the worst case had to be assumed.
+Removing an unused credential is still right; the correction is to the
+severity, not the action. The `claude` key minted for this work should go
+the same way once `v2-77` is registered, and that one *is* full access.
+
+**There are only two permission levels**, confirmed by Rob and by the API
+reference: `sending_access` and `full_access`. There is no middle tier, so
+"scope it narrowly" means send-only plus a domain restriction, or nothing.
+
+**Watch `BASE_DOMAIN` for the stage host.** CLAUDE.md: a deployment below
+the apex must set `BASE_DOMAIN` to the apex, because with no MX a sender
+falls back to the A record and replies time out rather than being refused.
+`stage.communityeventsproject.com` is exactly that case.
+
+#### Stage check
+
+Send a self-test from the stage domain with its own restricted key, and
+confirm the reply leg arrives — the full round trip, per `v2-48`, not just
+an accepted send.
