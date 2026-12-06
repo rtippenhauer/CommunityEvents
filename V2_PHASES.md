@@ -5941,6 +5941,24 @@ leg that proves all five, so requiring `delivered` would tie the test to
 whichever providers happen to be integrated. It was right for a reason nobody
 had written down, and defended with one that was false.
 
+**A small thing noticed alongside:** Resend's API reference says a
+`User-Agent` header is required and a request without one gets a `403`.
+`ResendService.send` sets only `Authorization` and `Content-Type`, and sends
+work because Node's `fetch` supplies `User-Agent: node` of its own accord
+(checked 2026-12-05). We meet a documented requirement by runtime default
+rather than by intent. Not a defect and not urgent — but a generic client
+name set explicitly would cost one line and stop a runtime change from
+turning every send into a 403. It must stay generic: a User-Agent naming
+the deployment or its operator would leak it to a third party.
+
+**Registration has an API, so this can mirror `BrevoWebhookService.register`
+rather than being a dashboard step.** `POST https://api.resend.com/webhooks`
+takes `endpoint` and `events` and answers `{ object, id, signing_secret }`,
+the secret prefixed `whsec_`. List, Retrieve, Update, Delete, Rotate Signing
+Secret, List/Retrieve/Replay Event and List Attempts are all documented
+under `api-reference/webhooks/` — including the rotation this codebase
+already does for Brevo.
+
 **Definition of done.** `ResendService.send` returns the response `id` and
 `sendBranded` stores it; a `@Post('resend')` route verifies the Svix headers
 against a per-endpoint signing secret and maps the delivery, bounce, complaint
@@ -6095,11 +6113,45 @@ than implying it is provider-neutral); and the monthly allowance is
 representable — or, if deferred, the admin screen stops implying the daily
 number is the whole budget.
 
-**Open question that decides the shape of the account gate:** whether Resend
-exposes remaining quota over its API, as Brevo's account call does. If it
-does, mirror `room.remaining`. If it does not, the deployment must sum
-`resendSentToday` across tenants itself — a `runUnscoped` read, and the first
-place in the email code that would need one. Check before designing.
+**Answered 2026-12-05, from `resend.com/docs/llms.txt` and the pages it
+indexes. Resend has no account endpoint**, so `room.remaining` cannot be
+mirrored. There is no `/account`, `/usage`, `/quota`, `/limits` or `/me`;
+`GET /emails/metrics` is analytics (sent, delivered, bounced, opened,
+clicked), carries no allowance or plan, and is cached up to 15 minutes.
+
+**It reports the quota in response headers instead, and they say used, not
+remaining:**
+
+- `x-resend-daily-quota` — the used daily count. **Free plans only.**
+- `x-resend-monthly-quota` — the used monthly count.
+- Separately, `ratelimit-limit` / `ratelimit-remaining` / `ratelimit-reset`
+  / `retry-after` are about **requests per second** (10/sec per team), not
+  volume. Do not read one for the other.
+
+The docs do not say which responses carry the quota headers, so confirm they
+appear on an ordinary send before building on them.
+
+**So the gate is built from the send response, which is the same change
+`v2-77` needs.** `ResendService.send` discards the response whole; it holds
+the `id` that `v2-77` wants and these headers. Capture both, persist the
+account counters deployment-wide rather than per tenant — they describe the
+account — and the Brevo-shaped `accountHasRoom` test becomes expressible
+without a second API call. Summing `resendSentToday` across tenants is then
+unnecessary and would be worse: it counts only what this deployment sent,
+while the header counts the account.
+
+**And handle the refusal, because Resend will not.** A quota refusal is
+`429` with `daily_quota_exceeded` or `monthly_quota_exceeded`, distinct from
+`429 rate_limit_exceeded`, and the knowledge base is explicit that **Resend
+does not queue or retry the refused email**. The dispatcher must tell the
+three apart: a rate limit is worth retrying shortly, a quota is not worth
+retrying until the window turns.
+
+**The Free figures are confirmed** by a dedicated page,
+`knowledge-base/account-quotas-and-limits`: 100 a day on a UTC calendar day
+resetting at midnight UTC, 3,000 a month, **and both sent and received
+emails count toward them**. Paid Pro, Scale and Enterprise have no daily
+limit, only the monthly one. Overage is off by default.
 
 **Brevo's 300 is confirmed, by Brevo.** The pricing page served only a title
 to a plain fetch and the help centre answered 403, so this was logged as
