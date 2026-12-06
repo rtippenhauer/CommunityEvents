@@ -495,6 +495,35 @@ describe('Email provider controls (e2e)', () => {
       expect(res.body.resendConfiguredButOff).toBe(true);
     });
 
+    it('reports Brevo as sending when it is on and holding a key', async () => {
+      await setProviders({ brevoEnabled: false });
+
+      const res = await request(server)
+        .patch('/api/v1/admin/email/config')
+        .set('Cookie', adminCookie)
+        .send({ brevoApiKey: 'a-real-looking-key', brevoEnabled: true })
+        .expect(200);
+
+      expect(res.body.brevoWillSend).toBe(true);
+    });
+
+    it('reports Brevo as not sending when it is switched off, which is what the screen uses to word the overflow warning', async () => {
+      await setProviders({ brevoEnabled: false, resendOverflowEnabled: false });
+
+      const res = await request(server)
+        .patch('/api/v1/admin/email/config')
+        .set('Cookie', adminCookie)
+        .send({ brevoApiKey: 'a-real-looking-key', resendApiKey: 'resend-key' })
+        .expect(200);
+
+      // Both providers hold a key and both are off: the state Rob reproduced on
+      // stage, where the overflow warning used to read as though nothing were
+      // wrong while the queue filled with blocked mail.
+      expect(res.body.brevoWillSend).toBe(false);
+      expect(res.body.resendConfiguredButOff).toBe(true);
+      expect(res.body.brevoConfiguredButOff).toBe(true);
+    });
+
     it('does not warn about an overflow provider holding no key', async () => {
       await setProviders({ brevoEnabled: true, resendOverflowEnabled: false });
 

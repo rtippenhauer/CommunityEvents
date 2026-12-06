@@ -168,6 +168,8 @@ interface EmailConfig {
    */
   brevoConfiguredButOff: boolean;
   resendConfiguredButOff: boolean;
+  /** Whether anything is carrying mail at all -- see the API-side comment. */
+  brevoWillSend: boolean;
   // Deliverability callbacks. The token itself never reaches the browser --
   // it is minted server-side, handed to Brevo through their API and stored
   // encrypted, so the screen only ever learns whether one is registered.
@@ -333,10 +335,26 @@ interface EmailConfig {
                 @if (cfg.resendConfiguredButOff) {
                   <p class="provider-off-warning">
                     <mat-icon inline>warning</mat-icon>
-                    <span>
-                      Resend has an API key but overflow is switched off, so it will
-                      never be used.
-                    </span>
+                    <!-- Two wordings, because the same setting means two
+                         different things. With Brevo carrying mail, overflow
+                         that never runs is the ordinary case and nothing is
+                         wrong. With Brevo off as well, this toggle is equally
+                         the reason the queue is filling with blocked mail, and
+                         the mild wording described a healthy system. -->
+                    @if (cfg.brevoWillSend) {
+                      <span>
+                        Resend has an API key but overflow is switched off, so it will
+                        never be used.
+                      </span>
+                    } @else {
+                      <span>
+                        Resend has an API key but overflow is switched off, and Brevo
+                        is not sending either — so nothing will send at all. Mail that
+                        is queued meanwhile is held as <strong>blocked</strong> — turn
+                        a provider on and use <strong>Retry</strong> below to release
+                        it.
+                      </span>
+                    }
                   </p>
                 }
                 <div class="provider-stat">

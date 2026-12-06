@@ -73,6 +73,22 @@ export type EmailConfigView = Omit<
   readonly brevoConfiguredButOff: boolean;
   /** The same question for the overflow provider. It has no env fallback. */
   readonly resendConfiguredButOff: boolean;
+  /**
+   * Whether Brevo is both switched on and holding credentials, i.e. whether
+   * anything is carrying mail at all.
+   *
+   * The screen needs it to word the overflow provider's warning honestly. With
+   * Brevo healthy, Resend being off costs nothing -- it is the overflow, and
+   * overflow that never runs is the normal case. With Brevo down as well,
+   * Resend being off is equally the reason mail is piling up, and a notice
+   * that still reads "it will never be used" describes a harmless state while
+   * the queue fills with `blocked`.
+   *
+   * Derived here rather than in the template because the Brevo half of it is
+   * two fields and an env fallback, and the template already had one copy of
+   * that reasoning too many.
+   */
+  readonly brevoWillSend: boolean;
 };
 
 /**
@@ -225,6 +241,7 @@ export function toEmailConfigView(
     // does fall back for a community on the deployment's domain, but a key it
     // has never been given is not something to warn an admin about owning.
     resendConfiguredButOff: !config.resendOverflowEnabled && Boolean(resendApiKey),
+    brevoWillSend: config.brevoEnabled && brevoCredentialsAvailable,
     // The id is Brevo's, not a secret — it is left out because the screen has
     // no use for it, and "is it registered" is the question it asks.
     webhookRegistered: Boolean(webhookId),
