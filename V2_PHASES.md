@@ -6302,6 +6302,27 @@ a tenth of the shared allowance using the per-community limit that already
 exists. **Both deployments currently carry 500 against a 100/day account**,
 which is the v1 Gmail cap and is wrong in both.
 
+**The arithmetic is the plan's ceiling minus the header's used count**
+(Rob, 2026-12-05: "if we KNOW the plan and can add the limit, then we should
+be able to calculate what is left on either side before sending"). Correct,
+and "either side" is the point — the used count is account-wide, so prod and
+stage each subtract from the same number and reach the same answer without
+talking to each other. Two ceilings are needed, not one: Free is 100 a day
+**and** 3,000 a month, and the paid plans have no daily cap at all, so the
+stored plan must be able to say "no daily limit" rather than a large number.
+
+**The ceiling is configuration, and configuration drifts.** An upgrade to a
+paid plan that nobody mirrors here would throttle sending at 100 while
+50,000 sat unused. The header catches it for free: if the used count ever
+exceeds the ceiling we believe in, the ceiling is wrong, and that should be
+logged loudly rather than clamped silently. It is the one check that cannot
+be fooled by a stale setting, because it comes from the account itself.
+
+**What it cannot do is see sends made since our last response.** The figure
+is only as fresh as this deployment's last send, which is the staleness
+noted above — a bounded, cleanly-failing error, not a reason to prefer a
+local tally.
+
 **The fingerprint groups by key, and a key is not an account.** Resend's
 dashboard filters by "All API keys", so several keys on one account is the
 normal shape — and giving stage its own key is a good idea on its own, for
@@ -6606,3 +6627,41 @@ harder to remove later.
 With the database on a zone ahead of the community's, delete a member's
 account while they hold a Going RSVP for an event later that evening, and
 confirm the RSVP is cancelled and their event invites revoked.
+
+---
+
+### v2-82 — Resend's "legacy infrastructure" notice, and what Forge would cost
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, in his Resend dashboard, and raised as
+follow-up work alongside `v2-77`: "maybe look at what it takes to upgrade to
+their new API."
+
+The dashboard carries a banner: **"1 domain still sends through our legacy
+infrastructure. Resend Forge is faster, with better deliverability."** with
+an Activate action.
+
+**Nothing here is verified yet.** That sentence is the whole of what we
+know, and it is marketing copy on a button, not documentation — see
+[[verify-provider-claims-not-comments]], which exists because of exactly
+this kind of claim. Before anybody clicks Activate:
+
+- Which domain is on legacy, and is it the one DinnerBears sends from?
+- Does it change the API surface, the response shape, or only the sending
+  path behind it? `v2-78` is about to depend on `x-resend-daily-quota` and
+  `v2-77` on the webhook event names, so a change to either matters.
+- Is it reversible? An irreversible change to the one domain that carries
+  prod's overflow is not a thing to try on a hunch.
+- Does it change the webhook payloads or their signing?
+
+**Sequence it after `v2-77` and `v2-78`, or deliberately before — not in the
+middle.** Building the webhook and the quota gate against one sending stack
+and then migrating the domain underneath them is how a working integration
+quietly stops matching its documentation.
+
+**Volume makes this unhurried.** Two sends in fifteen days.
+
+#### Stage check
+
+Whatever it turns out to be, stage's domain goes first and sends a self-test
+through it before prod's domain is touched.
