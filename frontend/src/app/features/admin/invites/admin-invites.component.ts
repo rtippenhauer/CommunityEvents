@@ -390,6 +390,63 @@ interface Invite {
            of the last row on platforms that reserve space for one. */
         -webkit-overflow-scrolling: touch;
       }
+      .invites-table {
+        width: 100%;
+        /* Below this the columns compress until the action buttons stack
+           instead of the row scrolling, which is the state that hid them. */
+        min-width: 700px;
+      }
+      /* Four 40px icon buttons on one line. Left to itself the column took the
+         width of one of them and stacked the rest four rows deep, which is
+         what a narrow viewport did to this column before the fourth button
+         existed as well. */
+      .actions-cell {
+        width: 180px;
+        min-width: 180px;
+        white-space: nowrap;
+      }
+      .type-cell {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .flavor-chip {
+        font-size: 0.72rem !important;
+        min-height: 20px !important;
+        height: 20px !important;
+        padding: 0 8px !important;
+        &.flavor-member {
+          background: #e3f2fd !important;
+          color: #1565c0 !important;
+        }
+        &.flavor-nv {
+          background: #fff3e0 !important;
+          color: #e65100 !important;
+        }
+      }
+      .hidden-icon {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+        color: #bbb;
+      }
+      .row-hidden td {
+        opacity: 0.5;
+      }
+      .row-inactive td {
+        color: #aaa;
+      }
+      .empty-state {
+        text-align: center;
+        color: #999;
+        padding: 24px;
+      }
+      /* Placed last on purpose. A media query adds no specificity, so
+         these rules only win by coming after the base ones -- sitting
+         above them, the block below was overridden by the very
+         min-width: 700px it exists to undo, and the table stayed 700px
+         wide inside a 390px viewport. */
       /* Below 700px the table stops being a table.
          .....................................................................
          It is held at min-width: 700px inside a horizontally scrolling box, so
@@ -468,58 +525,6 @@ interface Invite {
         }
       }
 
-      .invites-table {
-        width: 100%;
-        /* Below this the columns compress until the action buttons stack
-           instead of the row scrolling, which is the state that hid them. */
-        min-width: 700px;
-      }
-      /* Four 40px icon buttons on one line. Left to itself the column took the
-         width of one of them and stacked the rest four rows deep, which is
-         what a narrow viewport did to this column before the fourth button
-         existed as well. */
-      .actions-cell {
-        width: 180px;
-        min-width: 180px;
-        white-space: nowrap;
-      }
-      .type-cell {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        flex-wrap: wrap;
-      }
-      .flavor-chip {
-        font-size: 0.72rem !important;
-        min-height: 20px !important;
-        height: 20px !important;
-        padding: 0 8px !important;
-        &.flavor-member {
-          background: #e3f2fd !important;
-          color: #1565c0 !important;
-        }
-        &.flavor-nv {
-          background: #fff3e0 !important;
-          color: #e65100 !important;
-        }
-      }
-      .hidden-icon {
-        font-size: 16px;
-        width: 16px;
-        height: 16px;
-        color: #bbb;
-      }
-      .row-hidden td {
-        opacity: 0.5;
-      }
-      .row-inactive td {
-        color: #aaa;
-      }
-      .empty-state {
-        text-align: center;
-        color: #999;
-        padding: 24px;
-      }
     `,
   ],
 })
