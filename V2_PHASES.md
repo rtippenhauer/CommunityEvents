@@ -5912,6 +5912,13 @@ confirm the pass is **kept**, since nothing about what sends has changed.
 **Status:** Not started
 **Wanted, confirmed by Rob 2026-12-05**: "I do want to add the web hook for
 resend."
+
+**Confirmed again, visually, the same day.** Rob's Resend dashboard shows
+both stage invitations with status **Delivered**, and the page carries a
+**Suppressions** tab. Resend is tracking exactly the two things this item
+says we discard — delivery outcome and suppressions — and has been all
+along. Our self-test stops at `sent` only because nothing here listens. The
+data is already on the other side of a webhook we have never registered.
 **Found:** by Claude, 2026-12-05, after asserting to Rob that "Resend reports
 nothing back" and being asked to check. **The claim was wrong.** Resend has had
 webhooks all along; this deployment has never registered or implemented one, so
@@ -6294,6 +6301,30 @@ setting stage 44's `resend_daily_limit` to something like 10 caps stage at
 a tenth of the shared allowance using the per-community limit that already
 exists. **Both deployments currently carry 500 against a 100/day account**,
 which is the v1 Gmail cap and is wrong in both.
+
+**The fingerprint groups by key, and a key is not an account.** Resend's
+dashboard filters by "All API keys", so several keys on one account is the
+normal shape — and giving stage its own key is a good idea on its own, for
+revocation and attribution. But two keys on one account would fingerprint
+differently and take separate counter rows while sharing one allowance,
+which is the undercount this item exists to stop.
+
+**It does not actually break, for the same reason the two databases do
+not.** Each row caches the **account-wide** figure the header reports, not a
+tally of what that key sent. Two rows then hold the same number rather than
+two halves of it. So the fingerprint may over-split freely, and the only
+thing it must never do is merge two genuinely different accounts into one
+row. That is a much weaker requirement than "identify the account", and it
+is worth saying plainly: the fingerprint does not have to be right, only
+conservative.
+
+**And the measured volume is tiny.** The dashboard shows **two sends in
+fifteen days**, both stage invitations, both delivered. The shared-allowance
+risk above is real but not currently biting, and the earlier framing of it
+here overstated the urgency. It becomes real the day prod falls through to
+Resend in volume — a Brevo key failing or its 300/day running out — which
+is an argument for the stage cap as cheap insurance rather than as a fix for
+something happening now.
 
 **It is not Resend-specific.** Several communities already share one Brevo
 key — that is how "Account has left 293" counts sends this deployment did
