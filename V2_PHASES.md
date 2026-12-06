@@ -6286,6 +6286,22 @@ databases by design, so no row in either can see the other's sends.
 stage email falls through to Resend, spending the allowance prod's password
 resets and verifications depend on.
 
+**Updated 2026-12-06.** Rob added a second key, `communityeventsproject`,
+to the root tenant of **both** deployments. Stored correctly — the column
+reads as a 104-character envelope rather than a `re_` prefix, so it went
+through the admin path and not SQL. `resend_from_email` is
+`admin@communityeventsproject.com` on both, which is the Forge domain.
+**Overflow is off on both**, so the key is inert until the toggle moves —
+which is `v2-65` working as intended, and worth saying out loud because a
+stored credential that does nothing looks like a bug from the screen.
+
+**The limits are now four rows and all four are wrong.** prod 1 is 1000,
+stage 1 is 500, prod 11 is 500, stage 44 is 500 — **2,500 a day configured
+against an account ceiling of 100**, shared across both deployments. None
+of them can be right, and the sum being twenty-five times the real ceiling
+is the clearest statement of why the per-community limit cannot be the gate
+on its own.
+
 **The counter design survives this; the fingerprint does not reach across.**
 
 - **Survives, and this is why the header mattered.** `x-resend-daily-quota`
