@@ -6101,11 +6101,15 @@ does, mirror `room.remaining`. If it does not, the deployment must sum
 `resendSentToday` across tenants itself — a `runUnscoped` read, and the first
 place in the email code that would need one. Check before designing.
 
-**Brevo's 300 was not verified.** The pricing page served only a title to a
-plain fetch and the help centre answered 403, so the `brevoDailyLimit: 300`
-default is unconfirmed rather than confirmed. It has been in use and apparently
-working, which is weak evidence it is right. Worth checking in a real browser
-while this item is open.
+**Brevo's 300 is confirmed, by Brevo.** The pricing page served only a title
+to a plain fetch and the help centre answered 403, so this was logged as
+unverified on 2026-12-05 and then settled the same day by Rob's screenshot:
+the Email Admin card read "This community sent 3 / 300" and "Account has
+left 293", and that second figure is `providerRemaining`, fetched from
+Brevo's own account endpoint. Three sends from DinnerBears and four from the
+other communities on the same key account for the seven. So
+`brevoDailyLimit: 300` matches what the provider itself reports, and the
+Brevo half of this item needs no further checking.
 
 #### Stage check
 
