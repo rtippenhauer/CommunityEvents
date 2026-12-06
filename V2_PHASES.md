@@ -7626,3 +7626,59 @@ and why a new DinnerBears user saw only one.
 Only reachable while testing, since releases do not normally publish a minute
 apart. Worth folding into **v2-87**, which rebuilds this popup anyway, rather
 than fixing separately.
+
+---
+
+### v2-90 — "All cities" shows only the member's cities
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-06, on stage DinnerBears: "someone from Cincinnati
+who goes to the events site, it shows under cities, All Cities but only shows
+Cincinnati... I feel like it should show Cincinnati as filtered and moving to
+all cities should show all the events."
+
+**The control says one thing and the screen does another.** The city select
+opens on the sentinel `0`, which sends no `cityId`, and the events endpoint
+then applies the member's standing `user_city_preferences`
+(`events.service.ts:179-186`). So a member in Cincinnati reads "All cities"
+above a list holding only Cincinnati, and has no way to reach the Dayton
+event except by selecting Dayton -- which looks like narrowing when it is
+actually widening.
+
+`events-list.component.ts` documents the behaviour as deliberate, and its
+reasoning is sound for exactly one case:
+
+> Leaving the control at 0 is therefore not "no filter", it is "whatever this
+> member asked for" ... Which is also why the option reads "All cities" rather
+> than something narrower: it is literally every city for a member who has set
+> no preferences.
+
+True for a member with no preferences. False for every member who has set one,
+which is the common case once `feature_cities` is on.
+
+**The calendar has the same defect one layer up.** `calendar.component.ts`
+filters client-side out of `monthEvents`, so its `0` means "every city in what
+I was given" -- and what it was given was already narrowed by the same server
+rule.
+
+#### Why it is not a one-line fix
+
+`user_city_preferences` is **many-to-many** -- a member may follow several
+cities -- so the single-value select cannot always display the standing
+preference as a city name. And there is currently no way to ask the API for
+genuinely every city: absent `cityId` *means* "apply preferences", so "all"
+has no representation.
+
+Two pieces, then:
+
+1. **A way to say "all".** An explicit parameter, or `cityId=0` meaning no
+   filter, so the endpoint can tell "I did not choose" from "I chose
+   everything".
+2. **A label that is true.** Where the member follows exactly one city, show
+   that city's name -- Rob's "it should show Cincinnati as filtered". Where
+   they follow several, a distinct **My cities** option, with **All cities**
+   beside it meaning what it says.
+
+Note `events.service.ts:186` also admits `cityId: null` rows alongside the
+preferred ones, so "my cities" already means "my cities plus the events that
+belong to no city". Whatever the label becomes should not promise otherwise.
