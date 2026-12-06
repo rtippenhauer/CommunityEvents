@@ -4677,7 +4677,7 @@ in the history above with the rest of the completed work.
 | `v2-75` | The promote script tells you to deploy in a way that does nothing | after |
 | `v2-76` | A self-test keeps passing after the provider that passed it is switched off | after |
 | `v2-77` | Resend sends get no delivery, bounce or suppression feedback | after |
-| `v2-78` | The Resend daily limit matches no Resend plan, and its reset window is Brevo's | after |
+| `v2-78` | Nothing checks Resend's account allowance, and the daily limit matches no plan | after |
 
 Ordered by how much being wrong costs, not by number. "Found" says whether the
 item predates the cutover or came out of it.
@@ -5963,13 +5963,51 @@ as it would for Brevo. Then run the setup check and confirm it reaches
 `delivered` rather than jumping `sent` → `passed`.
 ---
 
-### v2-78 — The Resend daily limit matches no Resend plan, and its reset window is Brevo's
+### v2-78 — Nothing checks Resend's account allowance, and the daily limit matches no plan
 
 **Status:** Not started
 **Found:** by Rob, 2026-12-05 — "I think resend has a larger daily limit"
 — and checked against Resend's own pricing and rate-limit pages the same day.
 He is right about a paid plan and the opposite of right about the free one,
 which is what makes the stored default wrong either way.
+
+**Rob confirmed the account is on the Free plan** (2026-12-05), which settles
+the daily default at 100 and makes the monthly ceiling the one that binds.
+
+**The headline is not the default, it is that the Resend branch has no account
+gate at all.** `EmailDispatcherService.sendOne` reads, with the comment intact
+above it:
+
+```ts
+// Two independent budgets, and both have to allow the send.
+// ... Two communities each under their own limit of 300 will spend 350 of one
+// 300/day account between them and be cut off having never exceeded what
+// either believed was its budget. Only the account number can see that coming.
+const accountHasRoom = room.remaining === null || room.remaining > 0;
+const useBrevo = ... && providerConfig.brevoSentToday < providerConfig.brevoDailyLimit && accountHasRoom;
+const useResend = !useBrevo && ... && providerConfig.resendSentToday < providerConfig.resendDailyLimit;
+```
+
+`useBrevo` ends in `accountHasRoom`. `useResend` does not, and no Resend
+equivalent of `room.remaining` is ever fetched. So the paragraph describing the
+failure sits directly above the branch that has it — Brevo was fixed and the
+overflow provider was not. It is the fallback path, so it is unbraked at
+exactly the point it is the only path left.
+
+**Measured on 2026-12-05**, summing the stored per-community limits:
+
+| | rows | Σ resend/day | Σ brevo/day |
+| --- | --- | --- | --- |
+| prod | 8 | **7,500** | 2,400 |
+| stage | 7 | 6,000 | 2,100 |
+
+Prod has provisioned 7,500 Resend sends per day against an account allowance of
+**3,000 per month** — two and a half months of budget, available daily.
+Seven of the eight rows still hold the 1000 default, so fixing
+`EMAIL_PROVIDER_DEFAULTS` alone changes nothing for any community that exists;
+existing rows need a decision too. The Brevo column over-commits the same way
+(2,400/day against roughly 300), but there `accountHasRoom` catches it at send
+time, which is the difference.
 
 **What Resend actually publishes** (resend.com/pricing and
 `docs/api-reference/rate-limit`, read 2026-12-05):
@@ -6012,14 +6050,20 @@ out, reintroducing the exact bug for the second provider. **Latent today**:
 both fall back to UTC and agree by accident. Confirm it is also unset in the
 stage and prod appdata `.env` before assuming nothing is wrong now.
 
-**Definition of done.** The daily limit defaults to a figure that exists on some
-Resend plan, Resend's quota day is computed in UTC regardless of
-`EMAIL_QUOTA_TIMEZONE` (the zone describes the Brevo account, and the comment
-should say so rather than implying it is provider-neutral), and a monthly
-allowance is representable for Resend — or, if that is deferred, the admin
-screen stops implying the daily number is the whole budget. **Which daily
-default is correct depends on the plan the deployment's Resend account is on,
-which is Rob's to say; it is not derivable from the codebase.**
+**Definition of done.** The Resend branch consults an account-level allowance
+the way the Brevo branch does; the daily limit defaults to 100, matching the
+Free plan, with a decision recorded about the existing rows that hold 1000;
+Resend's quota day is computed in UTC regardless of `EMAIL_QUOTA_TIMEZONE`
+(the zone describes the Brevo account, and the comment should say so rather
+than implying it is provider-neutral); and the monthly allowance is
+representable — or, if deferred, the admin screen stops implying the daily
+number is the whole budget.
+
+**Open question that decides the shape of the account gate:** whether Resend
+exposes remaining quota over its API, as Brevo's account call does. If it
+does, mirror `room.remaining`. If it does not, the deployment must sum
+`resendSentToday` across tenants itself — a `runUnscoped` read, and the first
+place in the email code that would need one. Check before designing.
 
 **Brevo's 300 was not verified.** The pricing page served only a title to a
 plain fetch and the help centre answered 403, so the `brevoDailyLimit: 300`
