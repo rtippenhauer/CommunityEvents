@@ -6189,11 +6189,69 @@ arrive together.
 **Identify the account by a fingerprint, never by the key.** `resend_api_key`
 is in `encrypted-columns.ts` under a randomised cipher, so it cannot be
 filtered, grouped or joined on — the constraint CLAUDE.md states, and the one
-that makes a key column useless as a grouping key. Store a one-way digest of
-the key instead: filterable, stable across tenants holding the same key, and
-not a credential, so it is safe in a column that is read rather than
-decrypted. Note this is unrelated to the encryption key id already carried in
-each envelope, which names the key that encrypts, not the account that sends.
+that makes a key column useless as a grouping key. Note this is unrelated to
+the encryption key id already carried in each envelope, which names the key
+that encrypts, not the account that sends.
+
+**Can the digest be consistent without weakening the token?** (Rob,
+2026-12-05.) Yes, and the house already has the pattern. `keyIdFor` in
+`secret-key-ring.ts` does the same job for encryption keys:
+
+```ts
+createHash('sha256')
+  .update('communityevents:secret-key-id:')
+  .update(bytes)
+  .digest('hex')
+  .slice(0, 8);
+```
+
+Domain-separated, deterministic, truncated. Two shapes are available, and
+they differ in one assumption:
+
+- **A bare SHA-256**, exactly as above with its own prefix. Consistent
+  forever, no key material involved, nothing to rotate. Its safety rests on
+  the token being high-entropy: a digest of a *guessable* secret is a lookup
+  table, which is why `password_hash` is bcrypt and is called out in
+  `encrypted-columns.ts` as not belonging there. Resend's keys are long
+  random strings, so this holds today — but it is an assumption about a
+  third party's key format, renewed every time a provider is added.
+- **An HMAC-SHA-256 peppered with the key ring's primary**, which does not
+  rest on that assumption at all. Somebody holding the database cannot
+  confirm a guessed key without also holding the encryption key, which by
+  design is not in the database. Same determinism, same truncation.
+
+**Prefer the HMAC**, because the thing it protects against is the case we
+cannot audit: a future provider whose keys are short, structured or derived
+from something guessable. The cost is that the pepper rotates.
+
+**And rotation is already handled, twice over.** `npm run secrets:rewrap`
+exists to rewrite every encrypted column under a new primary, and it
+decrypts each value on the way past — so recomputing a fingerprint there is
+free and keeps the pair in step. More importantly the transient does not
+matter: because the counter stores **Resend's own account-wide used figure**
+rather than a tally of our sends, a fingerprint that changes mid-rotation
+creates a second row that re-learns the true number from the very next
+response header. It cannot under-count. A sum-of-our-sends counter would
+have restarted at zero and over-permitted — another reason to mirror the
+provider's number rather than keep our own.
+
+**Compute it in the extension, not in a service.** The same rule as the
+cipher: writing `resendApiKey` should write its fingerprint, so the two can
+never drift and no caller has to remember. `encrypted-columns.ts` is the
+natural place to declare the pairing, since it already owns the column.
+Watch for `encrypted-columns.spec.ts`, which walks the schema for
+secret-looking column names and fails unless each is registered or waived
+with a reason — a `resend_api_key_fingerprint` column will trip it, and the
+waiver is the right answer rather than registration, since a fingerprint
+must stay filterable.
+
+**It is not Resend-specific.** Several communities already share one Brevo
+key — that is how "Account has left 293" counts sends this deployment did
+not make — so the Brevo allowance lookup wants the same grouping.
+
+**Keep it server-side.** It is not a credential and a dump of it is not a
+dump of the keys, but it does reveal which communities share an account, and
+nothing in any response needs it.
 
 **And handle the refusal, because Resend will not.** A quota refusal is
 `429` with `daily_quota_exceeded` or `monthly_quota_exceeded`, distinct from
@@ -6269,7 +6327,7 @@ and separate, collapsed and expanded.
 
 ### v2-80 — Changing to Maybe inside the RSVP window cannot be undone
 
-**Status:** Not started
+**Status:** Done (on `v2-56-email-provider-controls`, 2026-12-05)
 **Found:** by Rob, earlier, and asked again on 2026-12-05: "someone able to
 mark maybe within 2.5 hours of the event but you can't change back to going."
 **Checked the same day: not fixed.** Both layers still behave as described,
@@ -6317,26 +6375,79 @@ restaurant. Letting any Maybe become Going after close would hand back the
 guarantee the cutoff is there to give. The defect is that an *accidental or
 reconsidered* change is irreversible, not that the gate exists.
 
-**Open question for Rob, because it is a product decision.** Two shapes:
+**Rob chose a third shape, and a simpler one** (2026-12-05): "do not allow
+any changes except admin/moderator." The cutoff becomes a hard close rather
+than a one-way door. A member cannot move the headcount in either direction
+once the deadline passes, which is a stronger guarantee for the organiser
+holding a reservation than the old rule gave — and it ends the trapdoor by
+removing the move that opened it, with no need to record a prior state.
 
-- **Make it reversible.** Remember that the RSVP was Going at the cutoff and
-  let that member return to Going, since the headcount already counts them.
-  Correct, and needs somewhere to keep the prior state — a column, or a read
-  of the audit trail.
-- **Make it honest.** Keep the rule and confirm before the downgrade: "RSVP
-  has closed. If you change this you will not be able to switch back to
-  Going — an organiser would have to add you." Cheap, no schema change, and
-  it removes the surprise without touching the headcount guarantee.
+**What changed.**
 
-They are not exclusive, and the second is worth doing even if the first
-lands, since Not Going after the cutoff still strands a guest count.
+- `upsertRsvp` has one gate where it had two: past the cutoff, an
+  unprivileged caller is refused whatever they are changing. The old pair
+  blocked only the moves that *raised* the headcount.
+- `removeRsvp` has the same gate, and had none at all before. This was the
+  worse half: the frontend's Not Going is a `DELETE`, not a status change, so
+  a confirmed attendee could delete themselves out of a held reservation
+  minutes before the dinner. `removeRsvp` now takes the caller's role, and
+  takes it as a required argument so a future caller cannot omit it and
+  silently reopen the hole.
+- The event-detail toggle group is disabled as a whole rather than one
+  button, with a `rsvpLocked()` computed naming the rule once.
+- `guestsCtrl` and `bringingCtrl` are disabled through the control rather
+  than a template binding, since a `[disabled]` binding fights the reactive
+  form directive. It is an effect, so a member with the page open when the
+  deadline passes watches the controls lock rather than learning from a 403.
+- The guest panel's edit and remove-guest buttons lock too — saving a guest
+  name goes through `upsertRsvp`, and removing a link drops the headcount.
+  Copying an existing link is a read and stays available.
+- A banner inside the has-RSVP branch says the deadline has passed and to ask
+  an organiser. The no-RSVP branch already had one.
 
-**Definition of done.** A member who is Going inside the cutoff window either
-can get back to Going or is told plainly, before the change, that they
-cannot. Admins and moderators are unaffected — `isElevatedRole` already
-exempts them. Whichever shape is chosen, the frontend's disabled condition
-and the service's guard must agree, or one of them lies about what the other
-will accept.
+**One consequence worth naming:** on a residence event, "what are you
+bringing" also locks at the cutoff. It moves no headcount, so it could be
+carved out, but the instruction was no changes and a carve-out is easier to
+add later than to take back.
+
+**Account deletion is the one exception, and it already was** (Rob asked,
+2026-12-05: "that should be the only delete/change in that time frame").
+`softDeleteSelf` cancels RSVPs on upcoming events itself, in raw SQL:
+
+```sql
+DELETE FROM event_rsvps WHERE user_id = ? AND tenant_id = ?
+  AND event_id IN (SELECT id FROM events WHERE event_date >= CURDATE() AND tenant_id = ?)
+```
+
+It never calls `removeRsvp`, so the new gate cannot see it and nothing had
+to be carved out. Deleting your account is now literally the only way a
+member leaves tonight's list after the deadline -- and it is self-limiting,
+since the price is the account itself. Note the rule there is whole-day
+(`CURDATE()`, on the database clock), deliberately coarser than the
+2.5-hour cutoff. Admins cannot self-delete at all (`hasAdminRights` refuses)
+and there is no admin-initiated delete route, so this cannot be turned on
+somebody else.
+
+**But nobody tells the organiser**, and that is worth its own look. The
+member gets an email and an audit row is written; the reservation goes from
+eight to seven with no signal to anyone holding it. That is the exact
+outcome the cutoff exists to prevent, so if the loophole is closed anywhere
+it is here -- a notification to admins and moderators when a deletion drops
+somebody from an event already inside its cutoff window -- rather than by
+refusing the deletion. Not logged as its own item yet.
+
+**Not touched.** Guest *links* already expire at this same instant
+(`invites.service.ts` shares `computeRsvpCutoffAt` precisely so the two
+agree), and the Facebook sync writes RSVP rows directly rather than through
+`upsertRsvp`, so neither is affected. `addToGoing` and the attendance dialog
+still skip the gate, which is the organiser's route back in.
+
+**Verified.** `rsvp.e2e-spec.ts` covers both directions, the delete, and a
+moderator's exemption; four tests there used to pin the old asymmetry and now
+pin the new rule. Checked in a browser at 390px as an ordinary member against
+a local event past its cutoff: all three toggles disabled with Going still
+showing as the chosen state, the guest select disabled, and the banner
+legible — per [[check-ui-in-a-browser-before-pushing]].
 
 #### Stage check
 
