@@ -203,7 +203,7 @@ interface Invite {
             <table mat-table [dataSource]="filteredInvites()" class="invites-table">
             <ng-container matColumnDef="type">
               <th mat-header-cell *matHeaderCellDef>Type</th>
-              <td mat-cell *matCellDef="let row">
+              <td mat-cell *matCellDef="let row" data-label="Type">
                 <div class="type-cell">
                   <mat-chip>{{ row.type }}</mat-chip>
                   @if (row.inviteFlavor) {
@@ -224,22 +224,22 @@ interface Invite {
 
             <ng-container matColumnDef="boundToEmail">
               <th mat-header-cell *matHeaderCellDef>Bound To</th>
-              <td mat-cell *matCellDef="let row">{{ row.boundToEmail ?? '—' }}</td>
+              <td mat-cell *matCellDef="let row" data-label="Bound to">{{ row.boundToEmail ?? '—' }}</td>
             </ng-container>
 
             <ng-container matColumnDef="uses">
               <th mat-header-cell *matHeaderCellDef>Uses</th>
-              <td mat-cell *matCellDef="let row">{{ row.useCount }} / {{ row.maxUses ?? '∞' }}</td>
+              <td mat-cell *matCellDef="let row" data-label="Uses">{{ row.useCount }} / {{ row.maxUses ?? '∞' }}</td>
             </ng-container>
 
             <ng-container matColumnDef="expires">
               <th mat-header-cell *matHeaderCellDef>Expires</th>
-              <td mat-cell *matCellDef="let row">{{ row.expiresAt | date: 'shortDate' }}</td>
+              <td mat-cell *matCellDef="let row" data-label="Expires">{{ row.expiresAt | date: 'shortDate' }}</td>
             </ng-container>
 
             <ng-container matColumnDef="status">
               <th mat-header-cell *matHeaderCellDef>Status</th>
-              <td mat-cell *matCellDef="let row">
+              <td mat-cell *matCellDef="let row" data-label="Status">
                 @if (row.isRevoked) {
                   <mat-chip color="warn">Revoked</mat-chip>
                 } @else if (row.redeemedAt && row.maxUses === 1) {
@@ -390,6 +390,84 @@ interface Invite {
            of the last row on platforms that reserve space for one. */
         -webkit-overflow-scrolling: touch;
       }
+      /* Below 700px the table stops being a table.
+         .....................................................................
+         It is held at min-width: 700px inside a horizontally scrolling box, so
+         on a 390px phone a little over half of it is visible and the rest is
+         reached by swiping sideways -- which is how the Status column came to
+         be off-screen with the row's own chip cut in half at the left edge.
+
+         Each row becomes a card and each cell a labelled line, the label
+         coming from the data-label attribute on the cell so the header row can
+         be hidden without the values losing their meaning. Nothing is dropped:
+         every column the desktop table shows is still here, stacked. */
+      @media (max-width: 700px) {
+        .table-scroll {
+          overflow-x: visible;
+        }
+        .invites-table {
+          min-width: 0;
+          background: transparent;
+        }
+        .invites-table thead {
+          /* Not display: none -- that takes the header out of the accessibility
+             tree along with the column names. */
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+        .invites-table tr.mat-mdc-row {
+          display: block;
+          height: auto;
+          border: 1px solid var(--ce-rule);
+          border-radius: 8px;
+          padding: 10px 12px;
+          margin-bottom: 10px;
+          background: var(--ce-surface);
+        }
+        .invites-table td.mat-mdc-cell {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          width: auto;
+          border-bottom: none;
+          padding: 5px 0;
+          min-height: 0;
+        }
+        .invites-table td.mat-mdc-cell::before {
+          content: attr(data-label);
+          flex: 0 0 auto;
+          font-size: 0.75rem;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+          color: var(--ce-text-muted);
+        }
+        /* An address is one unbroken word and would otherwise push its own row
+           wider than the card. */
+        .invites-table td.mat-mdc-cell[data-label='Bound to'] {
+          display: block;
+          overflow-wrap: anywhere;
+        }
+        .invites-table td.mat-mdc-cell[data-label='Bound to']::before {
+          display: block;
+          margin-bottom: 2px;
+        }
+        /* The actions have no label, so they get the full width and sit at the
+           end of the card rather than opposite an empty space. */
+        .invites-table td.actions-cell {
+          justify-content: flex-end;
+          padding-top: 8px;
+        }
+        .invites-table td.actions-cell::before {
+          content: none;
+        }
+      }
+
       .invites-table {
         width: 100%;
         /* Below this the columns compress until the action buttons stack
