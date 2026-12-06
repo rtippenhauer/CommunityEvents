@@ -24,6 +24,22 @@ type EventForInvite = Prisma.eventsGetPayload<{
   include: { location: { include: { photos: true } } };
 }>;
 
+/**
+ * Whether an invitation is spent, i.e. nothing is left to revoke.
+ *
+ * `redeemedAt` alone is not the question. A link invitation may allow several
+ * uses, and one redeemed twice out of ten is still live -- revoking it is
+ * exactly what stops the remaining eight. Only a single-use invitation is
+ * finished the moment it is accepted.
+ *
+ * This mirrors the "Used" chip on the admin screen, which already drew the
+ * line here. The two definitions were written separately and disagreed, which
+ * is how a used invitation came to offer a Revoke button.
+ */
+function isSpent(invite: { redeemedAt: Date | null; maxUses: number | null }): boolean {
+  return Boolean(invite.redeemedAt) && invite.maxUses === 1;
+}
+
 @Injectable()
 export class InvitesService {
   constructor(
@@ -311,7 +327,24 @@ export class InvitesService {
     }
   }
 
+  /**
+   * Revoke somebody else's invitation (admin).
+   *
+   * Guarded the same way as `revokeOwn`, which it was not: this took an id and
+   * wrote `is_revoked` with no checks at all. Revoking a redeemed invitation is
+   * the one that matters -- the member has already joined, so it cancels
+   * nothing and only relabels a row in the log as "Revoked", which reads as
+   * though their access had been withdrawn. Removing a member is a different
+   * action on a different screen.
+   *
+   * The missing existence check mattered too: `update()` by id throws P2025
+   * when the row is gone, and a 500 is the wrong answer for an invitation
+   * somebody else just deleted.
+   */
   async revoke(id: number): Promise<void> {
+    const invite = await this.prisma.invites.findUnique({ where: { id } });
+    if (!invite) throw new NotFoundException('Invite not found');
+    if (isSpent(invite)) throw new BadRequestException('Invite has already been accepted');
     await this.prisma.invites.update({ where: { id }, data: { isRevoked: true } });
   }
 

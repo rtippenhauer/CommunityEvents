@@ -289,7 +289,15 @@ interface Invite {
                     <mat-icon>forward_to_inbox</mat-icon>
                   </button>
                 }
-                @if (!row.isRevoked && !isExpired(row) && !isHidden(row.id)) {
+                <!-- A spent invitation offered a Revoke button that cancelled
+                     nothing, because the member had already joined. All it did
+                     was relabel the row "Revoked", which reads as though their
+                     access had been withdrawn.
+
+                     "Spent" is not simply redeemedAt: a link invitation may
+                     allow several uses, and one redeemed twice out of ten is
+                     still worth revoking. Same test as the "Used" chip above. -->
+                @if (!row.isRevoked && !isSpent(row) && !isExpired(row) && !isHidden(row.id)) {
                   <button
                     mat-icon-button
                     color="warn"
@@ -595,6 +603,11 @@ export class AdminInvitesComponent implements OnInit {
     const url = `${window.location.origin}/login?token=${token}`;
     this.clipboard.copy(url);
     this.snackBar.open('Link copied', 'OK', { duration: 2000 });
+  }
+
+  /** Nothing left to revoke -- mirrors the "Used" chip and the API's own test. */
+  isSpent(row: { redeemedAt: string | null; maxUses: number | null }): boolean {
+    return Boolean(row.redeemedAt) && row.maxUses === 1;
   }
 
   isExpired(invite: Invite): boolean {
