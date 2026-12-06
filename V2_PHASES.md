@@ -5913,6 +5913,12 @@ confirm the pass is **kept**, since nothing about what sends has changed.
 **Wanted, confirmed by Rob 2026-12-05**: "I do want to add the web hook for
 resend."
 
+**Proven from the account, 2026-12-06**, with an admin key Rob minted for
+this work: `GET /webhooks` returns `{"object":"list","has_more":false,
+"data":[]}`. Not "we could not find one in the code" — the account has never
+had a webhook registered, in either version's lifetime. The domain
+`dinnerbears.com` has existed since 2026-06-10.
+
 **Confirmed again, visually, the same day.** Rob's Resend dashboard shows
 both stage invitations with status **Delivered**, and the page carries a
 **Suppressions** tab. Resend is tracking exactly the two things this item
@@ -6323,6 +6329,21 @@ is only as fresh as this deployment's last send, which is the staleness
 noted above — a bounded, cleanly-failing error, not a reason to prefer a
 local tally.
 
+**Measured from the account, 2026-12-06.** `GET /api-keys` returns three:
+`dinnerbears production` (created 2026-06-10, last used 2026-12-06 00:37
+UTC), `Onboarding` (created 2026-06-10, **last used the same day and never
+since**), and `claude` (minted for this work). So the single
+`dinnerbears production` key is what both deployments hold — the shared
+token in the flesh.
+
+**Two things follow.** `Onboarding` is a credential nobody has used in six
+months and is worth revoking on general principle; nothing here needs it,
+and the key list does not expose permissions, so it cannot be assumed
+harmless. And **minting a separate key for stage is now a clean move**: it
+gives the dashboard per-key attribution and lets stage be revoked without
+touching prod, and the counter design tolerates it, because over-splitting
+the fingerprint is harmless where under-merging would not be.
+
 **The fingerprint groups by key, and a key is not an account.** Resend's
 dashboard filters by "All API keys", so several keys on one account is the
 normal shape — and giving stage its own key is a good idea on its own, for
@@ -6641,12 +6662,24 @@ The dashboard carries a banner: **"1 domain still sends through our legacy
 infrastructure. Resend Forge is faster, with better deliverability."** with
 an Activate action.
 
-**Nothing here is verified yet.** That sentence is the whole of what we
-know, and it is marketing copy on a button, not documentation — see
+**The first question is answered, and it is the uncomfortable answer.**
+`GET /domains` on 2026-12-06 returns exactly one: `dinnerbears.com`,
+verified, `us-east-1`, sending enabled, receiving disabled, both tracking
+flags off. So the "1 domain" on legacy infrastructure is the only domain
+there is, and it is the one prod's overflow sends from. There is no second
+domain to try this on.
+
+**Which makes the stage check below a prerequisite rather than a step.**
+Stage and prod share this account *and* this domain, so "test it on stage
+first" is not available until a stage-only domain exists. Adding a
+subdomain for stage is the cheap way to buy that, and it is worth doing
+before Activate is clicked rather than after.
+
+**The rest is still unverified.** The banner sentence is the whole of what
+we know, and it is marketing copy on a button, not documentation — see
 [[verify-provider-claims-not-comments]], which exists because of exactly
 this kind of claim. Before anybody clicks Activate:
 
-- Which domain is on legacy, and is it the one DinnerBears sends from?
 - Does it change the API surface, the response shape, or only the sending
   path behind it? `v2-78` is about to depend on `x-resend-daily-quota` and
   `v2-77` on the webhook event names, so a change to either matters.
@@ -6663,5 +6696,6 @@ quietly stops matching its documentation.
 
 #### Stage check
 
-Whatever it turns out to be, stage's domain goes first and sends a self-test
-through it before prod's domain is touched.
+Whatever it turns out to be, a stage-only domain goes first and sends a
+self-test through it before `dinnerbears.com` is touched. That domain does
+not exist yet — see above.
