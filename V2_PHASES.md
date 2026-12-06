@@ -6462,7 +6462,23 @@ rolls over at UTC midnight while Brevo's follows the configured zone.
 
 ### v2-79 — Email Admin's panel headers overlap at phone width
 
-**Status:** Not started
+**Status:** Done — fixed on `v2-56-email-provider-controls`, confirmed by Rob
+on stage 2026-12-06 (`ce7edc3`). Picked up mid-testing because it was the same
+class of defect as two others found the same day, not because it was planned.
+
+**The cause was a fixed height, not a margin.** Material gives an expansion
+header 48px collapsed and 64px expanded and lays title and description out in a
+row with `overflow: hidden` on the content. Measured against Material's own
+rules at a 347px panel, "Brevo Template IDs" plus "Numeric IDs from your Brevo
+template library" needs 51px — so the text was clipped inside its own box,
+which is what read as one panel sitting on the next.
+
+The height is set through Material's custom properties
+(`--mat-expansion-header-collapsed-state-height` and its expanded twin) rather
+than overridden, so there is no specificity fight and no drift if Material
+changes a default. Title now sits above description: side by side each got
+about half of 300px and both wrapped.
+
 **Found:** by Rob, 2026-12-05, in a screenshot of prod Email Admin on his phone
 while asking about the Resend limit. Cosmetic, and on a screen only admins see.
 
@@ -7239,3 +7255,70 @@ CLAUDE.md's typed-services rule, and carries colour literals (`#222`,
 `#f0f0f0`) against the palette rule. Both predate this work and were left
 alone rather than widening v2-56's branch; this item touches that file
 anyway, so it is the natural place to fix them.
+
+---
+
+### v2-56 testing round, 2026-12-06 — what the stage pass turned up
+
+Recorded here rather than in the items themselves because most of it was found
+by **using** the build, not by reading it, and the pattern is worth keeping.
+
+**Confirmed working on stage** (Rob, 2026-12-06): the provider toggles and
+Retry releasing a `blocked` row; the both-off notice; a used invitation no
+longer offering Revoke; a member re-sending their own invitation; the member
+invite row at phone width; the stage banner; the credential hints; the panel
+headers; the invite cards.
+
+**v2-56 reproduced live before the fix shipped.** With Brevo off, a password
+reset went out through Resend at 9:59; with both off, the next one queued
+`pending` and the five-minute sweep moved it to `blocked` with "no provider was
+on". Both halves observed on stage, not inferred.
+
+#### Seven defects found by looking at a phone
+
+None of these came from a failing test, and all five gates were green
+throughout. They are listed because they share a shape.
+
+1. **The stage banner covered the navigation button.** It and `.app-header`
+   were both `position: sticky; top: 0`, so once the page scrolled they pinned
+   to the same corner. Measured at 390px: banner 0–23px, toolbar 0–60px, button
+   5–45px — 18 of its 40px underneath. `elementFromPoint` at the centre still
+   returned the icon, which is why it read as intermittent rather than broken.
+2. **The admin Revoke button was offered on used invitations**, and the route
+   behind it had no guards at all while `revokeOwn` had three.
+3. **A member's invite row overflowed**, the address running under the status
+   chip, because an email address is one unbroken word and nothing said to
+   wrap it.
+4. **The Brevo key hint overlapped the field below it** — `mat-form-field`
+   reserves one line for the subscript, so a two-line hint spills.
+5. **The two credential panels described the same fact differently**, because
+   `resend_api_key_set_at` did not exist.
+6. **The panel headers clipped their own text** (v2-79).
+7. **All Invites scrolled sideways on a phone**, the Status column off-screen.
+
+#### Three lessons, each paid for
+
+**A media query adds no specificity.** The card layout was written above
+`.invites-table { min-width: 700px }` and lost to it, so the table stayed 700px
+wide in a 390px viewport and mobile Safari scaled the whole page down. The
+block now sits at the end of the stylesheet, and the comment says why.
+
+**A component-scoped selector cannot reach another component's markup.**
+`thead` is declared in the CDK table's own template, so the rule meant to hide
+it never matched and did nothing. `<tr mat-header-row>` is declared locally and
+does match. This mattered rather than being tidy: a table-row sets the column
+widths, so the header held the table open even with `min-width` cleared — a
+351px box holding a 523px table whose cards came out 252px.
+
+**Check the footer commit before debugging.** One round of "still broken" was
+a container running the previous image; the footer read `38f3039` where the fix
+was `ce7edc3`.
+
+#### What made the difference
+
+The three CSS fixes verified with a browser probe first — replicating the real
+markup and rules, measuring before and after — were right the first time. The
+one shipped on reasoning alone came back twice, and its first explanation
+(a `<table>` with no table-row children shrinking to fit) was disproved by a
+probe of that exact markup. **`check-ui-in-a-browser-before-pushing` applies to
+the explanation as much as the result.**
