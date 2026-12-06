@@ -6022,8 +6022,21 @@ as it would for Brevo. Then run the setup check and confirm it reaches
 He is right about a paid plan and the opposite of right about the free one,
 which is what makes the stored default wrong either way.
 
-**Rob confirmed the account is on the Free plan** (2026-12-05), which settles
-the daily default at 100 and makes the monthly ceiling the one that binds.
+**Settled by the account itself, 2026-12-06.** `resend.com/settings/usage`
+reads, for Transactional on **Free**: *Monthly limit* **2 / 3,000** and
+*Daily limit* **0 / 100**. So the ceilings this item needs are 100 a day and
+3,000 a month, confirmed by the account rather than inferred from pricing
+copy — and the two sends in the monthly figure are the tests Rob described.
+The same page shows **Domains 1 / 3** and a **rate limit of 10 req/s**,
+which matches the `ratelimit-limit: 10` header seen on every response and
+confirms that header is requests per second, not volume.
+
+**The page is not an API.** It displays remaining, which is exactly what
+this item wanted and could not get programmatically — there is still no
+public account, usage or quota endpoint, so whatever backs that page is not
+in the published reference. The gate stays built on the send response
+headers; the page is where a human checks the plan, and where the
+configured ceiling should be reconciled against reality when it drifts.
 
 **Nothing on prod can send through Resend today, which is why none of this
 has bitten yet.** `RESEND_API_KEY` is unset and all eight prod tenants have
@@ -6742,11 +6755,14 @@ retention"*. Svix signature verification specifically is **not stated**.
 
 #### Plan, if it is done
 
-1. **Not on `dinnerbears.com` first.** It is irreversible and it is prod's
-   only sending domain. `v2-84` adds `communityeventsproject.com` and a
-   stage host; Forge one of those and let it reach Active while prod keeps
-   sending as it does today. The Free plan's three-domain allowance is
-   exactly enough.
+1. **Not on `dinnerbears.com` first.** It is irreversible and it is the
+   live community's only sending domain. `v2-84` adds
+   `communityeventsproject.com`, shared by prod and stage — Forge that one
+   and let it reach Active while DinnerBears keeps sending as it does
+   today. It is not a throwaway, since the root tenant will send through
+   it, but it carries no members' mail, which `dinnerbears.com` does. The
+   third domain slot is free if a genuinely disposable trial domain is
+   preferred.
 2. **`POST /domains/{id}/forge`** on that domain, and read the response
    rather than assuming it — specifically whether any Receiving MX record
    appears at all for a receiving-disabled domain.
@@ -6898,11 +6914,24 @@ Today Resend is not active on any other tenant, so no urgency."
   domain restriction are **dashboard-only** — the API can change a key's
   name and nothing else.
 
-**Which means the plan is already at its limit.** `dinnerbears.com` plus
-`communityeventsproject.com` plus `stage.communityeventsproject.com` is
-exactly three. It works, and it leaves no room for a fourth — so the next
-community that wants to send from its own domain through *our* Resend
-account forces a Pro upgrade.
+**One domain for both deployments** (Rob, 2026-12-06: "I would only setup 1
+domain for both prod/stage, not 2"). So `dinnerbears.com` plus
+`communityeventsproject.com` is **2 of 3**, with one slot spare — better
+headroom than a separate stage host would have left. The account's usage
+page confirms **Domains 1 / 3** today.
+
+**What that costs, stated plainly.** Stage and prod then share the sending
+domain as well as the account, so a domain-restricted key no longer
+separates them — restriction buys nothing where the domain is common.
+Separate keys still buy per-key attribution in the dashboard and
+independent revocation, which is most of the value. And stage's test sends
+land on the same domain reputation prod depends on; at two sends a month
+that is noise, and it is worth knowing it is the trade rather than
+discovering it later.
+
+**The third slot is still the pressure point.** The next community wanting
+to send from its own domain through *our* Resend account takes it, and the
+one after that forces Pro.
 
 **And that is an argument for `v2-83` rather than for Pro.** A community
 bringing its own email service does not consume our domain allowance at
