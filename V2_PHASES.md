@@ -6454,3 +6454,74 @@ legible — per [[check-ui-in-a-browser-before-pushing]].
 As an ordinary member with a Going RSVP, inside 2.5 hours of an event, switch
 to Maybe and try to switch back. Then repeat as a moderator and confirm the
 window does not apply.
+
+---
+
+### v2-81 — Account deletion leaves tonight's RSVP in place
+
+**Status:** Not started
+**Found:** by Claude, 2026-12-05, verifying `v2-80` — Rob deleted a test
+member's account on a local instance and asked to check the count. The
+account was anonymised correctly and **the RSVP survived**, so the member
+stayed in the headcount for an event two hours away, listed as "Deleted
+Member".
+
+**It is a timezone bug in a predicate that was written to avoid one.**
+`softDeleteSelf` cancels upcoming RSVPs in raw SQL, with a comment saying
+why it is raw:
+
+```
+// Cancel RSVPs on upcoming events. Kept as raw SQL: CURDATE() is
+// evaluated by the database, and expressing this as a nested relation
+// filter would need the cutoff computed in Node, which reintroduces the
+// server-vs-database clock difference the original avoided.
+```
+
+```sql
+DELETE FROM event_rsvps WHERE user_id = ? AND tenant_id = ?
+  AND event_id IN (SELECT id FROM events WHERE event_date >= CURDATE() AND tenant_id = ?)
+```
+
+`events.event_date` is an Eastern wall-clock date. `CURDATE()` is whatever
+day it is on the **database server**. The two agree only while the database
+runs in the same zone the events are written in, and the comment's reasoning
+is backwards: it trades a clock *skew* of seconds for a timezone difference
+a whole day wide.
+
+**Measured, 2026-12-05 22:50 EST.** The local dev MySQL runs UTC, so
+`CURDATE()` was already `2026-12-06` while the event was that evening at
+22:50 on `2026-12-05`. `'2026-12-05' >= CURDATE()` is false, the subquery
+matched nothing, and the RSVP was left behind.
+
+**Prod and stage are not broken today, and that is a coincidence.** The
+Unraid MySQL answers `CURDATE()` as `2026-12-05` — it runs on local time,
+so Eastern events line up. Nothing records that this is load-bearing, and
+[[unraid-rebuild-container-gotchas]] is the reason to care: a rebuild from
+the console sets `TZ` empty, which is how a container ends up on UTC. The
+day that happens, every evening deletion silently stops cancelling, and
+nothing fails loudly.
+
+**The window is every evening event.** UTC midnight is 7pm EST, so from 7pm
+onward the database already calls it tomorrow — which covers essentially
+every dinner this platform exists to run.
+
+**And the line below it has the same predicate**, revoking event invites the
+departing member created, so those are not revoked either.
+
+**The codebase does this correctly everywhere else.** `upsertRsvp` computes
+`todayEastern` with `Intl.DateTimeFormat` in Node before comparing, and
+`rsvp-cutoff.util.ts` converts Eastern wall clock to UTC explicitly. This
+one site trusts the database clock instead.
+
+**Definition of done.** The cancellation selects the same events the rest of
+the application calls upcoming, independent of the database server's zone.
+Note the wider question this sits inside: `rsvp-cutoff.util.ts` hardcodes
+Eastern for every tenant, which is wrong for a platform meant to host
+communities anywhere — a fix here should not quietly make that assumption
+harder to remove later.
+
+#### Stage check
+
+With the database on a zone ahead of the community's, delete a member's
+account while they hold a Going RSVP for an event later that evening, and
+confirm the RSVP is cancelled and their event invites revoked.
