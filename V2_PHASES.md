@@ -4678,6 +4678,7 @@ in the history above with the rest of the completed work.
 | `v2-76` | A self-test keeps passing after the provider that passed it is switched off | after |
 | `v2-77` | Resend sends get no delivery, bounce or suppression feedback | after |
 | `v2-78` | Nothing checks Resend's account allowance, and the daily limit matches no plan | after |
+| `v2-79` | Email Admin's panel headers overlap at phone width | after |
 
 Ordered by how much being wrong costs, not by number. "Found" says whether the
 item predates the cutover or came out of it.
@@ -5989,7 +5990,11 @@ const useResend = !useBrevo && ... && providerConfig.resendSentToday < providerC
 ```
 
 `useBrevo` ends in `accountHasRoom`. `useResend` does not, and no Resend
-equivalent of `room.remaining` is ever fetched. So the paragraph describing the
+equivalent of `room.remaining` is ever fetched. **The admin screen already
+shows the hole**: the Brevo block renders "This community sent 3 / 300" and
+"Account has left 293", and the Resend block renders only "Sent today
+0 / 500" — there is no account line because there is no account figure to
+put in it. So the paragraph describing the
 failure sits directly above the branch that has it — Brevo was fixed and the
 overflow provider was not. It is the fallback path, so it is unbraked at
 exactly the point it is the only path left.
@@ -6003,7 +6008,8 @@ exactly the point it is the only path left.
 
 Prod has provisioned 7,500 Resend sends per day against an account allowance of
 **3,000 per month** — two and a half months of budget, available daily.
-Seven of the eight rows still hold the 1000 default, so fixing
+Seven of the eight rows hold the 1000 default and tenant 11, DinnerBears,
+holds 500 — the one Rob set by hand and the one he remembered. So fixing
 `EMAIL_PROVIDER_DEFAULTS` alone changes nothing for any community that exists;
 existing rows need a decision too. The Brevo column over-commits the same way
 (2,400/day against roughly 300), but there `accountHasRoom` catches it at send
@@ -6045,10 +6051,19 @@ quota is fixed to UTC: "a UTC calendar day (00:00–24:00 UTC) … not a rolling
 So the file's own advice, followed, breaks the provider it was not written for.
 Set the zone to `America/New_York` so Brevo's counter lines up — which is the
 documented reason the setting exists — and Resend's counter is then five hours
-out, reintroducing the exact bug for the second provider. **Latent today**:
-`EMAIL_QUOTA_TIMEZONE` is unset in `.env.example` and in the repo `.env`, so
-both fall back to UTC and agree by accident. Confirm it is also unset in the
-stage and prod appdata `.env` before assuming nothing is wrong now.
+out, reintroducing the exact bug for the second provider.
+
+**This is live on prod, not latent.** Corrected 2026-12-05 from a screenshot
+Rob sent: the Email Admin screen reads "The sending day rolls over at midnight
+America/New_York", so `EMAIL_QUOTA_TIMEZONE` is set on the host even though it
+is blank in `.env.example` and the repo `.env`. Resend's free quota resets at
+midnight UTC, which is 7pm or 8pm in New York, so the two windows are five
+hours apart right now.
+
+**And the screen states the false version to the admin.** The copy is
+unconditional — "and **both** counts start again then" — while only Brevo's
+does. Whoever reads it is being told the overflow counter rolls over at a time
+it does not.
 
 **Definition of done.** The Resend branch consults an account-level allowance
 the way the Brevo branch does; the daily limit defaults to 100, matching the
@@ -6077,3 +6092,43 @@ Set `resendDailyLimit` to 3 on a community, send four messages through overflow,
 and confirm the fourth is held rather than refused by Resend. Then, with
 `EMAIL_QUOTA_TIMEZONE` set to a non-UTC zone, confirm the Resend counter still
 rolls over at UTC midnight while Brevo's follows the configured zone.
+---
+
+### v2-79 — Email Admin's panel headers overlap at phone width
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, in a screenshot of prod Email Admin on his phone
+while asking about the Resend limit. Cosmetic, and on a screen only admins see.
+
+The three credential panels collide: "Resend Credentials / API key and sender
+address for overflow" sits on top of the panel below it, whose title shows as a
+clipped "Brevo" above an orphaned "Template IDs".
+
+```html
+<mat-expansion-panel-header>
+  <mat-panel-title>Brevo Template IDs</mat-panel-title>
+  <mat-panel-description>Numeric IDs from your Brevo template library</mat-panel-description>
+</mat-expansion-panel-header>
+```
+
+Nothing styles the header, so it keeps Angular Material's fixed collapsed
+height of 48px. At 390px both the title and the description wrap to two lines,
+the content outgrows the box, and the overflow is drawn over the next panel
+rather than pushing it down. Desktop is fine, which is why it has not been seen
+— the strings fit on one line there.
+
+**Definition of done.** The header grows with its content — `height: auto` with
+`min-height` keeping the 48px floor, and padding restored, since Material's
+header relies on the fixed height for its vertical centring. Check the
+**expanded** state too, which has its own 64px height, and check the other
+`mat-expansion-panel` headers in the admin area for the same thing rather than
+fixing this one screen.
+
+**Verify in a browser at 390px**, per [[check-ui-in-a-browser-before-pushing]].
+This was found in a photograph of a phone and the cause is inferred from the
+markup; it has not been reproduced locally.
+
+#### Stage check
+
+Open Email Admin at phone width and confirm all three panel headers are legible
+and separate, collapsed and expanded.
