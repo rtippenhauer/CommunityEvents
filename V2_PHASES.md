@@ -7403,21 +7403,88 @@ The upsert at `release-notes-importer.service.ts`
 (`ON DUPLICATE KEY UPDATE title = VALUES(title), body = VALUES(body)`) grows
 `body_admin`, and the composer grows a second Quill editor.
 
-#### Still to decide
+#### Settled
 
-- **What the admin box is called.** "Admin notes" is wrong once moderators see
-  it. The codebase has precedent both ways — `system_reports.admin_note` and
-  `locations`' moderator notes. The column can stay `body_admin` for
-  consistency with `admin_note`; it is the heading that needs a word.
-- **Whether `substituteTerms` runs on the admin body too.** Probably yes, for
-  consistency, but operator copy is the one place a literal `{{points}}` is
-  arguably correct.
-- Hide the admin box when `body_admin` is null rather than rendering an empty
+- **The headings are "Member Notes" and "Staff Notes"** (Rob, 2026-12-06),
+  the second subtitled *Admin/Moderator* so the audience is stated rather than
+  inferred from a role name. The column stays `body_admin`, for consistency
+  with `system_reports.admin_note`.
+- **`substituteTerms` runs on the staff body too** — "so we have a single way
+  to generate the notes." One substitution path, not two, and no surface where
+  a literal `{{points}}` is correct.
+- Hide the staff box when `body_admin` is null rather than rendering an empty
   panel — most releases will not have one.
+
+#### "Admin Only" inside Staff Notes is a label, not a boundary
+
+Rob: "We might in the Staff notes denote things that are Admin Only." Worth
+being exact about what that can mean. The staff body is **one column, sent
+whole to every elevated reader**, so a moderator's browser holds the text
+whatever it is labelled. Marking a paragraph "Admin only" is a convention for
+the people writing and reading the notes — useful, and free — but it is not
+enforcement, and nothing should be written there that a moderator must not
+see. Enforcing it means a third column and a third audience, which Rob
+considered and rejected above.
 
 #### Companion
 
 Rob raised this while describing wanting the release page **easier to read**,
-which is not itself specified anywhere yet. The two-box layout is the natural
-place that work lands, so they should be designed together rather than the
-boxes being bolted onto the current layout.
+now specified as **v2-87**. The two-box layout and that page's new shape are
+the same screen, so they want building together rather than the boxes being
+bolted onto the current layout.
+
+---
+
+### v2-87 — The changelog shows everything at once, and the popup makes you scroll
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, in the same conversation as v2-86: "For the
+Popup, limit it to 200? characters so you don't have to scroll down, but give
+you an expand or more info that takes you to the release page. On the release
+page show the last 10 releases collapsed with their titles, and a `... more`
+button at the bottom to pull in another 10."
+
+**Both surfaces render whole release bodies.** `/updates` lists every
+published release expanded, and the what's-new popup shows an unseen release
+in full. A v2 note is long -- `api/release-notes/2.0.0.md` is 178 lines -- so
+the popup is a scrolling wall on first login after an upgrade, which is the
+one moment it is guaranteed to be seen, and the changelog page has no shape at
+all once there are more than a few releases.
+
+#### The popup
+
+Truncate to roughly **200 characters** with an expand (or "more info") that
+goes to the release page. The number is Rob's estimate and explicitly open --
+it wants checking against the real 2.0.0 note at phone width before it is
+fixed.
+
+Truncating **rendered HTML** is the trap here: `releases.body` is sanitized
+HTML by the time it is stored (`parseNote` runs `marked` then `sanitizeHtml`),
+so a naive `slice(0, 200)` cuts mid-tag and the sanitizer is no longer there
+to catch it. Truncate on text content and rebuild, or keep a plain-text
+summary alongside the body.
+
+#### The page
+
+Last **10 releases, collapsed, showing titles**, with a `... more` button
+pulling another 10. That makes `findPublishedList` paged, which it is not
+today -- it returns every published release in one response with full bodies
+and credit data. Paging it is most of the work in this item.
+
+Collapsed-by-default also changes what "seen" means for the what's-new
+watermark; check `whats-new-watermark.spec.ts` still describes the truth once
+a release can be on screen without being read.
+
+#### Rob wants to see it before it is fixed
+
+"I think I'll need to see what the v2.0.0 release looks like with the new
+popup, and how the new page looks with 10 releases, I might change that." So
+the 200 characters and the 10 rows are starting values to show him, not a
+specification to implement and close. Build it where he can look at the real
+2.0.0 note and a full page of releases, at phone width as well as desktop,
+before either number is settled.
+
+#### Related
+
+Builds the same screens as **v2-86** (Member Notes / Staff Notes). Doing them
+separately means laying the page out twice.
