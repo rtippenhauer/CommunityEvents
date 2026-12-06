@@ -6827,6 +6827,31 @@ is exactly the arrangement this item wanted and could not safely create —
 `v2-78`'s header question is now answerable by sending from
 `communityeventsproject.com` while DinnerBears stays untouched.
 
+**But it reads "Ready", not "Active", and the difference matters.** The
+dashboard shows a `RESEND FORGE` field — `Ready` — eight minutes after the
+domain was added (added 12:09, DNS verified 12:10, domain verified 12:11).
+Per the guide the progression is Disabled → Pending → Ready → Active, the
+last step has *"no fixed timeline"* and *"can't be sped up, paused or
+limited"*, and during it *"part of your email still goes out the usual
+way"*. So a send today measures **whatever path that message happened to
+take**, not Forge's behaviour. The experiment is still worth running — it
+establishes what we see during the transition — but it does not answer
+"does Forge keep the quota headers" until the domain reads Active.
+
+**And the API cannot tell us when that happens.** `GET /domains/{id}`
+exposes no Forge field; status is read from the `send` CNAME record, which
+already reads `verified` while the dashboard says Ready. Ready and Active
+are dashboard labels the API does not appear to distinguish, so watching
+for the flip is either a manual check or an inference from the headers
+themselves — which is circular if the headers are the thing being measured.
+Worth confirming against a second send later rather than assuming.
+
+**`Enable receiving` is a toggle sitting directly below `Enable sending`
+on that screen, and it is off.** Keep it off. Received mail counts 1:1
+against the same 100/day, and inbound already arrives free through
+Cloudflare. It is one click, which is reason enough to write down that it
+should never be clicked.
+
 **A receiving-disabled domain is offered no Receiving MX at all.** The docs
 were silent on this; the record set above settles it. The MX step in the
 pasted prompt is a non-event for both our domains, rather than a hazard to
