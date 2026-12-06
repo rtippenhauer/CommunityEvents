@@ -6753,6 +6753,53 @@ credentials, and webhook events keep working exactly as today"*, and
 receiving keeps *"the same `email.received` webhook events, API, and
 retention"*. Svix signature verification specifically is **not stated**.
 
+**Receiving is opt-in, not forced** (Rob asked, 2026-12-06, remembering it
+as compulsory). *"Receiving moves to Forge only once you replace your
+current MX record with it. Until then, inbound email keeps arriving the way
+it does today, so you can activate Forge for sending first and move
+receiving later."* Activation presents the record; replacing it is our
+action and ours alone.
+
+**And we should never take it, because received mail is metered.** The
+quotas page: *"Each received email counts as 1 email against your daily and
+monthly limits, just like sent emails."* The pricing FAQ agrees, and
+Inboxes are the same — *"Inbox emails use your transactional quota."*
+Inbound currently arrives through Cloudflare Email Routing and the Worker,
+free and unmetered. Moving it to Resend would spend the 100/day allowance
+on every calendar reply — the same allowance members' password resets draw
+on. **So the apex MX stays with Cloudflare as a standing decision**, not
+merely as a thing to avoid breaking during a migration.
+
+**That also argues the inbound path is not a "provider" concern at all**,
+which `v2-83` should take account of: a tenant choosing its sending
+provider does not imply routing its inbound mail through that provider, and
+conflating the two would hand a metered bill to something that is free
+today.
+
+**Unknown: whether bounce and Return-Path traffic counts.** Not stated
+anywhere. It matters because Forge's CNAME *is* the Return-Path. Weak
+evidence that it does not: a Return-Path already exists on legacy
+(`send.dinnerbears.com` to `feedback-smtp.us-east-1.amazonses.com`), and
+after exactly two sends the usage page reads **2 / 3,000** rather than
+more. Suggestive, not proof.
+
+**Adding a domain does not commit it to Forge** — or at least, nothing says
+it does. The docs describe Forge as opt-in throughout: *"Under
+Configuration, click Activate Resend Forge"*, and "Disabled" is defined as
+*"The domain sends through the current infrastructure and Forge hasn't been
+activated."* Whether a newly created domain starts there is **not stated**,
+and no way to decline Forge at creation is documented either.
+
+**It is answerable without committing to anything**, which is the useful
+part. Forge status is not a field on the domain — it is read from the
+`records[]` entry that is a CNAME pointing at `send.forge.rmta.net`, whose
+own `status` is the Forge status (`not_started`, `pending`, `verified`,
+`failed`). `dinnerbears.com` has no such record, consistent with never
+having activated. So adding `communityeventsproject.com` and immediately
+reading `GET /domains/{id}` settles the question by observation, and
+activation still requires the dashboard button or `POST
+/domains/{id}/forge`.
+
 #### Plan, if it is done
 
 1. **Not on `dinnerbears.com` first.** It is irreversible and it is the
