@@ -466,9 +466,22 @@ interface Invite {
           min-width: 0;
           background: transparent;
         }
-        .invites-table thead {
-          /* Not display: none -- that takes the header out of the accessibility
-             tree along with the column names. */
+        /* The header ROW, not <thead>.
+           .................................................................
+           <thead> is declared in the CDK table's own template, so it carries
+           that component's styling attribute and never matches a selector
+           scoped to this one -- the rule that targeted it did nothing at all.
+           <tr mat-header-row> is declared here, so it does match.
+
+           It has to go, not merely be hidden: a table-row still takes part in
+           table layout and sets the column widths, which is what kept the
+           table wide enough to run off the side of the phone even with
+           min-width cleared. Taking it out of flow blockifies it and removes
+           it from that calculation.
+
+           Not display: none, which would drop the column names from the
+           accessibility tree as well as the screen. */
+        .invites-table tr.mat-mdc-header-row {
           position: absolute;
           width: 1px;
           height: 1px;
