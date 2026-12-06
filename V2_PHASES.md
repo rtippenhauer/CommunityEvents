@@ -4979,6 +4979,22 @@ tolerating.
 
 **Status:** Code complete on `v2-56-email-provider-controls` (`7e5d79e`),
 **awaiting the stage pass** — not yet built into a v2-stage image
+**Reproduced live on stage, 2026-12-06**, which is the clearest evidence
+this item has. Stage tenant 1 has `brevo_enabled = 0`, and two password
+resets went out through Brevo anyway, minutes apart:
+
+```
+276  password_reset  sent  brevo  created 05:23:25  sent 05:23:25  (immediate)
+275  password_reset  sent  brevo  created 05:22:47  sent 05:22:47  (immediate)
+277  invite          sent  gmail  created 05:24:17  sent 05:24:35  (queued)
+```
+
+`created_at = sent_at` marks the immediate path. The invitation a minute
+later went through the queue and correctly fell through to Resend, so the
+toggle was working for queued mail and ignored for everything else —
+exactly the split this item describes. **The fix is on the branch and has
+never been deployed**, so this is still live on both deployments.
+
 **Found:** by Rob, 2026-12-04, during the DinnerBears stage cutover.
 **Does not block the prod migration** (Rob, 2026-12-04) — the cutover is
 protected by `docs/CUTOVER_RUNBOOK.md` step 9b, which says to enable the
@@ -5074,6 +5090,14 @@ send is a choice this codebase makes, not a limit it is under.
 **Found:** by Rob, 2026-12-04, while testing Resend overflow on the DinnerBears
 stage cutover. **Explicitly not a blocker for the prod migration** (Rob,
 2026-12-04).
+
+**Reproduced live on stage, 2026-12-06.** Rob sent an invitation from the
+root tenant with Brevo off and Resend overflow on. `email_queue` row 277:
+`category=invite`, `status=sent`, **`provider=gmail`**, created 05:24:17 and
+sent 05:24:35. Gmail's own headers on the delivered message read
+`mailed-by: rsend.communityeventsproject.com`, which is the Resend Forge
+Return-Path. So the row says Gmail, the message went via Resend, and no
+Gmail transport was involved at any point.
 
 **Confirmed to go ahead, 2026-12-05**: "adding another provider, let's fix the
 enum, we will keep both." This closes a sequencing worry raised the same day.
@@ -6826,6 +6850,15 @@ legacy shape.
 is exactly the arrangement this item wanted and could not safely create —
 `v2-78`'s header question is now answerable by sending from
 `communityeventsproject.com` while DinnerBears stays untouched.
+
+**It is already sending through Forge at "Ready", measured 2026-12-06.**
+The first real message from `admin@communityeventsproject.com` arrived at
+Gmail with `mailed-by: rsend.communityeventsproject.com` — the `rsend`
+Forge CNAME, not a legacy `send.` host — and `signed-by:
+communityeventsproject.com`. So the caution below is weaker than it looked:
+traffic is on Forge now, and a header capture today would be measuring
+Forge rather than a coin toss. Still worth repeating once the dashboard
+reads Active, since the docs say the split is gradual.
 
 **But it reads "Ready", not "Active", and the difference matters.** The
 dashboard shows a `RESEND FORGE` field — `Ready` — eight minutes after the
