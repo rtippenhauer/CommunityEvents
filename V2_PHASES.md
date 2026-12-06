@@ -6048,7 +6048,16 @@ exactly the point it is the only path left.
 Prod has provisioned 7,500 Resend sends per day against an account allowance of
 **3,000 per month** — two and a half months of budget, available daily.
 Seven of the eight rows hold the 1000 default and tenant 11, DinnerBears,
-holds 500 — the one Rob set by hand and the one he remembered. So fixing
+holds 500. **Nobody chose that 500** (Rob, 2026-12-05: "I did not see the
+limit"). It is Gmail's old daily cap, surviving as data. v1's migration
+`1749000019000-ReplaceGmailWithResend` renamed `gmail_daily_limit` to
+`resend_daily_limit` and set the column default to 1000 — its `down` shows
+the previous default was 500 — and `CHANGE COLUMN` rewrites the default for
+future rows without touching existing data. So the single existing row kept
+the Gmail figure, and v2's import copied it to tenant 11 and to stage tenant
+44. **The same migration left the `gmail` enum value behind**, which is
+`v2-57`: one swap, two fossils, both still describing a provider that was
+removed. So fixing
 `EMAIL_PROVIDER_DEFAULTS` alone changes nothing for any community that exists;
 existing rows need a decision too. The Brevo column over-commits the same way
 (2,400/day against roughly 300), but there `accountHasRoom` catches it at send
