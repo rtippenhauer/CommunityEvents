@@ -1,7 +1,7 @@
 {
   "name": "communityevents",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Repo-root workspace. Holds only the cross-cutting Playwright e2e suite; api/ and frontend/ each have their own package.json.",
   "scripts": {
     "e2e": "playwright test",
