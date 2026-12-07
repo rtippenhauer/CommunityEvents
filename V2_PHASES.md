@@ -8081,3 +8081,143 @@ the system clock's timezone, the base image's user table. Unit tests cover what
 the code does. These need a pinned input or an assertion at the boundary where
 they enter.
 
+---
+
+### v2-97 — The next-day attendance pass cannot add the person who showed up
+
+**Status:** Not started. Small, and independent of `v2-98`.
+**Decided:** by Rob, 2026-12-07: "If I forgot to do attendance and realize it
+the next day, I should be able to do that."
+
+**Marking attendance already has no limit.** `markAttendance` carries no date
+or cutoff gate at all -- tomorrow, next week, next year all work. Worth
+recording, because the requirement reads like it needs work and does not.
+
+**Attendance is a column on a Going RSVP, which is what ties these together.**
+Rob, 2026-12-07: "They have to work together because you can Add a Walk-in, if
+I can't add a going person, I can't add the attendance. Which is why you let
+admin/moderator change attendance after the rsvp block."
+
+`markAttendance` is an `updateMany` filtered on `status: GOING` -- the criteria
+are a guard as much as a selector. No Going row means there is nothing to mark,
+so a route that refuses to create one does not merely inconvenience the
+attendance pass, it removes a person from it entirely.
+
+**`addToGoing` is gated on the past Eastern day and `addWalkin` is not, and
+both create the same row.** `addWalkin` writes `status: GOING, attended: true`
+with no date check; `addToGoing` writes a Going row and refuses once the day
+has rolled over (the gate `v2-93` corrected). Two routes for one effect, one
+door open and one shut.
+
+**So the gate's practical effect is to record the wrong thing.** The open door
+is the one that stamps `isWalkin: true`, so an admin doing attendance the next
+morning either loses the member or files a regular attendee as a walk-in. And
+because `markAttendance` is where `awardAttendance`, the coordinator award and
+`checkEventAchievement` fire, a member who cannot get a Going row silently
+loses attendance points and achievement progress for a dinner they ate.
+
+#### Definition of done
+
+- `addToGoing` loses the past-day gate, or keeps one generous enough for a
+  next-day pass. Rob considered "2.5 hours after the event" and rejected it:
+  "to be honest, I think there should not be a limit."
+- `addWalkin` and `addToGoing` agree. They create the same row and exist for
+  the same reason, so one cannot be gated while the other is not.
+- `isWalkin` keeps meaning what it says. Today the only ungated route sets it,
+  so the gate quietly turns next-day corrections into walk-ins.
+- The RSVP cutoff is untouched. This is about an admin recording what happened,
+  not about a member joining late -- `addToGoing` already skips the cutoff
+  deliberately, and that is the privilege the dialog exists for.
+
+---
+
+### v2-98 — Events store wall-clock in two columns with the timezone implicit
+
+**Status:** Not started. Foundational for `v2-99`.
+**Decided:** by Rob, 2026-12-07: "I think we should use UTC everywhere, and
+display and accept data based on your browser settings."
+
+`events.event_date` is `@db.Date` and `events.event_time` is `@db.Time(0)` --
+two columns holding a wall-clock with **no timezone stored anywhere**. There is
+no timezone column on `tenants`, on `cities` or on `events`, and
+`America/New_York` is hardcoded in **12 places across 8 files**: the cutoff
+util, ICS generation, the calendar feed's `X-WR-TIMEZONE`, admin reporting, the
+event list's "today", the Facebook sync.
+
+A community in Denver would get Eastern cutoffs, Eastern calendar files and an
+Eastern notion of "today". Latent rather than live -- every tenant is Eastern
+today -- but it is a correctness problem for a platform whose premise is that a
+community is a row.
+
+**This did not cause `v2-93`.** `computeRsvpCutoffAt` already converts the
+wall-clock to a real UTC instant through `America/New_York`, DST-aware by
+measuring the offset rather than assuming it, and `isPastRsvpCutoff` compares
+instants. That code was never wrong. `v2-93` was three callers computing
+"today" from UTC components. Storing an instant would not have prevented it.
+
+**What a stored instant does buy** is `v2-99`: "an hour after the start" cannot
+be expressed as a Prisma `where` across two columns, needs raw SQL over a
+computed expression, and cannot use the `(city_id, event_date)` index. With a
+`starts_at` column it is `{ gte: oneHourAgo }`.
+
+#### The open question, which changes the work and not the storage
+
+Rob asked for display and input in the **browser's** timezone. The concern,
+raised 2026-12-07 and not yet settled: a member checking the app from London
+sees a 6:30 dinner as 11:30 PM, and an admin creating an event while travelling
+types 6:30 and gets 6:30 in their own zone rather than the community's. These
+events are in restaurants, so the event's local time is arguably the truth, and
+displaying in the community's zone with the zone labelled would need the
+timezone stored either way.
+
+Recommended: store UTC, render in the community's zone, label it. **Rob's
+call.** Either answer needs a stored timezone, so the migration below is the
+same work regardless.
+
+#### Definition of done
+
+- A timezone on the tenant (and on the city if a tenant may span zones -- that
+  is part of the decision, since `feature_cities` already allows a community in
+  two places).
+- A `starts_at` UTC instant on `events`, with a migration computing it from
+  `event_date` + `event_time` through `America/New_York`. **A data-moving
+  migration, so hand-tested against a populated scratch database** -- the e2e
+  harness only ever builds an empty one.
+- A decision on whether the two old columns stay. Keeping them means two
+  sources of truth for one fact; dropping them means touching every read.
+- One function answering "what is now, in this community's zone", replacing
+  the 12 hardcoded sites. `easternDateString` is that function with the zone
+  baked in, created ad hoc by `v2-93`.
+- The frontend keeps sending what the admin typed, or starts converting --
+  whichever the open question settles. Today it converts nothing: a datepicker
+  and `<input type="time">` go straight through, so the browser's zone plays no
+  part at all.
+
+---
+
+### v2-99 — An event stays in Upcoming until midnight
+
+**Status:** Not started. Wants `v2-98` first.
+**Decided:** by Rob, 2026-12-07: "once the event is over an hour old it should
+drop off the upcoming events. I don't think we want to do it right at the event
+time because someone running late might want to see it."
+
+`getAll` filters Upcoming as `event_date >= today`, Eastern, so a 6:30 dinner
+sits in Upcoming until midnight. The hour of grace is the point: somebody
+arriving at 6:50 still needs the page.
+
+**Cheap after `v2-98`, awkward before it.** Against a `starts_at` instant it is
+`{ gte: new Date(Date.now() - 3600_000) }`, indexable. Against split DATE and
+TIME columns it needs raw SQL over a computed expression and cannot use
+`(city_id, event_date)`.
+
+#### Definition of done
+
+- Upcoming excludes an event more than an hour past its start.
+- Past excludes it correspondingly, so an event belongs to exactly one list and
+  does not vanish from both for an hour.
+- The grace window is one named constant, next to `RSVP_CUTOFF_MINUTES_BEFORE`
+  rather than inline -- the cutoff is 150 minutes before the start and this is
+  60 minutes after it, and a reader needs to see that they are different
+  boundaries on purpose.
+
