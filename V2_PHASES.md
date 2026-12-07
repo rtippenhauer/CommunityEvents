@@ -7453,16 +7453,51 @@ all once there are more than a few releases.
 
 #### The popup
 
-Truncate with an expand (or "more info") that goes to the release page.
-**Start at 750-1000 characters** (Rob, revising his own 200 shortly after
-proposing it -- 200 is about two sentences, which is a teaser rather than an
-update).
+**The popup gets its own authored field, not a truncation** (Rob, revising
+this later the same day: "as you are building the body, could we do 3 fields,
+one for the popup that is limited and is able to break on a word, or region,
+then one for the page").
 
-The two ends of that range pull against the reason for the item, and this is
-what looking at it is meant to settle: 1000 characters of a v2 note is still
-several paragraphs, which on a phone is the scrolling the truncation exists to
-stop. Build the limit as one number in one place so it can be moved while he
-is looking at it, and judge it at phone width, not desktop.
+That is the better design and it retires the hard part of this item.
+`releases.body` is sanitized HTML by the time it is stored, so cutting it
+means walking the DOM to avoid slicing mid-tag -- and even done perfectly a
+machine cut lands mid-sentence. An authored summary says something deliberate,
+and "break on a word or region" stops being a parsing problem.
+
+With v2-86 that makes three fields: **`body_summary`** (popup),
+**`body`** (page, member), **`body_admin`** (staff).
+
+**Keep the summary optional, falling back to truncation.** Eight published
+releases have no summary and 1.5.0-1.6.4 are v1 notes nobody is going to
+rewrite. A required column gives every one of them an empty popup. So the
+truncation path still has to exist -- but as the fallback for old releases
+rather than as the mechanism.
+
+Where the fallback applies, start at **750-1000 characters** (Rob, revising
+his own 200 -- two sentences is a teaser, not an update). Build it as one
+number in one place so it can be moved while he is looking at it, and judge it
+at phone width.
+
+#### The summary does not need a third file
+
+Two files per version, three columns:
+
+| File | Fills |
+| --- | --- |
+| `<version>.md` | lead-in before the first `##` -> `body_summary`; remainder -> `body` |
+| `<version>.admin.md` | -> `body_admin` |
+
+The fail-closed argument that earned `.admin.md` its own file does **not**
+apply here. A separator mistake in the summary spills summary text into the
+page body, which is harmless; the same mistake in staff notes puts operator
+copy in front of members. So the summary can safely be a convention inside the
+member file.
+
+It also falls out of how the notes are already written -- `2.0.1.md` opens
+with two paragraphs on re-sending invitations before its first `##`, and that
+lead-in is a serviceable popup unedited. The one real cost is a writing
+convention: a note must open with a summary rather than diving into the first
+item.
 
 Truncating **rendered HTML** is the trap here: `releases.body` is sanitized
 HTML by the time it is stored (`parseNote` runs `marked` then `sanitizeHtml`),
@@ -7494,3 +7529,166 @@ before either number is settled.
 
 Builds the same screens as **v2-86** (Member Notes / Staff Notes). Doing them
 separately means laying the page out twice.
+
+---
+
+### v2-88 — Achievements name the member, and the member word is not a term
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06: "on CEP i got a devoted bear achievement, we
+might need another substitution and use those in the achievement names or when
+you update them, change the existing achievements."
+
+**"Devoted Bear" on CEP is data, not code.** The shipped catalogue says
+"Devoted Diner"; there is no "Bear" anywhere in
+`api/prisma/seed-data/achievements.json`. CEP holds DinnerBears' pre-v2-10
+global catalogue, carried across when `achievements` became tenant-scoped --
+exactly what `achievement-defaults.ts` predicted: "DinnerBears' wording becomes
+that community's data when it migrates." Those rows are editable in
+Admin -> Achievements and can be fixed today without this item.
+
+**The gap underneath it is real.** The catalogue templates the *event* word --
+16 `{{dinner_plural_lower}}`, 5 `{{dinner_singular_lower}}` across 50 rows --
+and does not template the *member* word. "Diner" is hardcoded in three rows,
+in both `name` and `title`: `Devoted Diner`, `Mystery Diner`, `Phantom Diner`.
+There is no member term to substitute even if they were templated:
+`common/config/term-defaults.ts` carries Location, Event and Points only.
+
+So a brand-new community that calls its people members still gets "Devoted
+Diner", for the same reason DinnerBears' copy used to reach everyone.
+
+#### What it needs
+
+1. `DEFAULT_TERM_MEMBER_SINGULAR` / `_PLURAL` in `term-defaults.ts`, defaulting
+   to Member/Members, with the admin terminology screen exposing them beside
+   the existing three.
+2. `{{member_singular}}` / `{{member_plural}}` (and the `_lower` forms the
+   catalogue already uses) honoured by `fill` in `achievement-defaults.ts`, and
+   the three hardcoded names templated.
+3. The existing-row rewrite, which is the careful part.
+
+#### The rewrite is the hazard
+
+Scoping made these rows **editable data by design**, which is the whole point
+of v2-10. A migration that rewrites every achievement name would clobber
+wording a community has already fixed by hand -- and DinnerBears' rows are
+precisely the ones most likely to have been edited.
+
+It may only rewrite a row whose text still matches the seeded default for that
+`key`. Anything else is a community's own copy and must be left alone. That
+means the migration needs the old default text to compare against, not just
+the new one.
+
+`key` stays untemplated -- code joins on it (`founding_member`,
+`patriotic_2026`), so it is an identifier, not copy.
+
+---
+
+### v2-89 — Unpublishing and republishing a release stamps it with today's date
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, while testing the what's-new popup on CEP: "I
+unpublished, then published an older release to see its pop up, did a second
+one and just now I got two release pop ups back to back."
+
+**`publish()` sets `publishedAt = new Date()` unconditionally** and
+`unpublish()` sets it to null, so the original date is not held anywhere and a
+republish cannot restore it. The changelog and the popup both order by
+`publishedAt desc, id desc`, so a republished old release sorts to the **top**,
+dated today, ahead of releases that genuinely came after it.
+
+Rob's testing did this twice on CEP, so that deployment's `releases` order is
+now wrong and the real dates are gone. Repairing it means an `UPDATE` with
+dates recovered from elsewhere -- which is the point: nothing in the app can
+recover them.
+
+#### What it should do
+
+Keep the original date. Either hold it through the unpublish (a nullable
+`first_published_at`, or simply not clearing `published_at` and carrying a
+separate `is_published` flag), or have `publish()` only stamp a release that
+has never been published. Unpublish/republish is for *fixing* a release, and a
+fix does not change when it shipped.
+
+Note the importer already depends on this being stable: its upsert
+deliberately refreshes only `title` and `body` so a redeploy does not rewrite
+the publish date. The admin path undoes by hand what the importer is careful
+not to do.
+
+#### Also found: the popup queue can stack releases
+
+`SplashService.startPolling` calls `checkNow()` every 60 seconds and `enqueue`
+appends without clearing. The API returns at most one release per call, but
+two releases published inside one session arrive under different `queueKey`s
+and both sit in the queue -- which is the "two pop ups back to back" Rob saw,
+and why a new DinnerBears user saw only one.
+
+Only reachable while testing, since releases do not normally publish a minute
+apart. Worth folding into **v2-87**, which rebuilds this popup anyway, rather
+than fixing separately.
+
+---
+
+### v2-90 — "All cities" shows only the member's cities
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-06, on stage DinnerBears: "someone from Cincinnati
+who goes to the events site, it shows under cities, All Cities but only shows
+Cincinnati... I feel like it should show Cincinnati as filtered and moving to
+all cities should show all the events."
+
+**The control says one thing and the screen does another.** The city select
+opens on the sentinel `0`, which sends no `cityId`, and the events endpoint
+then applies the member's standing `user_city_preferences`
+(`events.service.ts:179-186`). So a member in Cincinnati reads "All cities"
+above a list holding only Cincinnati, and has no way to reach the Dayton
+event except by selecting Dayton -- which looks like narrowing when it is
+actually widening.
+
+`events-list.component.ts` documents the behaviour as deliberate, and its
+reasoning is sound for exactly one case:
+
+> Leaving the control at 0 is therefore not "no filter", it is "whatever this
+> member asked for" ... Which is also why the option reads "All cities" rather
+> than something narrower: it is literally every city for a member who has set
+> no preferences.
+
+True for a member with no preferences. False for every member who has set one,
+which is the common case once `feature_cities` is on.
+
+**The calendar has the same defect one layer up.** `calendar.component.ts`
+filters client-side out of `monthEvents`, so its `0` means "every city in what
+I was given" -- and what it was given was already narrowed by the same server
+rule.
+
+#### The API is already fine; the frontend never uses it
+
+**`cityId=all` exists** and means genuinely every city
+(`events.controller.ts:74-78`), for precisely this reason:
+
+> "no cities named" already means "all" in storage, so without this there
+> would be no way to say it in a query
+
+The events list never sends it. `cityId: this.cityCtrl.value || undefined`
+turns the `0` sentinel into `undefined`, and `undefined` is the one value that
+means "apply preferences". So the "All cities" option sends the opposite of
+what it says, and fixing that is two lines in `events-list.component.ts`.
+
+(An earlier draft of this entry claimed the API had no way to express "all".
+It does.)
+
+#### The label still needs work
+
+`user_city_preferences` is many-to-many -- `setCityIds` takes an array and
+replaces the whole set, and selecting every city is stored as **zero rows**,
+not one per city. So a single-value select cannot always display the standing
+preference as a city name.
+
+Where the member follows exactly one city, show that city's name -- Rob's "it
+should show Cincinnati as filtered". Where they follow several or none, a
+distinct **My cities** option, with **All cities** beside it now meaning what
+it says.
+
+Note `events.service.ts:186` also admits `cityId: null` rows alongside the
+preferred ones, so "my cities" already means "my cities plus the events that
+belong to no city". Whatever the label becomes should not promise otherwise.
