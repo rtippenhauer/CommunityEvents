@@ -8,6 +8,7 @@ import { mergePlusOnes, toSource, withoutWebsiteGuests } from './plus-ones.util'
 import type { FacebookSyncDto, FacebookSyncEventDto } from './dto/facebook-sync.dto';
 import { EventStatus, RsvpSource, RsvpStatus, UserStatus } from '../../database/enums';
 import { toDateString } from '../../common/utils/prisma-date.util';
+import { easternDateString } from '../../common/utils/rsvp-cutoff.util';
 
 /**
  * The Facebook Going-list sync (v2-29). v1's Phase 39 rules, re-implemented.
@@ -804,6 +805,8 @@ function isBannedOrDeleted(user: {
 
 /** Eastern-day comparison, matching how every other date in this codebase works. */
 function isPast(eventDate: Date): boolean {
-  const today = toDateString(new Date());
-  return toDateString(eventDate) < today;
+  // Eastern, not UTC: after 19:00 Eastern the UTC date has rolled over and
+  // tonight's dinner compared as yesterday's, so the sync refused every event
+  // during exactly the hours dinners happen. See `easternDateString`.
+  return toDateString(eventDate) < easternDateString();
 }

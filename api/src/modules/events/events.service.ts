@@ -44,7 +44,7 @@ import { CalendarService } from '../calendar/calendar.service';
 import { PointsService, SecretDinnerResync } from '../community/points.service';
 import { AchievementsService } from '../community/achievements.service';
 import { ConfigService } from '@nestjs/config';
-import { isPastRsvpCutoff } from '../../common/utils/rsvp-cutoff.util';
+import { isPastRsvpCutoff, easternDateString } from '../../common/utils/rsvp-cutoff.util';
 import { easternToday } from '../../common/utils/event-location-snapshot.util';
 import { toPublicUser } from '../../common/utils/public-user.util';
 import { emailPalette, type EmailPalette } from '../../common/utils/color.util';
@@ -802,7 +802,10 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     if (event.status !== EventStatus.PUBLISHED) {
       throw new BadRequestException('Can only add someone to a published event');
     }
-    if (toDateString(event.eventDate) < toDateString(new Date())) {
+    // Eastern, not UTC (see `easternDateString`). Comparing against the UTC
+    // date meant that from 19:00 Eastern an admin could not add anyone to
+    // tonight's dinner -- the exact thing the RSVP deadline leaves them for.
+    if (toDateString(event.eventDate) < easternDateString()) {
       throw new BadRequestException('Cannot add someone to a past event');
     }
 
