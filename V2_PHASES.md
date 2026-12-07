@@ -5793,7 +5793,7 @@ matters is a token from one community presented to another's host.
 
 ### v2-74 — Both containers report `(unhealthy)` for ever
 
-**Status:** Complete (2026-12-06, shipped in 2.0.2 with `v2-75`, `v2-91`
+**Status:** Complete (2026-12-06, shipped 2026-12-06 in the build that holds 2.0.1, with `v2-75`, `v2-91`
 and `v2-92`). The probe names `127.0.0.1`. No IPv6 listener was added, for
 the reason the Definition of Done gives.
 **Found:** by Rob, 2026-12-05, during the `8d0ce48` deploy. **Cosmetic** — the
@@ -5833,7 +5833,7 @@ reads as reassuring while meaning nothing.
 
 ### v2-75 — The promote script tells you to deploy in a way that does nothing
 
-**Status:** Complete (2026-12-06, shipped in 2.0.2). The closing message now
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1). The closing message now
 says what `docker restart` actually does and points at the Force Update link
 in the Docker tab's **Version** column -- which is where it lives, and not in
 the container's icon menu, a distinction that cost Rob a search on the 2.0.1
@@ -7703,7 +7703,7 @@ belong to no city". Whatever the label becomes should not promise otherwise.
 
 ### v2-91 — Every boot rewrites permissions on every upload
 
-**Status:** Complete (2026-12-06, shipped in 2.0.2 with `v2-74` and `v2-75`).
+**Status:** Complete (2026-12-06, shipped 2026-12-06 in the build that holds 2.0.1, with `v2-74` and `v2-75`).
 **Found:** while deploying 2.0.1, when stage served 502 and read `(unhealthy)`
 for eleven minutes and Rob said "I think its crashing". It was not: zero
 restarts, exit 0, running throughout.
@@ -7745,7 +7745,7 @@ this is the tidy-up riding along with it.
 
 ### v2-92 — An event invite created past the RSVP cutoff is born expired
 
-**Status:** Complete (2026-12-06, shipped in 2.0.2).
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1).
 **Found:** by Rob, 2026-12-06, through Muse: "I did confirm that Muse can't
 add an invite after the rsvp lockout."
 
@@ -7768,7 +7768,7 @@ either, because the expiry is the cutoff and not a window measured from now.
 
 ### v2-93 — After 7pm Eastern, tonight's dinner is treated as yesterday's
 
-**Status:** Complete (2026-12-06, shipped in 2.0.2).
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1).
 **Found:** by Glitch (Muse AI) through the Facebook sync, relayed by Rob
 2026-12-06: "the sync refused it: 'Event is in the past.' Your dinner's
 tonight at 9:03 and it's only about 7:10 now, so that's wrong -- it looks like
@@ -7809,7 +7809,7 @@ passed it an instant was wrong, and all three were written separately.
 ### v2-94 — The Facebook sync moves the headcount after the RSVP cutoff
 
 **Status:** Complete (2026-12-06). Built the same evening it was found.
-**Decided:** by Rob, 2026-12-06, watching it happen on 2.0.2: "I didn't want
+**Decided:** by Rob, 2026-12-06, watching it happen on the 2026-12-06 evening build: "I didn't want
 people to mark going After the rsvp cut off on either facebook or
 dinnerbears. But I can't stop people marking going on facebook, but i didn't
 want our totals changing."
@@ -7829,7 +7829,8 @@ was add somebody fourteen minutes before a 21:30 start -- `totalGoing` 1 to 2,
 well inside the 2.5-hour lockout.
 
 Glitch (Muse AI) reported it as a regression between the two builds. It is not
--- the only change to that file between 2.0.1 and 2.0.2 is the date
+-- the only change to that file between what prod runs and the evening
+build is the date
 comparison, and there has never been a cutoff gate in the sync. But the
 outcome Glitch expected is the one Rob wants, which is what matters here.
 
@@ -7870,23 +7871,41 @@ admin *can* still add the person, so they are not the same instruction.
 
 #### Also
 
-**2.0.2 carries no release note**, and the one that briefly existed said the
-opposite of this: "if you mark yourself Going on the Facebook event after the
-RSVP deadline has passed, that still reaches the site and you are counted."
+**There is no 2.0.2.** The version was bumped to it and stage ran it for about
+ten minutes before Rob held it back: "It needs to stay 2.01 in all spots on
+stage." All three `package.json` files are 2.0.1 again. The lockfiles were left
+alone, having sat at 1.5.1 long enough to track nothing.
 
-That note should not have been written. 2.0.2 was agreed as a
-non-customer-facing release -- a health probe, a boot-time chmod, a promote
-script message -- and when `v2-93` turned out to be member-visible I added a
-note on an inferred yes rather than an actual one (Rob: "This whole release
-was supposed to be non customer facing"). The file is deleted.
+The version string is the one thing a member sees change in a release that was
+agreed as non-customer-facing -- a health probe, a boot-time chmod, a promote
+script message. Advancing it announces a release with nothing to announce, and
+leaves a number no release page entry ever explains. `gitCommit` in `/health`
+already tells two builds apart, which is what it is for, so the version has no
+work to do here. Prod runs 2.0.1 and keeps reporting 2.0.1 across this
+promotion.
+
+**A release note briefly existed and said the opposite of this item:** "if you
+mark yourself Going on the Facebook event after the RSVP deadline has passed,
+that still reaches the site and you are counted." It should not have been
+written -- when `v2-93` turned out to be member-visible I added one on an
+inferred yes rather than an actual one (Rob: "This whole release was supposed
+to be non customer facing"). The file is deleted.
+
+**The lesson is the pair, not either half.** The release was stated as
+non-customer-facing before any of it was built, and both the note and the
+version bump contradicted that without anyone re-deciding it. Rob had to ask
+for each separately ("I should not have to tell you this"). A release declared
+silent stays silent in every channel a member can observe, and the version
+string is one of them.
 
 Two consequences that outlive the deletion:
 
 - **The image must be rebuilt before anything is promoted.** The note ships
-  inside it, so the build currently on stage would publish it on prod.
-- **Stage already has a `2.0.2` row.** The importer only inserts and updates,
-  so deleting the file does not remove what a previous boot created. It needs
-  unpublishing or deleting on stage directly.
+  inside it, so the build that was on stage would have published it on prod.
+- **Stage had a `2.0.2` row.** The importer only inserts and updates, so
+  deleting the file does not remove what a previous boot created. Rob deleted
+  it on stage directly, and the rebuilt image no longer carries the note, so it
+  does not return.
 
 **Verifiable only in the evening** against a real dinner, like `v2-93`. The
 spec is not: an event today at 00:30 has a cutoff of 22:00 yesterday, so it is
