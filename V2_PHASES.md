@@ -8160,38 +8160,46 @@ be expressed as a Prisma `where` across two columns, needs raw SQL over a
 computed expression, and cannot use the `(city_id, event_date)` index. With a
 `starts_at` column it is `{ gte: oneHourAgo }`.
 
-#### The open question, which changes the work and not the storage
+#### Rendered in the community's zone, not the browser's
 
-Rob asked for display and input in the **browser's** timezone. The concern,
-raised 2026-12-07 and not yet settled: a member checking the app from London
-sees a 6:30 dinner as 11:30 PM, and an admin creating an event while travelling
-types 6:30 and gets 6:30 in their own zone rather than the community's. These
-events are in restaurants, so the event's local time is arguably the truth, and
-displaying in the community's zone with the zone labelled would need the
-timezone stored either way.
+**Decided:** by Rob, 2026-12-07: "I'm fine with setting a timezone for the
+community." He had asked for browser-local display and input; the concern
+raised against it was that a member checking the app from London would see a
+6:30 dinner as 11:30 PM, and an admin creating an event while travelling would
+have their own zone taken for the community's. These dinners are in
+restaurants, so the event's local time is the truth and the browser's zone is
+the wrong input.
 
-Recommended: store UTC, render in the community's zone, label it. **Rob's
-call.** Either answer needs a stored timezone, so the migration below is the
-same work regardless.
+**This makes the frontend half free.** The form already sends what the admin
+typed -- a datepicker and `<input type="time">` straight through, converting
+nothing -- which is exactly right once the zone is the community's rather than
+the viewer's. No form change, no conversion on input. The work is the stored
+zone, the stored instant and the 12 hardcoded sites.
+
+A community spanning zones is deliberately out of scope: `feature_cities` makes
+it possible, and a zone per city is the natural extension if a community ever
+needs it. Tenant-level first, because every tenant today is one zone and a
+nullable city override can be added later without moving the tenant column.
 
 #### Definition of done
 
-- A timezone on the tenant (and on the city if a tenant may span zones -- that
-  is part of the decision, since `feature_cities` already allows a community in
-  two places).
+- A timezone on the tenant. Not on the city: deferred, per above.
 - A `starts_at` UTC instant on `events`, with a migration computing it from
-  `event_date` + `event_time` through `America/New_York`. **A data-moving
-  migration, so hand-tested against a populated scratch database** -- the e2e
-  harness only ever builds an empty one.
+  `event_date` + `event_time` through **each tenant's** new zone -- which means
+  the zone column has to be populated before the backfill reads it, in that
+  order, and `America/New_York` is the right default for every tenant that
+  exists today. **A data-moving migration, so hand-tested against a populated
+  scratch database** -- the e2e harness only ever builds an empty one.
 - A decision on whether the two old columns stay. Keeping them means two
   sources of truth for one fact; dropping them means touching every read.
 - One function answering "what is now, in this community's zone", replacing
   the 12 hardcoded sites. `easternDateString` is that function with the zone
   baked in, created ad hoc by `v2-93`.
-- The frontend keeps sending what the admin typed, or starts converting --
-  whichever the open question settles. Today it converts nothing: a datepicker
-  and `<input type="time">` go straight through, so the browser's zone plays no
-  part at all.
+- The frontend is unchanged, and a test proves it: an admin in a non-Eastern
+  browser creating a 6:30 event gets 6:30 in the community's zone. That is the
+  behaviour today by accident, and it should be held deliberately.
+- Every rendered time says which zone it is in. A labelled time is what makes
+  the community's zone defensible to a member who is somewhere else.
 
 ---
 
