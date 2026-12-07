@@ -8155,10 +8155,10 @@ measuring the offset rather than assuming it, and `isPastRsvpCutoff` compares
 instants. That code was never wrong. `v2-93` was three callers computing
 "today" from UTC components. Storing an instant would not have prevented it.
 
-**What a stored instant does buy** is `v2-99`: "an hour after the start" cannot
-be expressed as a Prisma `where` across two columns, needs raw SQL over a
-computed expression, and cannot use the `(city_id, event_date)` index. With a
-`starts_at` column it is `{ gte: oneHourAgo }`.
+**What a stored instant does buy** is `v2-99`: "two hours after the start"
+cannot be expressed as a Prisma `where` across two columns, needs raw SQL over
+a computed expression, and cannot use the `(city_id, event_date)` index. With a
+`starts_at` column it is `{ gte: twoHoursAgo }`.
 
 #### Rendered in the community's zone, not the browser's
 
@@ -8206,26 +8206,37 @@ nullable city override can be added later without moving the tenant column.
 ### v2-99 — An event stays in Upcoming until midnight
 
 **Status:** Not started. Wants `v2-98` first.
-**Decided:** by Rob, 2026-12-07: "once the event is over an hour old it should
-drop off the upcoming events. I don't think we want to do it right at the event
-time because someone running late might want to see it."
+**Decided:** by Rob, 2026-12-07: an event stays in Upcoming for **two hours**
+past its start time, and is Past from then on. He first said an hour, then
+settled on two: "it only stays upcoming for an 2 hours past the start time. At
+that point it should be past." The reason for any grace window at all is his:
+"I don't think we want to do it right at the event time because someone running
+late might want to see it."
 
 `getAll` filters Upcoming as `event_date >= today`, Eastern, so a 6:30 dinner
-sits in Upcoming until midnight. The hour of grace is the point: somebody
-arriving at 6:50 still needs the page.
+sits in Upcoming until midnight. Two hours is the window a dinner actually
+occupies -- somebody arriving at 7:15, or still at the table at 8, is looking at
+a live event, not a historical one.
+
+**Note this is not the RSVP cutoff.** The cutoff is 150 minutes *before* the
+start; this is 120 minutes *after* it. They are unrelated boundaries that happen
+to be similar magnitudes, which is exactly how one gets reused for the other.
 
 **Cheap after `v2-98`, awkward before it.** Against a `starts_at` instant it is
-`{ gte: new Date(Date.now() - 3600_000) }`, indexable. Against split DATE and
-TIME columns it needs raw SQL over a computed expression and cannot use
+`{ gte: new Date(Date.now() - 2 * 3600_000) }`, indexable. Against split DATE
+and TIME columns it needs raw SQL over a computed expression and cannot use
 `(city_id, event_date)`.
 
 #### Definition of done
 
-- Upcoming excludes an event more than an hour past its start.
-- Past excludes it correspondingly, so an event belongs to exactly one list and
-  does not vanish from both for an hour.
+- Upcoming excludes an event more than two hours past its start.
+- Past includes it from that moment, so an event belongs to exactly one list and
+  does not vanish from both for two hours.
 - The grace window is one named constant, next to `RSVP_CUTOFF_MINUTES_BEFORE`
-  rather than inline -- the cutoff is 150 minutes before the start and this is
-  60 minutes after it, and a reader needs to see that they are different
-  boundaries on purpose.
+  rather than inline, and named for the direction it runs in -- the cutoff is
+  150 minutes before the start and this is 120 minutes after it, and a reader
+  needs to see that they are different boundaries on purpose.
+- A test at 1h59m and 2h01m past the start, which `v2-96`'s clock makes
+  writable -- before it, a test can only assert the boundary arithmetic, not the
+  list.
 
