@@ -7848,6 +7848,25 @@ see that somebody said yes late. The decision then belongs to a person, which
 is where it belonged all along -- an admin can still add them by hand, which
 is what the deadline leaves admins for.
 
+#### Two refusals, two messages
+
+Rob, 2026-12-06: "I did want to block glitch from updating the event during
+the rsvp lock out but an error saying it was during the lock out and if its in
+the past, it is in the past."
+
+| Condition | Message |
+| --- | --- |
+| Event date is before today, Eastern | `Event is in the past` -- unchanged |
+| Event is upcoming but past its RSVP cutoff | a **distinct** message naming the lockout and, ideally, the cutoff time |
+
+**Do not reuse "Event is in the past" for the lockout.** That conflation is
+precisely what cost an evening here: the UTC bug made a lockout-era event
+report "in the past", Glitch reasoned correctly from a message that was lying,
+and concluded the lockout had regressed between two builds. An integration can
+only act on what the error says. One of these means "nothing will ever change
+again"; the other means "the headcount is final, talk to an admin" -- and an
+admin *can* still add the person, so they are not the same instruction.
+
 #### Also
 
 **2.0.2 carries no release note**, and the one that briefly existed said the
