@@ -8236,7 +8236,11 @@ and TIME columns it needs raw SQL over a computed expression and cannot use
   rather than inline, and named for the direction it runs in -- the cutoff is
   150 minutes before the start and this is 120 minutes after it, and a reader
   needs to see that they are different boundaries on purpose.
-- A test at 1h59m and 2h01m past the start, which `v2-96`'s clock makes
-  writable -- before it, a test can only assert the boundary arithmetic, not the
-  list.
+- A test at 1h59m and 2h01m past the start. **Move the event, not the clock**
+  (Rob, 2026-12-07): seed one event starting `now - 119 minutes` and one at
+  `now - 121 minutes`, then assert which list each lands in. No test clock
+  needed, so this does not wait on `v2-96`. It does want `v2-98`, because
+  writing "119 minutes ago" into split DATE and TIME columns means converting
+  back through the community's zone in the test itself -- the thing `v2-98`
+  removes.
 
