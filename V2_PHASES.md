@@ -7803,3 +7803,98 @@ terms, and Glitch's exact 19:10 case.
 **Worth remembering as a shape.** `toDateString` is right for a column and
 wrong for `new Date()`, and nothing in the name says which. Every caller that
 passed it an instant was wrong, and all three were written separately.
+
+---
+
+### v2-94 — The Facebook sync moves the headcount after the RSVP cutoff
+
+**Status:** Complete (2026-12-06). Built the same evening it was found.
+**Decided:** by Rob, 2026-12-06, watching it happen on 2.0.2: "I didn't want
+people to mark going After the rsvp cut off on either facebook or
+dinnerbears. But I can't stop people marking going on facebook, but i didn't
+want our totals changing."
+
+**This reverses Rule 7, deliberately.** `facebook-sync.service.ts` marks a
+linked member Going "with the cutoff and membership gates skipped -- they have
+already said yes in public, so refusing them here would leave the mirror
+disagreeing with Facebook with nothing a member could do about it." That
+reasoning is sound and Rob has weighed it: a host books a table on the
+headcount, so a stable number is worth more than a matching mirror.
+
+**It was never visible before `v2-93`.** The sync refused every event after
+19:00 Eastern with "Event is in the past", so in practice nothing reached
+Rule 7 in the evening and the lockout looked like it was holding. Fixing the
+date comparison let the designed behaviour through, and the first thing it did
+was add somebody fourteen minutes before a 21:30 start -- `totalGoing` 1 to 2,
+well inside the 2.5-hour lockout.
+
+Glitch (Muse AI) reported it as a regression between the two builds. It is not
+-- the only change to that file between 2.0.1 and 2.0.2 is the date
+comparison, and there has never been a cutoff gate in the sync. But the
+outcome Glitch expected is the one Rob wants, which is what matters here.
+
+#### What it should do
+
+**Past the cutoff the headcount is frozen, in both directions.** "Our totals
+changing" covers a late Going arriving *and* a late un-Going shrinking the
+number -- the sync writes RSVPs at three sites besides the create (guest-count
+changes and two removal paths), and all of them move a number a host has
+already committed to.
+
+**No new state, and the held-back bucket turned out to be unnecessary.** The
+entry first proposed one beside `added`/`guestsChanged`/`removed`, so nothing
+was lost. Refusing the whole entry makes it redundant: the caller is the one
+that proposed the changes, so it already knows what it tried, and the error
+tells it why none of them happened. The decision then belongs to a person --
+an admin can still add someone by hand, which is what the deadline leaves
+admins for, and the message says so.
+
+#### Two refusals, two messages
+
+Rob, 2026-12-06: "I did want to block glitch from updating the event during
+the rsvp lock out but an error saying it was during the lock out and if its in
+the past, it is in the past."
+
+| Condition | Message |
+| --- | --- |
+| Event date is before today, Eastern | `Event is in the past` -- unchanged |
+| Event is upcoming but past its RSVP cutoff | a **distinct** message naming the lockout and, ideally, the cutoff time |
+
+**Do not reuse "Event is in the past" for the lockout.** That conflation is
+precisely what cost an evening here: the UTC bug made a lockout-era event
+report "in the past", Glitch reasoned correctly from a message that was lying,
+and concluded the lockout had regressed between two builds. An integration can
+only act on what the error says. One of these means "nothing will ever change
+again"; the other means "the headcount is final, talk to an admin" -- and an
+admin *can* still add the person, so they are not the same instruction.
+
+#### Also
+
+**2.0.2 carries no release note**, and the one that briefly existed said the
+opposite of this: "if you mark yourself Going on the Facebook event after the
+RSVP deadline has passed, that still reaches the site and you are counted."
+
+That note should not have been written. 2.0.2 was agreed as a
+non-customer-facing release -- a health probe, a boot-time chmod, a promote
+script message -- and when `v2-93` turned out to be member-visible I added a
+note on an inferred yes rather than an actual one (Rob: "This whole release
+was supposed to be non customer facing"). The file is deleted.
+
+Two consequences that outlive the deletion:
+
+- **The image must be rebuilt before anything is promoted.** The note ships
+  inside it, so the build currently on stage would publish it on prod.
+- **Stage already has a `2.0.2` row.** The importer only inserts and updates,
+  so deleting the file does not remove what a previous boot created. It needs
+  unpublishing or deleting on stage directly.
+
+**Verifiable only in the evening** against a real dinner, like `v2-93`. The
+spec is not: an event today at 00:30 has a cutoff of 22:00 yesterday, so it is
+locked out at every hour the suite could run while still being today -- which
+is what keeps the two refusals distinguishable in a test. The spec builds its
+own Eastern "today" rather than the file's UTC `dateOffset(0)`, which would
+have reintroduced `v2-93` inside the test for it.
+
+**Rule 7's comment was corrected, not left.** It said the cutoff and
+membership gates were both skipped; only membership is now, and the cutoff
+never reaches it because the entry is refused above.
