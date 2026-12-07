@@ -7803,3 +7803,59 @@ terms, and Glitch's exact 19:10 case.
 **Worth remembering as a shape.** `toDateString` is right for a column and
 wrong for `new Date()`, and nothing in the name says which. Every caller that
 passed it an instant was wrong, and all three were written separately.
+
+---
+
+### v2-94 — The Facebook sync moves the headcount after the RSVP cutoff
+
+**Status:** Not started
+**Decided:** by Rob, 2026-12-06, watching it happen on 2.0.2: "I didn't want
+people to mark going After the rsvp cut off on either facebook or
+dinnerbears. But I can't stop people marking going on facebook, but i didn't
+want our totals changing."
+
+**This reverses Rule 7, deliberately.** `facebook-sync.service.ts` marks a
+linked member Going "with the cutoff and membership gates skipped -- they have
+already said yes in public, so refusing them here would leave the mirror
+disagreeing with Facebook with nothing a member could do about it." That
+reasoning is sound and Rob has weighed it: a host books a table on the
+headcount, so a stable number is worth more than a matching mirror.
+
+**It was never visible before `v2-93`.** The sync refused every event after
+19:00 Eastern with "Event is in the past", so in practice nothing reached
+Rule 7 in the evening and the lockout looked like it was holding. Fixing the
+date comparison let the designed behaviour through, and the first thing it did
+was add somebody fourteen minutes before a 21:30 start -- `totalGoing` 1 to 2,
+well inside the 2.5-hour lockout.
+
+Glitch (Muse AI) reported it as a regression between the two builds. It is not
+-- the only change to that file between 2.0.1 and 2.0.2 is the date
+comparison, and there has never been a cutoff gate in the sync. But the
+outcome Glitch expected is the one Rob wants, which is what matters here.
+
+#### What it should do
+
+**Past the cutoff the headcount is frozen, in both directions.** "Our totals
+changing" covers a late Going arriving *and* a late un-Going shrinking the
+number -- the sync writes RSVPs at three sites besides the create (guest-count
+changes and two removal paths), and all of them move a number a host has
+already committed to.
+
+**Nothing is lost and no new state is needed.** `SyncReport` already carries
+`added`, `guestsChanged`, `removed` and `warnings`; a held-back bucket beside
+them reports what the sync *would* have done, so Muse and the operator still
+see that somebody said yes late. The decision then belongs to a person, which
+is where it belonged all along -- an admin can still add them by hand, which
+is what the deadline leaves admins for.
+
+#### Also
+
+**2.0.2's release note currently says the opposite** and must be rewritten in
+the same change: "if you mark yourself Going on the Facebook event after the
+RSVP deadline has passed, that still reaches the site and you are counted."
+Written when Rule 7 was the intended behaviour. It is on stage only -- prod
+was never promoted -- so nothing wrong is published, and the note is a file
+that changes with the build.
+
+**Verifiable only in the evening**, like `v2-93`: the cutoff is 2.5 hours
+before a dinner, and dinners are at night.
