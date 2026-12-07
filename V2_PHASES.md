@@ -5793,9 +5793,10 @@ matters is a token from one community presented to another's host.
 
 ### v2-74 — Both containers report `(unhealthy)` for ever
 
-**Status:** Complete (2026-12-06, shipped 2026-12-06 in the build that holds 2.0.1, with `v2-75`, `v2-91`
-and `v2-92`). The probe names `127.0.0.1`. No IPv6 listener was added, for
-the reason the Definition of Done gives.
+**Status:** Complete (2026-12-06, shipped with `v2-75`, `v2-91` and `v2-92`
+in the build that holds 2.0.1; live on production 2026-12-07 as 6c3805f).
+The probe names `127.0.0.1`. No IPv6 listener was added, for the reason the
+Definition of Done gives.
 **Found:** by Rob, 2026-12-05, during the `8d0ce48` deploy. **Cosmetic** — the
 containers are healthy, and nothing acts on the status: there is no `depends_on:
 condition: service_healthy`, no orchestrator restart policy keyed on it, and
@@ -5833,7 +5834,8 @@ reads as reassuring while meaning nothing.
 
 ### v2-75 — The promote script tells you to deploy in a way that does nothing
 
-**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1). The closing message now
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f). The closing message now
 says what `docker restart` actually does and points at the Force Update link
 in the Docker tab's **Version** column -- which is where it lives, and not in
 the container's icon menu, a distinction that cost Rob a search on the 2.0.1
@@ -7703,7 +7705,8 @@ belong to no city". Whatever the label becomes should not promise otherwise.
 
 ### v2-91 — Every boot rewrites permissions on every upload
 
-**Status:** Complete (2026-12-06, shipped 2026-12-06 in the build that holds 2.0.1, with `v2-74` and `v2-75`).
+**Status:** Complete (2026-12-06, shipped with `v2-74` and `v2-75` in the
+build that holds 2.0.1; live on production 2026-12-07 as 6c3805f).
 **Found:** while deploying 2.0.1, when stage served 502 and read `(unhealthy)`
 for eleven minutes and Rob said "I think its crashing". It was not: zero
 restarts, exit 0, running throughout.
@@ -7745,7 +7748,8 @@ this is the tidy-up riding along with it.
 
 ### v2-92 — An event invite created past the RSVP cutoff is born expired
 
-**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1).
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f).
 **Found:** by Rob, 2026-12-06, through Muse: "I did confirm that Muse can't
 add an invite after the rsvp lockout."
 
@@ -7768,7 +7772,8 @@ either, because the expiry is the cutoff and not a window measured from now.
 
 ### v2-93 — After 7pm Eastern, tonight's dinner is treated as yesterday's
 
-**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1).
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f).
 **Found:** by Glitch (Muse AI) through the Facebook sync, relayed by Rob
 2026-12-06: "the sync refused it: 'Event is in the past.' Your dinner's
 tonight at 9:03 and it's only about 7:10 now, so that's wrong -- it looks like
@@ -7808,7 +7813,8 @@ passed it an instant was wrong, and all three were written separately.
 
 ### v2-94 — The Facebook sync moves the headcount after the RSVP cutoff
 
-**Status:** Complete (2026-12-06). Built the same evening it was found.
+**Status:** Complete (2026-12-06). Built the same evening it was found; live
+on production 2026-12-07 as 6c3805f, confirmed on stage by Glitch first.
 **Decided:** by Rob, 2026-12-06, watching it happen on the 2026-12-06 evening build: "I didn't want
 people to mark going After the rsvp cut off on either facebook or
 dinnerbears. But I can't stop people marking going on facebook, but i didn't
@@ -7917,3 +7923,161 @@ have reintroduced `v2-93` inside the test for it.
 **Rule 7's comment was corrected, not left.** It said the cutoff and
 membership gates were both skipped; only membership is now, and the cutoff
 never reaches it because the entry is refused above.
+
+---
+
+### v2-95 — Every boot stats the whole uploads tree twice to find nothing
+
+**Status:** Built, not deployed (branch `chore-pin-nestjs-uid`, `6407c89`).
+**Found:** by Rob, 2026-12-07, watching a deploy: "Why is it taking a minute,
+it used to be less than 5 sec."
+
+Measured on the running stage container rather than guessed. `/app/uploads`
+holds 1,290 files in 9 directories, and the entrypoint walks all of it twice
+before Nest binds its port:
+
+| Pass | Measured |
+| --- | --- |
+| `find -type d ! -perm 0777` (chmod) | 32.6s |
+| `find ! -user nestjs` (chown) | 37.9s |
+
+User and sys time are 0.00s on both -- pure I/O wait on Unraid's shfs, about
+40 stats a second, finding nothing to change either time. The two gaps are
+almost exactly 30 seconds each in the log, which reads like a timeout and is
+not: two identical walks of one tree cost the same.
+
+**It is not new, and it is not what `v2-91` fixed.** `v2-91` removed the
+*write* storm -- `chmod -R 777` rewrote every file on every boot, five minutes
+over FUSE. The *stat* walks survived it, and the cost scales with the file
+count, which is why a boot that used to be seconds is now a minute.
+
+#### Why the chown walk existed
+
+`adduser -S nestjs` without `-u` takes the next free system uid, which makes
+the uid a property of the base image rather than of this project.
+`node:20-alpine` moved a user in ahead of it and nestjs shifted from 101 to
+102, at which point a `secret-encryption.key` written mode 600 by the old uid
+became unreadable by the process that wrote it -- and the app exits rather than
+start on a database whose secrets it cannot decrypt. Stage and production both
+crash-looped, from a commit that changed nothing but an import script
+(2026-12-01, `2a9630a`).
+
+That commit rejected pinning the uid, on the grounds that a pinned uid would
+still disagree with files already written on every host that has run the image.
+**Rob overruled it and was right:** "There are only 2 deployments. I think
+pinning doing a single chown works better than every deployment." The original
+reasoning was arguing against a fleet that does not exist.
+
+The deeper cause is that the base image is not pinned at all --
+`FROM node:20-alpine`, a floating tag that moves on every Node 20.x patch and
+every Alpine refresh. Digest-pinning it would stop the uid moving by accident;
+it is deliberately **not** part of this item, because it also stops security
+patches arriving on their own and that is a separate decision. The build
+assertion below is what makes a bump loud either way.
+
+#### What it does
+
+- **uid and gid pinned to 10001**, well clear of Alpine's system range, with
+  explicit `-u`/`-g` so `adduser` fails rather than quietly picking something
+  else if it is ever taken.
+- **The build asserts it.** `[ "$(id -u nestjs)" != "10001" ] && exit 1`. This
+  is where the check belongs: the uid was never an input to our code, it was an
+  input to our *build*, read out of the base image's user table, so no spec
+  file can observe it. On 2026-12-01 this would have failed on a laptop instead
+  of producing an image that crash-looped two deployments.
+- **The chown is gated on a marker** holding the uid it was last done for.
+  Steady state is one `cat`.
+- **`-maxdepth 1` on the chmod pass.** Every upload directory is a direct
+  child of `/app/uploads`; without it `-type d` stats all 1,290 files to learn
+  they are not directories. 32.6s to 0.41s.
+
+Clean boot: ~62 seconds to about one.
+
+**The marker holds the uid, not a timestamp, so it is its own migration.** The
+102-owned trees on both hosts convert on the first boot after this ships, with
+no manual step on either. It is written only after a successful chown, which is
+the point of a marker over stat'ing the key file directly: an interrupted chown
+leaves no marker and is retried, where a probe file that happened to be
+converted already would report success over a half-converted tree.
+
+**The protection survives.** A uid change still triggers the full walk -- on
+the one boot that needs it, instead of every boot.
+
+#### Verified against real Docker volumes seeded as uid 102
+
+Build asserts 10001; first boot converts nested files and the mode-600 key;
+marker written as `10001`; second boot skips with "already asserted"; a marker
+hand-set to `102` re-runs the chown and rewrites it.
+
+**Untested:** the chown failure path (no marker, retry next boot), and shfs
+timing -- Docker Desktop's filesystem is fast, so the local test says nothing
+about FUSE.
+
+**Expect the first stage boot to be slow and to serve 502 for minutes** while
+it converts 1,290 files over FUSE. That is the boot that looks exactly like the
+crash loop this prevents, which is worth knowing before watching it.
+
+#### Not in this item
+
+**No deployment test in the suite.** The scenario needs Docker, a tolerant
+database path and minutes to run, to guard an event that happens when someone
+deliberately bumps a base image -- a poor trade against every suite run. A
+hand-run script tied to base-image bumps is the right shape, the same
+discipline as data-moving migrations, which the suite also never sees.
+
+**One thing that is worth adding, because it is free:** `sh -n
+docker/entrypoint.sh` plus an LF check on `*.sh` as a lint step. CLAUDE.md
+already warns that a CRLF checkout of that file restart-loops the container
+with a misleading "not found"; it is caught in milliseconds and has nothing to
+do with Docker.
+
+---
+
+### v2-96 — Nothing in the suite can say "pretend it is 9pm"
+
+**Status:** Not started.
+**Found:** by Rob, 2026-12-07, asking the right question about `v2-93`:
+"Should unit test have caught this?"
+
+Yes -- and `rsvp-cutoff.util.spec.ts` is not a thin spec. It covers EDT and
+EST, `HH:MM:SS` against `HH:MM`, cutoffs rolling back across a month boundary
+and across a year boundary, and both daylight-saving transitions. It passed
+with `v2-93` in place.
+
+**It missed it because the bug was not in the function under test.**
+`computeRsvpCutoffAt` and `isPastRsvpCutoff` were both correct. Three call
+sites each did `toDateString(new Date())` to mean "today", and `toDateString`
+reads UTC components -- right for a Prisma DATE column, which comes back as
+midnight UTC, and wrong for `new Date()`. Two correct functions composed
+wrongly, with no unit owning the composition: "what is today in Eastern" had no
+name until `v2-93` created `easternDateString`.
+
+So the spec tested the hard thing, timezone arithmetic, and missed the easy
+thing, because the easy thing was not a function.
+
+**The gap that let it reach production:** one spec in the whole API controls
+the clock. `useFakeTimers|setSystemTime` matches a single file,
+`tenant-resolution.service.spec.ts`. Every other date-dependent behaviour is
+tested at whatever o'clock the suite happens to run, so a bug that only appears
+after 19:00 Eastern passes all 1,338 tests every morning. It did.
+
+It also shaped the test written for `v2-94`: the facebook-sync spec's
+`dateOffset(0)` is UTC-based, so using it would have reintroduced `v2-93`
+inside the test proving `v2-93` fixed. The workaround was an event at 00:30,
+locked out at any hour the suite could run. A workaround, not a fix.
+
+#### Definition of done
+
+- A clock the suites can set, usable from both the unit and e2e configs.
+- Call-site tests at the three sites `v2-93` touched, each asserting an event
+  later today is not past when the frozen clock reads 21:00 Eastern and the UTC
+  date has already rolled over.
+- The facebook-sync spec's `dateOffset` helpers made Eastern-based, so a test
+  cannot silently re-acquire the bug it is guarding.
+
+**The general shape, worth keeping:** both `v2-93` and the uid crash in
+`v2-95` were bugs in things the code *consumed* rather than things it *did* --
+the system clock's timezone, the base image's user table. Unit tests cover what
+the code does. These need a pinned input or an assertion at the boundary where
+they enter.
+
