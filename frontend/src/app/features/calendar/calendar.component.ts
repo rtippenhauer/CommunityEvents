@@ -384,6 +384,10 @@ export class CalendarComponent implements OnInit {
    * because MatSelect reads a null value as no selection and shows the
    * placeholder, so an `All cities` option set to null can never display.
    *
+   * This filters what `ngOnInit` fetched, so it is only as wide as that fetch:
+   * the fetch asks for `cityId: 'all'` precisely so that 0 here means what it
+   * says.
+   *
    * Filtered here rather than re-fetched so the mini-calendar's dots follow
    * the choice -- they are derived from `monthEvents`, and a server round trip
    * would leave a dot on a day whose only event is in a city the member just
@@ -470,7 +474,11 @@ export class CalendarComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    this.eventsService.getAll({}).subscribe({
+    // `cityId: 'all'`, not an absent cityId: absent means "apply this member's
+    // standing city preferences", so the city filter below was choosing from a
+    // set the server had already narrowed and its "All cities" meant "all of
+    // mine" (Rob, 2026-12-06 -- same defect as the events list).
+    this.eventsService.getAll({ cityId: 'all' }).subscribe({
       next: (evts) => {
         this.allEvents.set(evts);
         this.loading.set(false);

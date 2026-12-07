@@ -200,15 +200,22 @@ export class EventsListComponent implements OnInit {
   readonly cityCtrl = new FormControl<number>(0, { nonNullable: true });
   readonly myOnly = signal(false);
 
-  // No city seeding here any more (v2-24). The subdomain this used to read
-  // is gone -- a city is a row, not a hostname -- and the default it stood in
-  // for is better answered by the server: with no cityId in the query, the
-  // events endpoint applies the signed-in member's own city preferences.
-  // Leaving the control at 0 is therefore not "no filter", it is "whatever
-  // this member asked for", which is what the old effect was guessing at.
-  // Which is also why the option reads "All cities" rather than something
-  // narrower: it is literally every city for a member who has set no
-  // preferences, and no rows means every city.
+  // No city seeding here any more (v2-24). The subdomain this used to read is
+  // gone -- a city is a row, not a hostname.
+  //
+  // The sentinel sends `cityId=all`, NOT an absent cityId (Rob, 2026-12-06).
+  // Those are different questions and the endpoint answers them differently:
+  // absent means "apply this member's standing city preferences", `all` means
+  // every city. Sending absent here made the control read "All cities" above a
+  // list holding only the member's own -- a Cincinnati member could not reach
+  // the Dayton event except by selecting Dayton, so the only way to widen the
+  // view was through a control that looks like it narrows one.
+  //
+  // Opening on the member's own city instead is v2-90, and it is not the
+  // one-liner it looks like: an explicit `cityId` filters `where.cityId = X`,
+  // which drops events belonging to no city, while the preference path keeps
+  // them (`OR [{cityId in ...}, {cityId: null}]`). Defaulting to a city id
+  // would therefore hide city-less events from the view everyone lands on.
 
   readonly displayEvents = computed(() => {
     if (!this.myOnly()) return this.events();
@@ -232,7 +239,8 @@ export class EventsListComponent implements OnInit {
     const fromDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     this.eventsService
       .getAll({
-        cityId: this.cityCtrl.value || undefined,
+        // 0 (the "All cities" sentinel) becomes 'all', never undefined -- see above.
+        cityId: this.cityCtrl.value || 'all',
         fromDate,
       })
       .subscribe({
