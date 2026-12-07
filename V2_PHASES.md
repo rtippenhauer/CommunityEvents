@@ -7808,7 +7808,7 @@ passed it an instant was wrong, and all three were written separately.
 
 ### v2-94 — The Facebook sync moves the headcount after the RSVP cutoff
 
-**Status:** Not started
+**Status:** Complete (2026-12-06). Built the same evening it was found.
 **Decided:** by Rob, 2026-12-06, watching it happen on 2.0.2: "I didn't want
 people to mark going After the rsvp cut off on either facebook or
 dinnerbears. But I can't stop people marking going on facebook, but i didn't
@@ -7841,12 +7841,13 @@ number -- the sync writes RSVPs at three sites besides the create (guest-count
 changes and two removal paths), and all of them move a number a host has
 already committed to.
 
-**Nothing is lost and no new state is needed.** `SyncReport` already carries
-`added`, `guestsChanged`, `removed` and `warnings`; a held-back bucket beside
-them reports what the sync *would* have done, so Muse and the operator still
-see that somebody said yes late. The decision then belongs to a person, which
-is where it belonged all along -- an admin can still add them by hand, which
-is what the deadline leaves admins for.
+**No new state, and the held-back bucket turned out to be unnecessary.** The
+entry first proposed one beside `added`/`guestsChanged`/`removed`, so nothing
+was lost. Refusing the whole entry makes it redundant: the caller is the one
+that proposed the changes, so it already knows what it tried, and the error
+tells it why none of them happened. The decision then belongs to a person --
+an admin can still add someone by hand, which is what the deadline leaves
+admins for, and the message says so.
 
 #### Two refusals, two messages
 
@@ -7887,5 +7888,13 @@ Two consequences that outlive the deletion:
   so deleting the file does not remove what a previous boot created. It needs
   unpublishing or deleting on stage directly.
 
-**Verifiable only in the evening**, like `v2-93`: the cutoff is 2.5 hours
-before a dinner, and dinners are at night.
+**Verifiable only in the evening** against a real dinner, like `v2-93`. The
+spec is not: an event today at 00:30 has a cutoff of 22:00 yesterday, so it is
+locked out at every hour the suite could run while still being today -- which
+is what keeps the two refusals distinguishable in a test. The spec builds its
+own Eastern "today" rather than the file's UTC `dateOffset(0)`, which would
+have reintroduced `v2-93` inside the test for it.
+
+**Rule 7's comment was corrected, not left.** It said the cutoff and
+membership gates were both skipped; only membership is now, and the cutoff
+never reaches it because the entry is refused above.

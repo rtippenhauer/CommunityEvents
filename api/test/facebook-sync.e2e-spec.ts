@@ -24,6 +24,21 @@ const dateOffset = (days: number): string => {
 };
 
 /**
+ * Today in Eastern, which is NOT `dateOffset(0)` -- that is the UTC date, and
+ * after 19:00 Eastern the two disagree. Using it here would make the lockout
+ * test below pass or fail depending on what time the suite runs, which is the
+ * shape of the bug `v2-93` fixed.
+ */
+const easternToday = (): string => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const get = (t: string): string => parts.find((p) => p.type === t)?.value ?? '00';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+};
+
+/**
  * The Facebook Going-list sync (v2-29), rules 1 to 14.
  *
  * Driven entirely over HTTP with a real Muse token, because the rules are about
@@ -183,6 +198,28 @@ describe('Facebook sync (e2e)', () => {
 
       expect(res.body.events[0].error).toContain('not published');
       expect(res.body.events[1].error).toContain('past');
+    });
+
+    /**
+     * v2-94. An event today at 00:30 has a cutoff of 22:00 yesterday, so it is
+     * locked out at every hour the suite could run, while still being today --
+     * which keeps the two refusals distinguishable. That is the whole point of
+     * the test: before this, the only way the sync refused a locked-out event
+     * was the UTC date bug telling it the event was in the past.
+     */
+    it('refuses a locked-out dinner with its own message, not the past one', async () => {
+      const locked = await seedEvent({ eventDate: easternToday(), eventTime: '00:30' });
+
+      const res = await sync({
+        events: [{ dinnerbears_event_id: locked.id, facebook_event_id: FB_CINCY, guests: [] }],
+      });
+
+      expect(res.body.events[0].status).toBe('error');
+      expect(res.body.events[0].error).toMatch(/RSVPs closed/i);
+      expect(res.body.events[0].error).toMatch(/admin can still add/i);
+      // Must NOT borrow the past-event wording -- an integration acts on this
+      // string, and the two mean different things.
+      expect(res.body.events[0].error).not.toMatch(/in the past/i);
     });
 
     it('does not stop the batch when one Facebook event fails (rule 12)', async () => {
