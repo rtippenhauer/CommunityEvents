@@ -7850,12 +7850,23 @@ is what the deadline leaves admins for.
 
 #### Also
 
-**2.0.2's release note currently says the opposite** and must be rewritten in
-the same change: "if you mark yourself Going on the Facebook event after the
+**2.0.2 carries no release note**, and the one that briefly existed said the
+opposite of this: "if you mark yourself Going on the Facebook event after the
 RSVP deadline has passed, that still reaches the site and you are counted."
-Written when Rule 7 was the intended behaviour. It is on stage only -- prod
-was never promoted -- so nothing wrong is published, and the note is a file
-that changes with the build.
+
+That note should not have been written. 2.0.2 was agreed as a
+non-customer-facing release -- a health probe, a boot-time chmod, a promote
+script message -- and when `v2-93` turned out to be member-visible I added a
+note on an inferred yes rather than an actual one (Rob: "This whole release
+was supposed to be non customer facing"). The file is deleted.
+
+Two consequences that outlive the deletion:
+
+- **The image must be rebuilt before anything is promoted.** The note ships
+  inside it, so the build currently on stage would publish it on prod.
+- **Stage already has a `2.0.2` row.** The importer only inserts and updates,
+  so deleting the file does not remove what a previous boot created. It needs
+  unpublishing or deleting on stage directly.
 
 **Verifiable only in the evening**, like `v2-93`: the cutoff is 2.5 hours
 before a dinner, and dinners are at night.
