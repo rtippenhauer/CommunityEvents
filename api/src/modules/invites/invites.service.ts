@@ -9,7 +9,7 @@ import { EmailService } from '../email/email.service';
 import { EmailCategory, EmailTemplate } from '../email/email.constants';
 import { AppConfigService } from '../app-config/app-config.service';
 import { ConfigService } from '@nestjs/config';
-import { computeRsvpCutoffAt } from '../../common/utils/rsvp-cutoff.util';
+import { computeRsvpCutoffAt, isPastRsvpCutoff } from '../../common/utils/rsvp-cutoff.util';
 import { onColorFor } from '../../common/utils/color.util';
 import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
 import { toPublicUser } from '../../common/utils/public-user.util';
@@ -375,6 +375,22 @@ export class InvitesService {
     const event = await this.prisma.events.findUnique({ where: { id: eventId } });
     if (!event) throw new NotFoundException(`Event ${eventId} not found`);
 
+    // Refused past the cutoff rather than created and handed back (Rob,
+    // 2026-12-06, confirming it through Muse). `expiresAt` below IS the RSVP
+    // cutoff, so after that moment this does not make a weak invitation, it
+    // makes one that is already expired -- and the caller got a 201, a token
+    // and a URL for it. Muse posts that URL to a Facebook event, a member
+    // clicks it, and the failure surfaces to the one person who cannot act
+    // on it. The useful end state was always "nobody joins past the cutoff";
+    // the only thing wrong was saying success for work that produced nothing.
+    const eventDate = toDateString(event.eventDate);
+    const eventTime = toTimeString(event.eventTime);
+    if (isPastRsvpCutoff(eventDate, eventTime)) {
+      throw new BadRequestException(
+        'RSVPs for this event have closed, so an invitation to it would already be expired.',
+      );
+    }
+
     return this.prisma.invites.create({
       data: {
         token: randomBytes(32).toString('hex'),
@@ -385,10 +401,7 @@ export class InvitesService {
         // event_date/event_time are DATE/TIME columns the entity typed as
         // strings; Prisma returns Dates, so they are formatted back before
         // reaching the cutoff helper, which parses them as wall-clock strings.
-        expiresAt: computeRsvpCutoffAt(
-          toDateString(event.eventDate),
-          toTimeString(event.eventTime),
-        ),
+        expiresAt: computeRsvpCutoffAt(eventDate, eventTime),
         maxUses: EVENT_INVITE_MAX_USES,
       },
     });

@@ -13,6 +13,7 @@ import { TenantResolutionService } from '../../common/tenant/tenant-resolution.s
 import { EXCLUDE_SERVICE_ACCOUNTS } from '../../common/utils/service-account.util';
 import { EventStatus, InviteFlavor, UserRole, UserStatus } from '../../database/enums';
 import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
+import { easternDateString } from '../../common/utils/rsvp-cutoff.util';
 import type { FacebookSyncDto } from '../facebook/dto/facebook-sync.dto';
 import { APP_VERSION, GIT_COMMIT } from '../../common/utils/build-info';
 
@@ -163,7 +164,10 @@ export class MuseService {
    * still refuses to attach attendees to a draft.
    */
   async events(query: { cityId?: number; fromDate?: string }) {
-    const from = query.fromDate ?? toDateString(new Date());
+    // Eastern, not UTC (see `easternDateString`). From 19:00 Eastern the UTC
+    // date has rolled over, so the default window started tomorrow and
+    // tonight's dinner was simply absent from the list Muse works off.
+    const from = query.fromDate ?? easternDateString();
 
     const events = await this.prisma.events.findMany({
       where: {

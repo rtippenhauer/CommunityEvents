@@ -40,7 +40,17 @@ node /app/dist/deploy-provision.js || true
 # Migrations run as root and may create new upload subdirectories (e.g. category
 # folders) — reopen permissions afterward so the unprivileged nestjs user (which
 # the app itself runs as, below) can still write into them.
-chmod -R 777 /app/uploads 2>/dev/null || true
+#
+# Directories only, and only ones that are not already open. `chmod -R 777`
+# wrote to every file on every boot, which on Unraid's FUSE share is about
+# five files a second: 1,281 uploads took five minutes during which the
+# container served 502 and looked for all the world like a crash loop (Rob,
+# 2026-12-06 — "I think its crashing"). It never was. What the comment above
+# actually describes is *directories* a migration created, so that is all this
+# needs to touch, and the `! -perm` guard means a tree that is already correct
+# costs one stat pass instead of a write per file. Same reasoning as the
+# `find ! -user nestjs` chown below, which had it and this did not.
+find /app/uploads -type d ! -perm 0777 -exec chmod 777 {} + 2>/dev/null || true
 
 # robots.txt, written at start rather than baked into the image.
 #
@@ -90,9 +100,16 @@ fi
 #
 # `find ! -user nestjs` so a tree that is already correct costs one stat pass
 # rather than a recursive chown of every upload on every restart.
+#
+# `/app/uploads` is also reachable at `/app/appdata/upload` — they are two bind
+# mounts onto the same host directory and its parent — so walking /app/appdata
+# unpruned covered the whole uploads tree a second time. Over FUSE that is
+# another two minutes for nothing. The prune below is why uploads is still
+# listed separately rather than left to the parent: pruned there, it needs its
+# own pass.
 for vol in /app/appdata /app/uploads; do
   [ -d "$vol" ] || continue
-  if find "$vol" ! -user nestjs -exec chown nestjs:nestjs {} + 2>/dev/null; then
+  if find "$vol" -path /app/appdata/upload -prune -o ! -user nestjs -exec chown nestjs:nestjs {} + 2>/dev/null; then
     :
   else
     echo "[entrypoint] WARNING: could not take ownership of $vol — if a secret" \

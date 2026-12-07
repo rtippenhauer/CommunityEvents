@@ -453,6 +453,47 @@ it('accepts a CAMPAIGN_FACEBOOK invite with no city, which is the common case', 
       expect(res.body.eventId).toBe(event.id);
     });
 
+    /**
+     * Past the cutoff this used to return 201 with a token and a URL for an
+     * invitation that was already expired -- `expiresAt` IS the cutoff, so
+     * there is no window left to hand anybody. Rob confirmed it through Muse,
+     * which would then post that dead URL to a Facebook event (2026-12-06).
+     *
+     * Yesterday at 18:30 rather than earlier today, so the assertion does not
+     * depend on what time the suite happens to run: an event today at 18:30
+     * has a cutoff of 16:00, which a morning run is NOT past.
+     */
+    it('refuses an event invite once the RSVP cutoff has passed', async () => {
+      const past = new Date();
+      past.setDate(past.getDate() - 1);
+      const created = await request(server)
+        .post('/api/v1/events')
+        .set('Cookie', adminCookie)
+        .send({
+          cityId: city.id,
+          locationId: location.id,
+          title: 'Yesterday Dinner',
+          eventDate: past.toISOString().slice(0, 10),
+          eventTime: '18:30',
+        })
+        .expect(201);
+
+      const res = await request(server)
+        .post(`/api/v1/events/${created.body.id}/invite-links`)
+        .set('Cookie', adminCookie)
+        .send({ flavor: 'member' })
+        .expect(400);
+
+      expect(res.body.message).toMatch(/closed/i);
+
+      // And nothing was written -- the old behaviour left a dead row behind.
+      const links = await request(server)
+        .get(`/api/v1/events/${created.body.id}/invite-links`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+      expect(links.body).toHaveLength(0);
+    });
+
     it('lists event invite links for admin and moderator', async () => {
       const event = await createPublishedEvent();
       await request(server)

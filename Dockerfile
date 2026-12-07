@@ -65,6 +65,15 @@ RUN mkdir -p /app/uploads /app/appdata /run/nginx \
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
-  CMD wget -qO- http://localhost:8080/nginx-health || exit 1
+  # 127.0.0.1, never `localhost` (v2-74). This image is Alpine, where
+  # `localhost` resolves to ::1 first, and nginx listens IPv4-only -- a bare
+  # `listen 8080;` in nginx-combined.conf with no `listen [::]:8080;` beside
+  # it. So the probe connected to [::1]:8080, got nothing, and failed three
+  # times in a row on every container that has ever run this image: `docker
+  # ps` has read `(unhealthy)` since the first v2 build while the app was
+  # fine. Naming the address is preferable to adding an IPv6 listener -- a
+  # loopback probe has no reason to care which stack it crosses, and the
+  # listener would be new surface added to make a diagnostic work.
+  CMD wget -qO- http://127.0.0.1:8080/nginx-health || exit 1
 
 CMD ["/entrypoint.sh"]

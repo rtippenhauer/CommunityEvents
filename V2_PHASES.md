@@ -5793,7 +5793,9 @@ matters is a token from one community presented to another's host.
 
 ### v2-74 — Both containers report `(unhealthy)` for ever
 
-**Status:** Not started
+**Status:** Complete (2026-12-06, shipped in 2.0.2 with `v2-75`, `v2-91`
+and `v2-92`). The probe names `127.0.0.1`. No IPv6 listener was added, for
+the reason the Definition of Done gives.
 **Found:** by Rob, 2026-12-05, during the `8d0ce48` deploy. **Cosmetic** — the
 containers are healthy, and nothing acts on the status: there is no `depends_on:
 condition: service_healthy`, no orchestrator restart policy keyed on it, and
@@ -5831,7 +5833,11 @@ reads as reassuring while meaning nothing.
 
 ### v2-75 — The promote script tells you to deploy in a way that does nothing
 
-**Status:** Not started
+**Status:** Complete (2026-12-06, shipped in 2.0.2). The closing message now
+says what `docker restart` actually does and points at the Force Update link
+in the Docker tab's **Version** column -- which is where it lives, and not in
+the container's icon menu, a distinction that cost Rob a search on the 2.0.1
+deploy.
 **Found:** by Rob, 2026-12-05, deploying `8d0ce48` to production. **This cost
 real time**, and the reason it did is the point: the advice looks like it
 worked. `docker pull` reports the new image, `docker restart` returns `0`, the
@@ -7692,3 +7698,108 @@ it says.
 Note `events.service.ts:186` also admits `cityId: null` rows alongside the
 preferred ones, so "my cities" already means "my cities plus the events that
 belong to no city". Whatever the label becomes should not promise otherwise.
+
+---
+
+### v2-91 — Every boot rewrites permissions on every upload
+
+**Status:** Complete (2026-12-06, shipped in 2.0.2 with `v2-74` and `v2-75`).
+**Found:** while deploying 2.0.1, when stage served 502 and read `(unhealthy)`
+for eleven minutes and Rob said "I think its crashing". It was not: zero
+restarts, exit 0, running throughout.
+
+**Three full passes over the uploads tree on every start**, on Unraid's FUSE
+share at roughly five files a second:
+
+1. `chmod -R 777 /app/uploads` -- a write to all 1,281 files, about five
+   minutes
+2. `find /app/appdata ! -user nestjs` -- `/app/uploads` is also reachable at
+   `/app/appdata/upload` (two bind mounts, one onto the host directory and one
+   onto its parent), so this walked the same tree again
+3. `find /app/uploads ! -user nestjs` -- and again
+
+The chown already carried a `! -user` guard "so a tree that is already correct
+costs one stat pass rather than a recursive chown of every upload on every
+restart". The `chmod -R` directly above it never got the same treatment, and
+its own comment says it exists for *directories* a migration created.
+
+**Fixed:** the chmod is `-type d ! -perm 0777`, so it touches directories and
+only ones that are not already open; and the appdata walk prunes
+`/app/appdata/upload`, which is why uploads stays listed separately rather
+than being left to its parent.
+
+**How much this actually saves, honestly.** Not much on a normal boot. Rob:
+"It isn't taking 11 min to start a container, recently its been about 30-45
+sec" -- and he is right. The eleven minutes was a *cold* shfs cache: the same
+image an hour later was past the chmod in 18 seconds. The passes are near-free
+warm and pathological cold, so this removes a cliff and some pure waste, and
+will not make a 40-second boot meaningfully faster.
+
+**The reason it is worth doing anyway is `v2-74`.** When a boot does go long,
+the one signal that would tell you it is fine reads `(unhealthy)`, so there is
+nothing to tell slow from dead -- which is why an evening went on confirming
+by hand that a healthy container was healthy. Fixing the probe is the fix;
+this is the tidy-up riding along with it.
+
+---
+
+### v2-92 — An event invite created past the RSVP cutoff is born expired
+
+**Status:** Complete (2026-12-06, shipped in 2.0.2).
+**Found:** by Rob, 2026-12-06, through Muse: "I did confirm that Muse can't
+add an invite after the rsvp lockout."
+
+**It was not refusing -- it was succeeding uselessly.** `createEventInvite`
+sets `expiresAt` to the RSVP cutoff itself, so past that moment the row is
+written already expired and the caller gets a 201, a token and a URL for it.
+Muse posts that URL to a Facebook event and the failure surfaces to a member
+clicking a dead link, which is the one person who cannot do anything about it.
+
+The end state was always right -- nobody joins past the cutoff. The only thing
+wrong was reporting success for work that produced nothing usable, and leaving
+a dead row behind.
+
+**Fixed:** a `400` naming the reason, in `createEventInvite` and so on both
+paths that reach it -- the admin `/events/:id/invite-links` route as well as
+Muse's. Refusing on both is right: the invitation cannot be made to work from
+either, because the expiry is the cutoff and not a window measured from now.
+
+---
+
+### v2-93 — After 7pm Eastern, tonight's dinner is treated as yesterday's
+
+**Status:** Complete (2026-12-06, shipped in 2.0.2).
+**Found:** by Glitch (Muse AI) through the Facebook sync, relayed by Rob
+2026-12-06: "the sync refused it: 'Event is in the past.' Your dinner's
+tonight at 9:03 and it's only about 7:10 now, so that's wrong -- it looks like
+the server is comparing the time in UTC, where 9:03 PM tonight already
+passed." Right about the cause, and it was not only the sync.
+
+**`toDateString(new Date())` reads UTC parts.** That is correct for a Prisma
+DATE column -- those come back as midnight UTC, so the UTC parts *are* the
+stored date -- and wrong for an instant. From 19:00 Eastern (20:00 under EDT)
+the UTC date has already rolled over, so "today" was tomorrow and every event
+happening that evening compared as past.
+
+**Dinners are an evening activity.** The bug was invisible all day and certain
+every night, in the window where each of these is the only thing that matters.
+
+| Site | What it did after 19:00 Eastern |
+| --- | --- |
+| `muse.service.ts` `events()` | The default `fromDate` started tomorrow, so **tonight's dinner was absent from the list Muse works off** |
+| `facebook-sync.service.ts` `isPast` | Refused the sync: "Event is in the past" |
+| `events.service.ts` `addToGoing` | **An admin could not add anyone to tonight's dinner**: "Cannot add someone to a past event" |
+
+The third is the one that contradicted shipped copy. 2.0.1's note, published
+hours earlier, told members "Admins and moderators are unaffected and can
+still adjust anybody's RSVP after the deadline" -- true by role, false by
+clock, and only in the evening.
+
+**Fixed:** `easternDateString()` in `rsvp-cutoff.util.ts`, the file that
+already owns Eastern wall-clock arithmetic, used at all three sites. Specs
+pin the EST rollover at 05:00Z, the EDT rollover an hour earlier in UTC
+terms, and Glitch's exact 19:10 case.
+
+**Worth remembering as a shape.** `toDateString` is right for a column and
+wrong for `new Date()`, and nothing in the name says which. Every caller that
+passed it an instant was wrong, and all three were written separately.
