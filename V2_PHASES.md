@@ -7928,7 +7928,37 @@ never reaches it because the entry is refused above.
 
 ### v2-95 — Every boot stats the whole uploads tree twice to find nothing
 
-**Status:** Built, not deployed (branch `chore-pin-nestjs-uid`, `6407c89`).
+**Status:** Complete. Live on production 2026-12-10 as `324379a`, promoted
+from the digest stage tested (`sha256:4ca6194e`).
+
+**Measured after the deploy, on both hosts: ~2s from container start to
+`Nest application successfully started`**, against the ~60s that prompted the
+item. Every boot since prints `Volume ownership already asserted for uid
+10001`, so neither walk runs at all. The chmod pass went 32.6s -> 0.41s with
+`-maxdepth 1`; the chown walk's 37.9s is skipped outright by the marker.
+
+**Neither host paid for its own migration**, because Rob asked the right
+question before the deploy: "Can we convert the files while the old pod is up
+before reboot so it doesn't delay the boot?" Running `chown` on the host's
+**cache** path rather than through the container's `/mnt/user` bind mount took
+**0.144s on stage and 0.100s on production** -- the same work the entrypoint
+would have done over shfs in ~38s -- and it ran while the old container was
+still serving. The only file deliberately left behind was
+`secret-encryption.key`, mode 600 and the one thing a running app would miss on
+a re-read; it was converted during the stop/start window, with the marker
+written only after a straggler check came back empty. On both hosts the sole
+straggler was that key, so nothing had been written under the old uid in the
+meantime.
+
+**Worth repeating for any future volume migration:** `/mnt/cache/...` is the
+same bytes as `/mnt/user/...` without shfs in the way, and that difference is
+two orders of magnitude.
+
+A config diff was taken either side of each container recreate -- 42 variables
+on stage, 57 on production, with `GIT_COMMIT` the only value to change on
+either, and `TZ` and the host port preserved. That check exists because
+recreating a container from a console has emptied `TZ` and reverted the port to
+the template default before.
 **Found:** by Rob, 2026-12-07, watching a deploy: "Why is it taking a minute,
 it used to be less than 5 sec."
 
