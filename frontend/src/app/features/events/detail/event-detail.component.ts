@@ -24,6 +24,11 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatDialog } from '@angular/material/dialog';
+import {
+  ConfirmDialogComponent,
+  type ConfirmDialogData,
+  type ConfirmDialogResult,
+} from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
@@ -3155,16 +3160,40 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
   }
 
   cancel(): void {
-    const reason = window.prompt('Cancellation reason (optional):') ?? '';
     const e = this.event()!;
-    this.eventsService
-      .update(e.id, { status: 'cancelled', cancelledReason: reason || null })
-      .subscribe({
-        next: (updated) => {
-          this.event.set(updated);
-          this.snackBar.open('Event cancelled', 'OK', { duration: 3000 });
-        },
-        error: () => this.snackBar.open('Failed to cancel event', 'OK', { duration: 3000 }),
+    // Asked rather than assumed: cancelling emails everyone who RSVP'd and
+    // withdraws the entry from their calendar, so it is the most consequential
+    // action on this page and used to be the only one with no confirmation at
+    // all -- removing a comment asked, cancelling a dinner did not.
+    this.dialog
+      .open(ConfirmDialogComponent, {
+        data: {
+          title: 'Cancel this event?',
+          message:
+            "Everyone who RSVP'd will be emailed, and the entry will be removed "
+            + 'from their calendar. This cannot be undone.',
+          confirmLabel: 'Cancel the event',
+          confirmColor: 'warn',
+          dismissLabel: 'Keep the event',
+          input: { label: 'Reason (optional)', placeholder: 'Shared with everyone who RSVP\'d' },
+        } satisfies ConfirmDialogData,
+      })
+      .afterClosed()
+      .subscribe((result?: ConfirmDialogResult) => {
+        // Undefined for the dismiss button, the backdrop and Escape alike --
+        // all three mean "I did not mean to do this", and only confirming
+        // returns an object. An empty reason is still a confirmation.
+        if (!result) return;
+        const reason = result.value.trim();
+        this.eventsService
+          .update(e.id, { status: 'cancelled', cancelledReason: reason || null })
+          .subscribe({
+            next: (updated) => {
+              this.event.set(updated);
+              this.snackBar.open('Event cancelled', 'OK', { duration: 3000 });
+            },
+            error: () => this.snackBar.open('Failed to cancel event', 'OK', { duration: 3000 }),
+          });
       });
   }
 
