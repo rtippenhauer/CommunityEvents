@@ -7,8 +7,35 @@ import { createTestApp, truncateAllTables } from './utils/test-app';
 import { seedCity, seedLocation, seedUser } from './utils/seed';
 import { TEST_TENANT_ID } from './setup-env';
 import { EventStatus, RsvpStatus, UserRole } from '../src/database/enums';
-import { unfoldIcs } from '../src/common/utils/ics.util';
+import { unfoldIcs, eventTimeToUtc, toIcsUtcString } from '../src/common/utils/ics.util';
 import type { cities as City, locations as Location } from '@prisma/client';
+
+/**
+ * Dates relative to the run, never literals.
+ *
+ * This spec first shipped with `2026-12-01` and `2026-12-02` written into it.
+ * They were a few days ahead when it was written and became the past on their
+ * own, and since both `upsertRsvp` and `addToGoing` refuse a past event, four
+ * tests here began failing on a branch whose code had not changed. The suite
+ * went stale by sitting still, which is the one failure a green run cannot
+ * warn you about.
+ *
+ * Moving the event rather than the clock is what makes this immune, and it
+ * needs no test-clock seam (`v2-96`) to do it: every assertion here is about
+ * one date becoming another, and none of them cares which two dates those are,
+ * only that both stay in the future for the length of a run.
+ */
+const daysFromNow = (days: number): string => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** The event is created on this date... */
+const EVENT_DATE = daysFromNow(30);
+/** ...and every test that moves it moves it to this one. */
+const MOVED_DATE = daysFromNow(31);
+const EVENT_TIME = '12:00';
 
 /**
  * Moving and cancelling the calendar entry an invite created (`v2-50`).
@@ -115,8 +142,8 @@ describe('Invite update and cancellation (e2e)', () => {
         {
           locationId,
           title: 'December Dinner',
-          eventDate: '2026-12-01',
-          eventTime: '12:00',
+          eventDate: EVENT_DATE,
+          eventTime: EVENT_TIME,
           status: EventStatus.PUBLISHED,
         } as Parameters<EventsService['create']>[0],
         adminId,
@@ -158,7 +185,7 @@ describe('Invite update and cancellation (e2e)', () => {
       await inTenant(() => events.upsertRsvp(event.id, responder.id, RsvpStatus.GOING, 0));
 
       await inTenant(() =>
-        events.update(event.id, { eventDate: '2026-12-02' } as Parameters<EventsService['update']>[1]),
+        events.update(event.id, { eventDate: MOVED_DATE } as Parameters<EventsService['update']>[1]),
       );
 
       for (const email of ['responder@example.test', 'silent@example.test']) {
@@ -172,11 +199,18 @@ describe('Invite update and cancellation (e2e)', () => {
         // which is what makes the client update the entry instead of adding a
         // second one.
         expect(ics).toContain(`UID:communityevents-event-${event.id}@`);
-        // 12:00 Eastern is 17:00 UTC on the SAME calendar day. Spelled out
-        // because the first version of this assertion used 19:00, which is
-        // 00:00Z the next day -- and a DTSTART of 20261203 for a dinner on the
-        // 2nd reads as a defect rather than as a correct conversion.
-        expect(ics).toContain('DTSTART:20261202T170000Z');
+        // Derived rather than written out: the dates are relative now, and a
+        // run landing in EDT renders 16:00Z where EST renders 17:00Z. The
+        // literal this replaces carried a warning worth keeping -- an earlier
+        // version used 19:00, which is midnight UTC the NEXT day, so DTSTART
+        // named the 3rd for a dinner on the 2nd and read as a defect rather
+        // than as a correct conversion. Asserting the whole string still
+        // catches that; it just no longer assumes a season.
+        //
+        // The conversion itself is pinned elsewhere (`v2-93`, and `v2-62` for
+        // the rendering half). What this line is for is that the REQUEST
+        // carries the MOVED start at all.
+        expect(ics).toContain(`DTSTART:${toIcsUtcString(eventTimeToUtc(MOVED_DATE, EVENT_TIME))}`);
         expect(sequenceOf(ics!)).toBeGreaterThan(originalSequence);
       }
     });
@@ -190,7 +224,7 @@ describe('Invite update and cancellation (e2e)', () => {
       );
 
       await inTenant(() =>
-        events.update(event.id, { eventDate: '2026-12-02' } as Parameters<EventsService['update']>[1]),
+        events.update(event.id, { eventDate: MOVED_DATE } as Parameters<EventsService['update']>[1]),
       );
       const rows = await waitFor(() => queuedFor('member@example.test', 'event_changed'), 1);
       const sent = sequenceOf(icsOf(rows[0])!);
@@ -287,7 +321,7 @@ describe('Invite update and cancellation (e2e)', () => {
       );
 
       await inTenant(() =>
-        events.update(event.id, { eventDate: '2026-12-02' } as Parameters<EventsService['update']>[1]),
+        events.update(event.id, { eventDate: MOVED_DATE } as Parameters<EventsService['update']>[1]),
       );
 
       const rows = await waitFor(() => queuedFor('silent@example.test', 'event_changed'), 1);
@@ -329,7 +363,7 @@ describe('Invite update and cancellation (e2e)', () => {
       );
 
       await inTenant(() =>
-        events.update(event.id, { eventDate: '2026-12-02' } as Parameters<EventsService['update']>[1]),
+        events.update(event.id, { eventDate: MOVED_DATE } as Parameters<EventsService['update']>[1]),
       );
 
       const rows = await waitFor(() => queuedFor('guest@example.test', 'event_changed'), 1);
