@@ -7979,6 +7979,76 @@ change.
 
 ---
 
+### v2-101 — Half the tables record when a row began, or when it changed, never both
+
+**Status:** In Progress. Built on `v2-100`.
+**Decided:** by Rob, 2026-12-10, after asking whether `audit_log` was the right
+instrument: "anything created or edited by a user should be recorded, anything
+automatically created, we don't need... I think we need to have them on the
+tables themselves."
+
+**`audit_log` answers a different question and cannot answer this one.** It
+records who did what, from which IP, and survives the row -- genuinely useful,
+and 40 call sites use it. But it is indexed on `action`, `created_at`,
+`user_id` and `tenant_id` and **not** on `entity_type`/`entity_id`, so "what
+happened to this row" is a scan. It is opt-in, so its coverage is whatever each
+feature remembered to log. And it cannot serve the case that broke in
+`v2-100`: the calendar feed needs the row's last-changed time *in the same
+query that loads the row*. The two are complementary, not alternatives.
+
+**Of 50 models: 38 carried `created_at`, 16 carried `updated_at`, 8
+`created_by`, 3 `updated_by`.** No convention -- it grew per table.
+
+**Twenty-one tables were short one half of the pair.** Sixteen recorded the
+beginning and never the change (`tenants` the worst, since a community's
+branding, domain and config change constantly); five recorded the change and
+never the beginning.
+
+**What is deliberately excluded**, and why the exclusion is a decision rather
+than an omission: fifteen automatic tables no person touches, and five join or
+append-only tables where a row is inserted and deleted but never edited. On
+both, `updated_at` would always equal `created_at`, and a column that only
+repeats another is not a record -- it is a second thing to keep consistent.
+`notifications` was Rob's own example.
+
+**`created_by`/`updated_by` were NOT added broadly.** `content_flags` already
+shows the better pattern: it names `reported_by` and `reviewed_by`, which say
+what the person did rather than that someone touched the row. A generic
+`updated_by` across sixteen tables carries an id and no meaning, and `audit_log`
+answers "who" with more context than a column can.
+
+#### The backfill is the point
+
+A new `updated_at` left at its DEFAULT reads `CURRENT_TIMESTAMP` -- the moment
+of the deploy -- so every row in the database would claim it was edited the day
+this shipped. Rob: "If you have a create but no update, default to update to
+the create." That is the only honest value, and the rule runs backwards for the
+five tables gaining `created_at`.
+
+**Hand-tested against production data, not an empty harness.** The production
+dump was restored into a scratch database, the migration applied to it, and
+every row checked rather than sampled: `tenants` 9/9, `invites` 90/90,
+`achievements` 453/453, `event_comments` 27/27, `app_config` 189/189 with
+`created_at = updated_at`. The values span June to December rather than
+clustering at the deploy minute, which is what proves the backfill ran instead
+of the default firing.
+
+#### Definition of done
+
+- The pair on all 21 tables, each matching its own existing precision --
+  `DateTime(6)` for `api_tokens` and `avatar`, `DateTime(0)` elsewhere.
+- Backfilled from the column that already exists, in the same migration.
+- `@updatedAt` maintains them from here, client-side and in UTC. **No
+  `ON UPDATE CURRENT_TIMESTAMP`**, for the reason `v2-100` removed the two that
+  existed: MySQL evaluates it against its session zone, Eastern on this server,
+  while the application reads these columns as UTC.
+- **A spec that holds the rule rather than a document holding it**: every table
+  with one half must have the other, unless it is named in the automatic or
+  append-only list. A table added later then has to choose, and either way
+  somebody decided.
+
+---
+
 ### v2-95 — Every boot stats the whole uploads tree twice to find nothing
 
 **Status:** Complete. Live on production 2026-12-10 as `324379a`, promoted

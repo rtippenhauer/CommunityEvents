@@ -77,6 +77,58 @@ describe('updated_at moves on update (v2-100)', () => {
     expect(missing).toEqual([]);
   });
 
+  /**
+   * Tables a person never touches. A row here is written by the system and
+   * never edited, so `updated_at` would always equal `created_at` -- a column
+   * that only ever repeats another one is not a record, it is a second thing
+   * to keep consistent.
+   *
+   * Split in two because the reasons differ, and a future reader deciding
+   * where a new table belongs needs the reason rather than the list.
+   */
+  const AUTOMATIC = [
+    'notifications', 'login_sessions', 'oauth_accounts', 'oauth_handoffs',
+    'push_subscriptions', 'email_queue', 'email_suppressions', 'email_log_views',
+    'inbound_emails', 'member_achievements', 'member_points', 'audit_log',
+    'facebook_accounts', 'facebook_event_attendees', 'facebook_deletion_requests',
+  ];
+
+  /** A person causes these, but the row is inserted and deleted, never edited. */
+  const JOIN_OR_APPEND_ONLY = [
+    'user_city_preferences', 'release_feedback', 'feedback_upvotes',
+    'event_facebook_links', 'demo_feedback',
+  ];
+
+  it('pairs created_at with updated_at on every table a person edits', () => {
+    // Rob's rule, 2026-12-10: "anything created or edited by a user should be
+    // recorded, anything automatically created, we don't need." Encoded here
+    // rather than written down, so a table added later has to make the choice
+    // deliberately -- it either gains the pair or gets named in a list above,
+    // and either way somebody decided.
+    const schema = readFileSync(join(__dirname, '..', 'prisma', 'schema.prisma'), 'utf-8');
+    const exempt = new Set([...AUTOMATIC, ...JOIN_OR_APPEND_ONLY]);
+    const unpaired: string[] = [];
+    let model = '';
+    let hasCreated = false;
+    let hasUpdated = false;
+    const finish = () => {
+      if (model && !exempt.has(model) && hasCreated !== hasUpdated) unpaired.push(model);
+    };
+    for (const line of schema.split('\n')) {
+      const m = /^model (\w+) \{/.exec(line);
+      if (m) {
+        finish();
+        model = m[1];
+        hasCreated = false;
+        hasUpdated = false;
+      }
+      if (line.includes('@map("created_at")')) hasCreated = true;
+      if (line.includes('@map("updated_at")')) hasUpdated = true;
+    }
+    finish();
+    expect(unpaired).toEqual([]);
+  });
+
   it('moves updated_at when a row actually changes', async () => {
     // One model exercised end to end against the database, because the
     // attribute being declared and the value being written are different
