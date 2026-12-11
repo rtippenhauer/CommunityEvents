@@ -8219,6 +8219,34 @@ It also shaped the test written for `v2-94`: the facebook-sync spec's
 inside the test proving `v2-93` fixed. The workaround was an event at 00:30,
 locked out at any hour the suite could run. A workaround, not a fix.
 
+#### How a cutoff test is built, which needs no clock
+
+**Decided by Rob, 2026-12-10.** Position the event relative to `new Date()` and
+assert either side of the real boundary, rather than freezing time:
+
+- start at `now + 150min + delta` -- the cutoff has not arrived, RSVP allowed
+- start at `now + 150min - delta` -- the cutoff has passed, RSVP refused
+
+Both events are in the **future**: the cutoff is 150 minutes *before* the
+start, so the boundary is crossed by moving the start toward now, not by
+putting the event in the past.
+
+**`delta` must exceed how long the run takes**, or the event drifts across the
+boundary mid-run and the test fails for the reason it was meant to catch. Rob:
+"if a test takes 5 min to run, 10 min is a good delta, if it starts taking 30
+min to run, we might have to use 45 min." **The full e2e suite measured 838s --
+about 14 minutes -- on 2026-12-10, so the delta today is 30 minutes, not 10.**
+Compute the start inside the test rather than in a shared `beforeAll`, and the
+only window that matters is that one test's duration.
+
+This is the same principle as `v2-99`'s boundary test and the fix applied to
+`event-invite-update-cancel.e2e-spec.ts`: move the event, not the clock. It
+means the RSVP-cutoff half of this item needs no clock seam at all.
+
+**What still does** is the `v2-93` class of bug -- "it is 9pm Eastern, so which
+day is it" -- where there is no event to move, only a wall-clock reading. That
+is what this item is for.
+
 #### Definition of done
 
 - A clock the suites can set, usable from both the unit and e2e configs.
@@ -8329,14 +8357,24 @@ nothing -- which is exactly right once the zone is the community's rather than
 the viewer's. No form change, no conversion on input. The work is the stored
 zone, the stored instant and the 12 hardcoded sites.
 
-A community spanning zones is deliberately out of scope: `feature_cities` makes
-it possible, and a zone per city is the natural extension if a community ever
-needs it. Tenant-level first, because every tenant today is one zone and a
-nullable city override can be added later without moving the tenant column.
+**A zone per city is expected, not hypothetical** (Rob, 2026-12-10): "we might
+have to do it based on City if we head down cities because I could see a
+community spanning multiple states." So the tenant column is the default, not
+the answer -- build it as `tenant.timezone` with a **nullable `city.timezone`
+overriding it**, and resolve through one helper from the start. Shipping the
+tenant column alone and adding the override later would mean revisiting every
+one of the 12 hardcoded sites a second time; resolving through a helper now
+costs nothing and makes the city column a migration rather than a rewrite.
+
+Whether the city column lands in this item or the next is a scheduling call.
+The helper is not: a caller that reads `tenant.timezone` directly is the thing
+that has to be found again later.
 
 #### Definition of done
 
-- A timezone on the tenant. Not on the city: deferred, per above.
+- A timezone on the tenant, read through a single resolver -- never
+  `tenant.timezone` at a call site -- so a nullable per-city override drops in
+  without touching the callers.
 - **A database backup taken immediately before the rollout** (Rob,
   2026-12-10: "we will need to do a backup before we roll out anything that
   migrates dates"). The Unraid `dbbackup` container takes per-database dumps

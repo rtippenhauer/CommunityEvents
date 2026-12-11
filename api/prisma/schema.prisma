@@ -783,6 +783,20 @@ model email_queue {
   category       String?               @db.VarChar(50)
   htmlBody       String?               @map("html_body") @db.LongText
   textBody       String?               @map("text_body") @db.Text
+  /// Files to send with the message, as `[{ content, name, contentType }]`.
+  ///
+  /// Added by `v2-50`. Before it, `queue()` accepted `attachments` on its DTO
+  /// and silently dropped them, because there was nowhere to put them -- only
+  /// the immediate path reached a provider with them attached. That made
+  /// attaching a calendar invite to any queued message a no-op whose queue row
+  /// still looked correct, and it also meant `sendNow`'s fallback to the queue
+  /// turned an invite email into the same email without its invite.
+  ///
+  /// `content` is the decoded text, not base64: the providers encode it
+  /// themselves and storing it pre-encoded would hide an `.ics` from the admin
+  /// log and from anyone debugging a bad invite. Only ever a few KB of
+  /// calendar text today.
+  attachments    Json?
   priority       Int                   @default(5) @db.TinyInt
   status         email_queue_status    @default(pending)
   provider       email_queue_provider?
@@ -990,6 +1004,58 @@ model event_guest_links {
   @@index([tenantId], map: "idx_event_guest_links_tenant")
 }
 
+/// Who was actually sent a `METHOD:REQUEST` for an event, and at what SEQUENCE
+/// (`v2-50`).
+///
+/// **The record exists because nothing else can answer the question.** Moving or
+/// cancelling a published dinner has to reach everyone holding a calendar entry
+/// an invite created, and that set is not derivable from anything stored:
+///
+/// - Auto-invite opt-in changes. Recomputing from `users.calendarAutoInvite` at
+///   change time misses whoever turned it off and mails whoever turned it on.
+/// - The publish sweep skips members who had already RSVP'd, and RSVP rows
+///   change afterwards.
+/// - **A targeted member may never have been sent anything.** `sendNow` is gated
+///   by `sendingIsBlocked` -- demo communities and suppressed addresses -- so
+///   being in the target set is not the same as holding an entry.
+///
+/// And `email_queue` is no help: `sendNow` writes a row only when the send
+/// *fails*, so a delivered invite leaves no trace there at all.
+///
+/// Keyed on **email**, not `userId`, with the user id kept alongside for joins.
+/// The address is the ATTENDEE identity inside the `.ics`, so it is what a
+/// client matches an update against; `userId` is nullable so that guest-link
+/// invites, which receive no REQUEST today, can be recorded here unchanged if
+/// they ever do.
+model event_calendar_invites {
+  id           Int      @id @default(autoincrement()) @db.UnsignedInt
+  eventId      Int      @map("event_id") @db.UnsignedInt
+  /// NULL for a recipient who is not a member row -- see the note above.
+  userId       Int?     @map("user_id") @db.UnsignedInt
+  /// Lower-cased, as the ATTENDEE line was written.
+  email        String   @db.VarChar(255)
+  /// The SEQUENCE of the last REQUEST or CANCEL sent to this address for this
+  /// event. A later send must be strictly higher or the client ignores it, and
+  /// comparing against the stored value is what makes that checkable in a test
+  /// rather than assumed from the clock.
+  lastSequence Int      @default(0) @map("last_sequence")
+  /// When the first REQUEST went out. Not updated by later sends -- "when did
+  /// this entry appear in their calendar" is the useful question.
+  sentAt       DateTime @default(now()) @map("sent_at") @db.DateTime(0)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+  event        events   @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_event_invite_event")
+  /// Cascade, not SetNull: a deleted member must not leave their address
+  /// behind here. A guest row carries no user id and is unaffected.
+  user         users?   @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_event_invite_user")
+  tenantId     Int      @default(0) @map("tenant_id") @db.UnsignedInt
+  tenant       tenants  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_event_calendar_invites_tenant")
+
+  /// One row per address per event. The upsert on re-send keys on this.
+  @@unique([tenantId, eventId, email], map: "uq_event_invite_recipient")
+  @@index([eventId], map: "idx_event_invite_event")
+  @@index([tenantId], map: "idx_event_calendar_invites_tenant")
+}
+
 model event_rsvps {
   id                 Int                 @id @default(autoincrement()) @db.UnsignedInt
   eventId            Int                 @map("event_id") @db.UnsignedInt
@@ -1061,6 +1127,7 @@ model events {
   achievements              achievements[]
   event_comments            event_comments[]
   event_guest_links         event_guest_links[]
+  calendarInvites           event_calendar_invites[]
   rsvps                     event_rsvps[]
   city                      cities?                    @relation(fields: [cityId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_event_city")
   createdByUser             users                      @relation("events_created_byTousers", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_event_created_by")
@@ -1763,6 +1830,7 @@ model tenants {
   event_comment_replies    event_comment_replies[]
   event_comments           event_comments[]
   event_guest_links        event_guest_links[]
+  event_calendar_invites   event_calendar_invites[]
   event_rsvps              event_rsvps[]
   events                   events[]
   feedback                 feedback[]
@@ -1876,6 +1944,7 @@ model users {
   event_comment_replies                                        event_comment_replies[]
   event_comments                                               event_comments[]
   event_guest_links                                            event_guest_links[]
+  event_calendar_invites                                       event_calendar_invites[]
   event_rsvps                                                  event_rsvps[]
   events_events_created_byTousers                              events[]                  @relation("events_created_byTousers")
   events_events_reservation_assignee_idTousers                 events[]                  @relation("events_reservation_assignee_idTousers")
