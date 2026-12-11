@@ -100,10 +100,17 @@ fi
 # Both stage and production crash-looped on this after a routine rebuild, from
 # a commit that changed nothing but an import script.
 #
-# Fixing it here rather than by pinning the uid is deliberate: a pinned uid
-# would still disagree with files already on disk, and would have to be kept in
-# step with every host that has ever run this image. Re-asserting ownership at
-# boot is correct whatever the uid happens to be today.
+# Pinning the uid was considered and rejected when this was first written, on
+# the grounds that a pinned uid would still disagree with files already on disk
+# and would have to be kept in step with every host that had run the image. The
+# second half was wrong: there are two deployments, stage and production, and
+# the marker below converts each of them once, unattended. The uid is pinned
+# now (Dockerfile), and the build fails rather than the container, which is the
+# whole point -- a uid that moves is caught in front of us at build time
+# instead of at 3 AM as a crash loop.
+#
+# This block stays anyway, because pinning alone does not help a tree already
+# written by the old uid. It is what carries 102 to 10001.
 #
 # Gated on a marker naming the uid it was last done for, so the steady state
 # is one `cat` rather than a walk.
