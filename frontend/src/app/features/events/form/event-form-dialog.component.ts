@@ -331,6 +331,9 @@ export class EventFormDialogComponent implements OnInit {
       // Auto-fill title if blank or still matches the generated pattern. Accept
       // both the current configured "{term} at " prefix and the legacy
       // "Bear Dinner at " so existing DinnerBears events editing still updates.
+      // The same two prefixes decide which titles a location rename rewrites:
+      // `generatedTitlePrefixes` in api's event-location-snapshot.util.ts.
+      // Change one list and the other has to follow.
       const dinnerTerm = this.brand.dinnerSingular();
       const currentTitle = this.form.controls.title.value;
       const generatedPrefixes = [`${dinnerTerm} at `, 'Bear Dinner at '];
