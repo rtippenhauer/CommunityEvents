@@ -69,6 +69,7 @@ model achievements {
   title              String?                     @db.VarChar(100)
   isSecret           Boolean                     @default(false) @map("is_secret")
   createdAt          DateTime                    @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt          DateTime                    @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   events             events?                     @relation(fields: [eventId], references: [id], onUpdate: NoAction, map: "fk_achievements_event")
   memberAchievements member_achievements[]
   tenantId           Int                         @default(0) @map("tenant_id") @db.UnsignedInt
@@ -99,6 +100,7 @@ model announcement_comments {
   body           String        @db.Text
   editedAt       DateTime?     @map("edited_at") @db.DateTime(0)
   createdAt      DateTime      @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deletedAt      DateTime?     @map("deleted_at") @db.DateTime(0)
   announcement   announcements @relation(fields: [announcementId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_ann_comment_ann")
   user           users         @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_ann_comment_user")
@@ -119,7 +121,7 @@ model announcements {
   publishedAt                                          DateTime?               @map("published_at") @db.DateTime(0)
   createdBy                                            Int                     @map("created_by") @db.UnsignedInt
   createdAt                                            DateTime                @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt                                            DateTime                @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt                                            DateTime                @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   comments                                             announcement_comments[]
   author                                               users                   @relation("announcements_created_byTousers", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_ann_author")
   city                                                 cities?                 @relation(fields: [cityId], references: [id], onUpdate: NoAction, map: "fk_ann_city")
@@ -142,7 +144,8 @@ model app_config {
   configValue String   @map("config_value") @db.Text
   description String?  @db.VarChar(500)
   updatedBy   Int?     @map("updated_by") @db.UnsignedInt
-  updatedAt   DateTime @default(now()) @map("updated_at") @db.DateTime(0)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   tenantId    Int      @default(0) @map("tenant_id") @db.UnsignedInt
   tenant      tenants  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_app_config_tenant")
 
@@ -178,7 +181,8 @@ model tenant_secrets {
   /// here is somebody else's API key whose length we do not get to choose.
   secretValue String   @map("secret_value") @db.Text
   updatedBy   Int?     @map("updated_by") @db.UnsignedInt
-  updatedAt   DateTime @default(now()) @map("updated_at") @db.DateTime(0)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   tenantId    Int      @default(0) @map("tenant_id") @db.UnsignedInt
   tenant      tenants  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_tenant_secrets_tenant")
 
@@ -220,6 +224,7 @@ model api_tokens {
   /// is provenance for a screen.
   createdBy   Int?      @map("created_by") @db.UnsignedInt
   createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(6)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(6)
   tenantId    Int       @default(0) @map("tenant_id") @db.UnsignedInt
   tenant      tenants   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_api_tokens_tenant")
   /// Cascade: a deleted account's tokens must not outlive it. Integration
@@ -288,7 +293,7 @@ model facebook_accounts {
   linkedBy       Int?                       @map("linked_by") @db.UnsignedInt
   lastSeenAt     DateTime?                  @map("last_seen_at") @db.DateTime(0)
   createdAt      DateTime                   @default(now()) @map("created_at") @db.DateTime(6)
-  updatedAt      DateTime                   @default(now()) @map("updated_at") @db.DateTime(6)
+  updatedAt      DateTime                   @default(now()) @updatedAt @map("updated_at") @db.DateTime(6)
   tenantId       Int                        @default(0) @map("tenant_id") @db.UnsignedInt
   /// SET NULL, not CASCADE: the Facebook person outlives the member. Deleting
   /// the member unlinks them (rule 13) and leaves the row to be seen again as
@@ -319,7 +324,7 @@ model facebook_event_attendees {
   /// no-show. A boolean would make an unreviewed dinner read as a room full of
   /// no-shows.
   attended          Boolean?
-  updatedAt         DateTime          @default(now()) @map("updated_at") @db.DateTime(6)
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.DateTime(6)
   tenantId          Int               @default(0) @map("tenant_id") @db.UnsignedInt
   event             events            @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_fb_attendee_event")
   account           facebook_accounts @relation(fields: [facebookAccountId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_fb_attendee_account")
@@ -377,6 +382,7 @@ model avatar {
   label     String   @db.VarChar(100)
   sortOrder Int      @default(0) @map("sort_order")
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(6)
   tenantId  Int      @default(0) @map("tenant_id") @db.UnsignedInt
   tenant    tenants  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_avatar_tenant")
 
@@ -429,6 +435,7 @@ model cities {
   /// choice anybody made.
   isDefault           Boolean?                @map("is_default")
   createdAt           DateTime                @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt           DateTime                @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   announcements       announcements[]
   events              events[]
   invites             invites[]
@@ -485,6 +492,7 @@ model content_flags {
   reviewedBy  Int?                       @map("reviewed_by") @db.UnsignedInt
   reviewedAt  DateTime?                  @map("reviewed_at") @db.DateTime(0)
   createdAt   DateTime                   @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt   DateTime                   @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   reporter    users                      @relation("content_flags_reported_byTousers", fields: [reportedBy], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_flag_reporter")
   reviewer    users?                     @relation("content_flags_reviewed_byTousers", fields: [reviewedBy], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_flag_reviewer")
   tenantId    Int                        @default(0) @map("tenant_id") @db.UnsignedInt
@@ -506,6 +514,7 @@ model content_reports {
   reviewedBy  Int?                         @map("reviewed_by") @db.UnsignedInt
   reviewedAt  DateTime?                    @map("reviewed_at") @db.DateTime(0)
   createdAt   DateTime                     @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt   DateTime                     @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   reporter    users                        @relation("content_reports_reporter_idTousers", fields: [reporterId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "FK_report_reporter")
   reviewer    users?                       @relation("content_reports_reviewed_byTousers", fields: [reviewedBy], references: [id], onUpdate: NoAction, map: "FK_report_reviewer")
   tenantId    Int                          @default(0) @map("tenant_id") @db.UnsignedInt
@@ -523,6 +532,7 @@ model custom_icons {
   imagePath String   @map("image_path") @db.VarChar(500)
   createdBy Int?     @map("created_by") @db.UnsignedInt
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   users     users?   @relation(fields: [createdBy], references: [id], onUpdate: NoAction, map: "fk_custom_icons_created_by")
   tenantId  Int      @default(0) @map("tenant_id") @db.UnsignedInt
   tenant    tenants  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_custom_icons_tenant")
@@ -580,6 +590,7 @@ model demo_requests {
   /// against the caps quickly.
   expiresAt       DateTime  @map("expires_at") @db.DateTime(0)
   createdAt       DateTime  @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   createdTenant   tenants?  @relation(fields: [createdTenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_demo_request_tenant")
 
   @@index([expiresAt], map: "idx_demo_request_expires")
@@ -618,78 +629,79 @@ model email_log_views {
 }
 
 model email_provider_config {
-  id                        Int       @id @default(autoincrement()) @db.UnsignedInt
-  brevoEnabled              Boolean   @default(true) @map("brevo_enabled")
-  resendOverflowEnabled     Boolean   @default(false) @map("resend_overflow_enabled")
-  brevoDailyLimit           Int       @default(300) @map("brevo_daily_limit")
-  resendDailyLimit          Int       @default(1000) @map("resend_daily_limit")
-  brevoSentToday            Int       @default(0) @map("brevo_sent_today")
-  resendSentToday           Int       @default(0) @map("resend_sent_today")
-  brevoApiKey               String?   @map("brevo_api_key") @db.VarChar(500)
-  brevoFromEmail            String?   @map("brevo_from_email") @db.VarChar(255)
-  brevoFromName             String?   @map("brevo_from_name") @db.VarChar(200)
-  resendApiKey              String?   @map("resend_api_key") @db.VarChar(500)
-  resendFromEmail           String?   @map("resend_from_email") @db.VarChar(255)
-  resendFromName            String?   @map("resend_from_name") @db.VarChar(200)
-  tmplInvite                Int?      @map("tmpl_invite") @db.UnsignedInt
-  tmplSecurityAlert         Int?      @map("tmpl_security_alert") @db.UnsignedInt
-  tmplEventPublished        Int?      @map("tmpl_event_published") @db.UnsignedInt
-  tmplRsvpConfirmation      Int?      @map("tmpl_rsvp_confirmation") @db.UnsignedInt
-  tmplEventReminder         Int?      @map("tmpl_event_reminder") @db.UnsignedInt
-  tmplAccountDeletion       Int?      @map("tmpl_account_deletion") @db.UnsignedInt
-  tmplReengagement60        Int?      @map("tmpl_reengagement_60") @db.UnsignedInt
-  tmplReengagement90        Int?      @map("tmpl_reengagement_90") @db.UnsignedInt
-  tmplGuestRsvpConfirmation Int?      @map("tmpl_guest_rsvp_confirmation") @db.UnsignedInt
-  tmplEmailVerification     Int?      @map("tmpl_email_verification") @db.UnsignedInt
-  tmplPasswordReset         Int?      @map("tmpl_password_reset") @db.UnsignedInt
-  tmplProviderDisconnected  Int?      @map("tmpl_provider_disconnected") @db.UnsignedInt
-  tmplAccountDeleted        Int?      @map("tmpl_account_deleted") @db.UnsignedInt
+  id                        Int                                  @id @default(autoincrement()) @db.UnsignedInt
+  brevoEnabled              Boolean                              @default(true) @map("brevo_enabled")
+  resendOverflowEnabled     Boolean                              @default(false) @map("resend_overflow_enabled")
+  brevoDailyLimit           Int                                  @default(300) @map("brevo_daily_limit")
+  resendDailyLimit          Int                                  @default(1000) @map("resend_daily_limit")
+  brevoSentToday            Int                                  @default(0) @map("brevo_sent_today")
+  resendSentToday           Int                                  @default(0) @map("resend_sent_today")
+  brevoApiKey               String?                              @map("brevo_api_key") @db.VarChar(500)
+  brevoFromEmail            String?                              @map("brevo_from_email") @db.VarChar(255)
+  brevoFromName             String?                              @map("brevo_from_name") @db.VarChar(200)
+  resendApiKey              String?                              @map("resend_api_key") @db.VarChar(500)
+  resendFromEmail           String?                              @map("resend_from_email") @db.VarChar(255)
+  resendFromName            String?                              @map("resend_from_name") @db.VarChar(200)
+  tmplInvite                Int?                                 @map("tmpl_invite") @db.UnsignedInt
+  tmplSecurityAlert         Int?                                 @map("tmpl_security_alert") @db.UnsignedInt
+  tmplEventPublished        Int?                                 @map("tmpl_event_published") @db.UnsignedInt
+  tmplRsvpConfirmation      Int?                                 @map("tmpl_rsvp_confirmation") @db.UnsignedInt
+  tmplEventReminder         Int?                                 @map("tmpl_event_reminder") @db.UnsignedInt
+  tmplAccountDeletion       Int?                                 @map("tmpl_account_deletion") @db.UnsignedInt
+  tmplReengagement60        Int?                                 @map("tmpl_reengagement_60") @db.UnsignedInt
+  tmplReengagement90        Int?                                 @map("tmpl_reengagement_90") @db.UnsignedInt
+  tmplGuestRsvpConfirmation Int?                                 @map("tmpl_guest_rsvp_confirmation") @db.UnsignedInt
+  tmplEmailVerification     Int?                                 @map("tmpl_email_verification") @db.UnsignedInt
+  tmplPasswordReset         Int?                                 @map("tmpl_password_reset") @db.UnsignedInt
+  tmplProviderDisconnected  Int?                                 @map("tmpl_provider_disconnected") @db.UnsignedInt
+  tmplAccountDeleted        Int?                                 @map("tmpl_account_deleted") @db.UnsignedInt
   /// When the daily counters beside it were last zeroed -- an instant, not a
   /// calendar day. It was a DATE column, which forced the rollover test to be a
   /// UTC day comparison and so drew the deployment's sending day in a zone the
   /// provider does not use. See `quota-day.ts`: the boundary is now
   /// `EMAIL_QUOTA_TIMEZONE`'s midnight, which the database can compare directly
   /// against this.
-  lastResetDate             DateTime  @map("last_reset_date") @db.DateTime(3)
-  updatedAt                 DateTime  @default(now()) @map("updated_at") @db.DateTime(0)
+  lastResetDate             DateTime                             @map("last_reset_date") @db.DateTime(3)
+  createdAt                 DateTime                             @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt                 DateTime                             @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   /// Authenticates Brevo's deliverability callbacks for THIS community's Brevo
   /// account. Encrypted like the keys beside it, so it cannot be looked up by
   /// value -- the tenant is resolved from the Host header first and the token
   /// compared after decryption.
-  webhookSecret             String?   @map("webhook_secret") @db.VarChar(500)
+  webhookSecret             String?                              @map("webhook_secret") @db.VarChar(500)
   /// The token this one replaced, accepted for a grace window after a rotation
   /// so callbacks already in flight are not rejected. Same idea as
   /// SECRET_ENCRYPTION_KEYS_RETIRED: the old value still verifies while the new
   /// one takes over. Cleared once the window passes.
-  webhookSecretPrevious     String?   @map("webhook_secret_previous") @db.VarChar(500)
+  webhookSecretPrevious     String?                              @map("webhook_secret_previous") @db.VarChar(500)
   /// When the current token was minted. Rotation is scheduled off this, and it
   /// is what the grace window for `webhookSecretPrevious` is measured from.
-  webhookRotatedAt          DateTime? @map("webhook_rotated_at") @db.DateTime(0)
+  webhookRotatedAt          DateTime?                            @map("webhook_rotated_at") @db.DateTime(0)
   /// Why the last registration or rotation attempt failed, or NULL if it did
   /// not. Kept so the admin screen can say what went wrong rather than showing
   /// an unregistered webhook with no explanation -- a revoked API key and a
   /// Brevo outage need different responses from the operator.
-  webhookError              String?   @map("webhook_error") @db.VarChar(500)
+  webhookError              String?                              @map("webhook_error") @db.VarChar(500)
   /// When this community's Brevo key was last replaced. Not an expiry -- Brevo
   /// keys do not expire unless one is chosen at creation, and choosing one for
   /// a key nothing can auto-rotate schedules an outage. It is here so the screen
   /// can show the key's age rather than assert a policy.
-  brevoApiKeySetAt          DateTime? @map("brevo_api_key_set_at") @db.DateTime(0)
+  brevoApiKeySetAt          DateTime?                            @map("brevo_api_key_set_at") @db.DateTime(0)
   /// The same for the overflow provider's key, so the screen can say the same
   /// thing about both. Without it the two credential panels said different
   /// things about identical facts, which reads as one of them knowing less.
-  resendApiKeySetAt         DateTime? @map("resend_api_key_set_at") @db.DateTime(0)
+  resendApiKeySetAt         DateTime?                            @map("resend_api_key_set_at") @db.DateTime(0)
   /// The last message this community actually got out of a provider. Brevo
   /// deactivates an API key after 90 days of inactivity, so a community that
   /// has gone quiet is heading for a broken key with nothing in this codebase
   /// changing -- which is a warning worth showing before it happens.
-  lastSuccessfulSendAt      DateTime? @map("last_successful_send_at") @db.DateTime(0)
+  lastSuccessfulSendAt      DateTime?                            @map("last_successful_send_at") @db.DateTime(0)
   /// Brevo's id for the webhook this deployment registered, so re-registering
   /// updates it rather than adding a duplicate (an account is capped at 40).
   /// Stored as a string although Brevo returns a number: a BIGINT column comes
   /// back from Prisma as a JS BigInt, which `JSON.stringify` throws on, and
   /// nothing here does arithmetic on it.
-  webhookId                 String?   @map("webhook_id") @db.VarChar(64)
+  webhookId                 String?                              @map("webhook_id") @db.VarChar(64)
   /// How far this community's mail-chain self-test has got (v2-48).
   ///
   /// **Here rather than in a model of its own** because this table is already
@@ -717,41 +729,41 @@ model email_provider_config {
   /// this is the only thing it is for. Unique so the reply's lookup cannot
   /// match two communities; nullable, and MySQL permits any number of NULLs in
   /// a unique index, which is the same pattern as `root_marker`.
-  selftestNonce             String?   @unique(map: "uq_email_provider_config_selftest_nonce") @map("selftest_nonce") @db.VarChar(64)
+  selftestNonce             String?                              @unique(map: "uq_email_provider_config_selftest_nonce") @map("selftest_nonce") @db.VarChar(64)
   /// Where the invite went. Always the acting admin's own address, taken from
   /// the session -- the endpoint has no field to aim it anywhere else. Kept so
   /// the screen can say which mailbox to go and look in.
-  selftestEmail             String?   @map("selftest_email") @db.VarChar(255)
+  selftestEmail             String?                              @map("selftest_email") @db.VarChar(255)
   /// Brevo's id for the invite, which is what a `delivered` callback is matched
   /// on. Exact correlation rather than a guess from the address and subject: an
   /// admin's own mailbox receives this deployment's other mail too.
-  selftestMessageId         String?   @map("selftest_message_id") @db.VarChar(255)
+  selftestMessageId         String?                              @map("selftest_message_id") @db.VarChar(255)
   /// Which provider carried the invite. The state is provider-independent
   /// otherwise, and this is what lets Resend be dropped in later without
   /// changing the meaning of a stored `passed`.
-  selftestProvider          String?   @map("selftest_provider") @db.VarChar(20)
-  selftestSentAt            DateTime? @map("selftest_sent_at") @db.DateTime(0)
-  selftestDeliveredAt       DateTime? @map("selftest_delivered_at") @db.DateTime(0)
-  selftestPassedAt          DateTime? @map("selftest_passed_at") @db.DateTime(0)
+  selftestProvider          String?                              @map("selftest_provider") @db.VarChar(20)
+  selftestSentAt            DateTime?                            @map("selftest_sent_at") @db.DateTime(0)
+  selftestDeliveredAt       DateTime?                            @map("selftest_delivered_at") @db.DateTime(0)
+  selftestPassedAt          DateTime?                            @map("selftest_passed_at") @db.DateTime(0)
   /// When the most recent reply arrived, which is NOT `selftest_passed_at`: the
   /// test stays replyable after it passes, so an operator can Accept and then
   /// Decline to get the entry off their calendar. The first reply sets both;
   /// every later one moves only this.
-  selftestLastReplyAt       DateTime? @map("selftest_last_reply_at") @db.DateTime(0)
+  selftestLastReplyAt       DateTime?                            @map("selftest_last_reply_at") @db.DateTime(0)
   /// What the latest reply said, as plain text rather than the RSVP enum --
   /// same reasoning as `inbound_emails.rsvp_status`. No `event_rsvps` row is
   /// ever written for a self-test, so this is the only record that the operator
   /// pressed Accept, and then Decline.
-  selftestLastReplyStatus   String?   @map("selftest_last_reply_status") @db.VarChar(20)
+  selftestLastReplyStatus   String?                              @map("selftest_last_reply_status") @db.VarChar(20)
   /// How many replies have arrived, so accept-then-decline is visible as two
   /// rather than inferred from a changed status.
-  selftestReplyCount        Int       @default(0) @map("selftest_reply_count") @db.UnsignedInt
+  selftestReplyCount        Int                                  @default(0) @map("selftest_reply_count") @db.UnsignedInt
   /// Why the last attempt failed, or NULL. A suppressed operator address lands
   /// here, which is the point: that misconfiguration otherwise leaves the test
   /// sitting in `sent` looking like a delivery fault.
-  selftestError             String?   @map("selftest_error") @db.VarChar(500)
-  tenantId                  Int       @default(0) @map("tenant_id") @db.UnsignedInt
-  tenant                    tenants   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_email_provider_config_tenant")
+  selftestError             String?                              @map("selftest_error") @db.VarChar(500)
+  tenantId                  Int                                  @default(0) @map("tenant_id") @db.UnsignedInt
+  tenant                    tenants                              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_email_provider_config_tenant")
 
   @@unique([tenantId], map: "uq_email_provider_config_tenant")
 }
@@ -918,6 +930,7 @@ model event_comment_replies {
   body      String         @db.Text
   editedAt  DateTime?      @map("edited_at") @db.DateTime(0)
   createdAt DateTime       @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt DateTime       @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deletedAt DateTime?      @map("deleted_at") @db.DateTime(0)
   comment   event_comments @relation(fields: [commentId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_ecr_comment")
   member    users          @relation(fields: [memberId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_ecr_member")
@@ -936,6 +949,7 @@ model event_comments {
   body      String                  @db.Text
   editedAt  DateTime?               @map("edited_at") @db.DateTime(0)
   createdAt DateTime                @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt DateTime                @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deletedAt DateTime?               @map("deleted_at") @db.DateTime(0)
   replies   event_comment_replies[]
   event     events                  @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_ec_event")
@@ -963,6 +977,7 @@ model event_guest_links {
   cancelledAt    DateTime?                       @map("cancelled_at") @db.DateTime(0)
   attended       Boolean?
   createdAt      DateTime                        @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt      DateTime                        @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   event          events                          @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_guestlink_event")
   memberRsvp     event_rsvps?                    @relation(fields: [memberRsvpId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_guestlink_rsvp")
   createdBy      users?                          @relation(fields: [createdById], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_guestlink_user")
@@ -995,7 +1010,7 @@ model event_rsvps {
   /// how many the comment gave no name for.
   facebookGuestCount Int                 @default(0) @map("facebook_guest_count") @db.UnsignedTinyInt
   createdAt          DateTime            @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt          DateTime            @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt          DateTime            @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   status             event_rsvps_status  @default(going)
   attended           Boolean?
   isWalkin           Boolean             @default(false) @map("is_walkin")
@@ -1041,7 +1056,7 @@ model events {
   reservationConfirmToken   String?                    @unique(map: "uq_events_reservation_token") @map("reservation_confirm_token") @db.VarChar(64)
   createdById               Int                        @map("created_by") @db.UnsignedInt
   createdAt                 DateTime                   @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt                 DateTime                   @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt                 DateTime                   @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   isSecret                  Boolean                    @default(false) @map("is_secret")
   achievements              achievements[]
   event_comments            event_comments[]
@@ -1104,7 +1119,7 @@ model feedback {
   seenAt           DateTime?          @map("seen_at") @db.DateTime(0)
   resolvedAt       DateTime?          @map("resolved_at") @db.DateTime(0)
   createdAt        DateTime           @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt        DateTime           @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt        DateTime           @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   user             users              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_feedback_user")
   notes            feedback_notes[]
   upvotes          feedback_upvotes[]
@@ -1126,6 +1141,7 @@ model feedback_notes {
   content     String   @db.Text
   isAdminOnly Boolean  @default(false) @map("is_admin_only")
   createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   author      users    @relation(fields: [authorId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_fnote_author")
   feedback    feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_fnote_feedback")
   tenantId    Int      @default(0) @map("tenant_id") @db.UnsignedInt
@@ -1168,6 +1184,7 @@ model invites {
   maxUses                          Int?                   @default(1) @map("max_uses")
   useCount                         Int                    @default(0) @map("use_count")
   createdAt                        DateTime               @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt                        DateTime               @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   inviteFlavor                     invites_invite_flavor? @map("invite_flavor")
   city                             cities?                @relation(fields: [cityId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_invite_city")
   creator                          users                  @relation("invites_created_byTousers", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_invite_creator")
@@ -1193,6 +1210,7 @@ model location_photos {
   sortOrder  Int       @default(0) @map("sort_order")
   uploadedBy Int       @map("uploaded_by") @db.UnsignedInt
   createdAt  DateTime  @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   location   locations @relation(fields: [locationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_photo_location")
   uploader   users     @relation(fields: [uploadedBy], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_photo_uploader")
   tenantId   Int       @default(0) @map("tenant_id") @db.UnsignedInt
@@ -1214,7 +1232,7 @@ model location_ratings {
   noise       Int       @db.UnsignedTinyInt
   comment     String?   @db.Text
   createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt   DateTime  @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   event       events    @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_rating_event")
   location    locations @relation(fields: [locationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_rating_location")
   member      users     @relation(fields: [memberId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_rating_member")
@@ -1242,7 +1260,7 @@ model locations {
   isResidence      Boolean                 @default(false) @map("is_residence")
   importedFrom     locations_imported_from @default(manual) @map("imported_from")
   createdAt        DateTime                @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt        DateTime                @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt        DateTime                @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   enrichedAt       DateTime?               @map("enriched_at") @db.DateTime(0)
   createdById      Int?                    @map("created_by") @db.UnsignedInt
   updatedById      Int?                    @map("updated_by") @db.UnsignedInt
@@ -1353,7 +1371,8 @@ model merch_config {
   id                     Int      @id @default(autoincrement()) @db.UnsignedInt
   storeUrl               String?  @map("store_url") @db.VarChar(500)
   foundingBearProductUrl String?  @map("founding_bear_product_url") @db.VarChar(500)
-  updatedAt              DateTime @default(now()) @map("updated_at") @db.DateTime(0)
+  createdAt              DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   tenantId               Int      @default(0) @map("tenant_id") @db.UnsignedInt
   tenant                 tenants  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_merch_config_tenant")
 
@@ -1376,7 +1395,8 @@ model notification_preferences {
   pushEventPublished    Boolean  @default(true) @map("push_event_published")
   pushEventReminder     Boolean  @default(true) @map("push_event_reminder")
   pushAnnouncement      Boolean  @default(true) @map("push_announcement")
-  updatedAt             DateTime @default(now()) @map("updated_at") @db.DateTime(0)
+  createdAt             DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   user                  users    @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_notif_pref_user")
   tenantId              Int      @default(0) @map("tenant_id") @db.UnsignedInt
   tenant                tenants  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_notification_preferences_tenant")
@@ -1498,7 +1518,7 @@ model releases {
   publishedAt                                DateTime?          @map("published_at") @db.DateTime(0)
   createdBy                                  Int                @map("created_by") @db.UnsignedInt
   createdAt                                  DateTime           @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt                                  DateTime           @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt                                  DateTime           @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   release_feedback                           release_feedback[]
   system_reports                             system_reports[]
   author                                     users              @relation("releases_created_byTousers", fields: [createdBy], references: [id], onUpdate: NoAction, map: "fk_release_author")
@@ -1635,7 +1655,7 @@ model system_reports {
   shippedInReleaseId Int?                   @map("shipped_in_release_id") @db.UnsignedInt
   shippedInRelease   releases?              @relation(fields: [shippedInReleaseId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_system_report_release")
   createdAt          DateTime               @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt          DateTime               @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt          DateTime               @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
 
   reporter users?   @relation(fields: [reportedByUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_system_bug_reporter")
   tenant   tenants? @relation(fields: [reportedByTenantId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_system_bug_tenant")
@@ -1730,6 +1750,7 @@ model tenants {
   facebookAppId            String?                    @map("facebook_app_id") @db.VarChar(255)
   facebookAppSecret        String?                    @map("facebook_app_secret") @db.Text
   createdAt                DateTime                   @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt                DateTime                   @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   achievements             achievements[]
   announcement_comments    announcement_comments[]
   announcements            announcements[]
@@ -1819,7 +1840,7 @@ model users {
   deletedAt                                                    DateTime?                 @map("deleted_at") @db.DateTime(0)
   hardDeleteAt                                                 DateTime?                 @map("hard_delete_at") @db.DateTime(0)
   createdAt                                                    DateTime                  @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt                                                    DateTime                  @default(now()) @map("updated_at") @db.DateTime(0)
+  updatedAt                                                    DateTime                  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   calendarToken                                                String?                   @unique(map: "calendar_token") @map("calendar_token") @db.VarChar(36)
   calendarRsvpOnly                                             Boolean                   @default(false) @map("calendar_rsvp_only")
   /// Send this member a calendar invite email for every new event they are
