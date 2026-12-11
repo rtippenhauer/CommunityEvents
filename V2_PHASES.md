@@ -8206,14 +8206,24 @@ nothing -- which is exactly right once the zone is the community's rather than
 the viewer's. No form change, no conversion on input. The work is the stored
 zone, the stored instant and the 12 hardcoded sites.
 
-A community spanning zones is deliberately out of scope: `feature_cities` makes
-it possible, and a zone per city is the natural extension if a community ever
-needs it. Tenant-level first, because every tenant today is one zone and a
-nullable city override can be added later without moving the tenant column.
+**A zone per city is expected, not hypothetical** (Rob, 2026-12-10): "we might
+have to do it based on City if we head down cities because I could see a
+community spanning multiple states." So the tenant column is the default, not
+the answer -- build it as `tenant.timezone` with a **nullable `city.timezone`
+overriding it**, and resolve through one helper from the start. Shipping the
+tenant column alone and adding the override later would mean revisiting every
+one of the 12 hardcoded sites a second time; resolving through a helper now
+costs nothing and makes the city column a migration rather than a rewrite.
+
+Whether the city column lands in this item or the next is a scheduling call.
+The helper is not: a caller that reads `tenant.timezone` directly is the thing
+that has to be found again later.
 
 #### Definition of done
 
-- A timezone on the tenant. Not on the city: deferred, per above.
+- A timezone on the tenant, read through a single resolver -- never
+  `tenant.timezone` at a call site -- so a nullable per-city override drops in
+  without touching the callers.
 - A `starts_at` UTC instant on `events`, with a migration computing it from
   `event_date` + `event_time` through **each tenant's** new zone -- which means
   the zone column has to be populated before the backfill reads it, in that
