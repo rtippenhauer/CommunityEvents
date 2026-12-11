@@ -5793,9 +5793,10 @@ matters is a token from one community presented to another's host.
 
 ### v2-74 — Both containers report `(unhealthy)` for ever
 
-**Status:** Complete (2026-12-06, shipped 2026-12-06 in the build that holds 2.0.1, with `v2-75`, `v2-91`
-and `v2-92`). The probe names `127.0.0.1`. No IPv6 listener was added, for
-the reason the Definition of Done gives.
+**Status:** Complete (2026-12-06, shipped with `v2-75`, `v2-91` and `v2-92`
+in the build that holds 2.0.1; live on production 2026-12-07 as 6c3805f).
+The probe names `127.0.0.1`. No IPv6 listener was added, for the reason the
+Definition of Done gives.
 **Found:** by Rob, 2026-12-05, during the `8d0ce48` deploy. **Cosmetic** — the
 containers are healthy, and nothing acts on the status: there is no `depends_on:
 condition: service_healthy`, no orchestrator restart policy keyed on it, and
@@ -5833,7 +5834,8 @@ reads as reassuring while meaning nothing.
 
 ### v2-75 — The promote script tells you to deploy in a way that does nothing
 
-**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1). The closing message now
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f). The closing message now
 says what `docker restart` actually does and points at the Force Update link
 in the Docker tab's **Version** column -- which is where it lives, and not in
 the container's icon menu, a distinction that cost Rob a search on the 2.0.1
@@ -7703,7 +7705,8 @@ belong to no city". Whatever the label becomes should not promise otherwise.
 
 ### v2-91 — Every boot rewrites permissions on every upload
 
-**Status:** Complete (2026-12-06, shipped 2026-12-06 in the build that holds 2.0.1, with `v2-74` and `v2-75`).
+**Status:** Complete (2026-12-06, shipped with `v2-74` and `v2-75` in the
+build that holds 2.0.1; live on production 2026-12-07 as 6c3805f).
 **Found:** while deploying 2.0.1, when stage served 502 and read `(unhealthy)`
 for eleven minutes and Rob said "I think its crashing". It was not: zero
 restarts, exit 0, running throughout.
@@ -7745,7 +7748,8 @@ this is the tidy-up riding along with it.
 
 ### v2-92 — An event invite created past the RSVP cutoff is born expired
 
-**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1).
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f).
 **Found:** by Rob, 2026-12-06, through Muse: "I did confirm that Muse can't
 add an invite after the rsvp lockout."
 
@@ -7768,7 +7772,8 @@ either, because the expiry is the cutoff and not a window measured from now.
 
 ### v2-93 — After 7pm Eastern, tonight's dinner is treated as yesterday's
 
-**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1).
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f).
 **Found:** by Glitch (Muse AI) through the Facebook sync, relayed by Rob
 2026-12-06: "the sync refused it: 'Event is in the past.' Your dinner's
 tonight at 9:03 and it's only about 7:10 now, so that's wrong -- it looks like
@@ -7808,7 +7813,8 @@ passed it an instant was wrong, and all three were written separately.
 
 ### v2-94 — The Facebook sync moves the headcount after the RSVP cutoff
 
-**Status:** Complete (2026-12-06). Built the same evening it was found.
+**Status:** Complete (2026-12-06). Built the same evening it was found; live
+on production 2026-12-07 as 6c3805f, confirmed on stage by Glitch first.
 **Decided:** by Rob, 2026-12-06, watching it happen on the 2026-12-06 evening build: "I didn't want
 people to mark going After the rsvp cut off on either facebook or
 dinnerbears. But I can't stop people marking going on facebook, but i didn't
@@ -7917,3 +7923,354 @@ have reintroduced `v2-93` inside the test for it.
 **Rule 7's comment was corrected, not left.** It said the cutoff and
 membership gates were both skipped; only membership is now, and the cutoff
 never reaches it because the entry is refused above.
+
+---
+
+### v2-95 — Every boot stats the whole uploads tree twice to find nothing
+
+**Status:** Complete. Live on production 2026-12-10 as `324379a`, promoted
+from the digest stage tested (`sha256:4ca6194e`).
+
+**Measured after the deploy, on both hosts: ~2s from container start to
+`Nest application successfully started`**, against the ~60s that prompted the
+item. Every boot since prints `Volume ownership already asserted for uid
+10001`, so neither walk runs at all. The chmod pass went 32.6s -> 0.41s with
+`-maxdepth 1`; the chown walk's 37.9s is skipped outright by the marker.
+
+**Neither host paid for its own migration**, because Rob asked the right
+question before the deploy: "Can we convert the files while the old pod is up
+before reboot so it doesn't delay the boot?" Running `chown` on the host's
+**cache** path rather than through the container's `/mnt/user` bind mount took
+**0.144s on stage and 0.100s on production** -- the same work the entrypoint
+would have done over shfs in ~38s -- and it ran while the old container was
+still serving. The only file deliberately left behind was
+`secret-encryption.key`, mode 600 and the one thing a running app would miss on
+a re-read; it was converted during the stop/start window, with the marker
+written only after a straggler check came back empty. On both hosts the sole
+straggler was that key, so nothing had been written under the old uid in the
+meantime.
+
+**Worth repeating for any future volume migration:** `/mnt/cache/...` is the
+same bytes as `/mnt/user/...` without shfs in the way, and that difference is
+two orders of magnitude.
+
+A config diff was taken either side of each container recreate -- 42 variables
+on stage, 57 on production, with `GIT_COMMIT` the only value to change on
+either, and `TZ` and the host port preserved. That check exists because
+recreating a container from a console has emptied `TZ` and reverted the port to
+the template default before.
+**Found:** by Rob, 2026-12-07, watching a deploy: "Why is it taking a minute,
+it used to be less than 5 sec."
+
+Measured on the running stage container rather than guessed. `/app/uploads`
+holds 1,290 files in 9 directories, and the entrypoint walks all of it twice
+before Nest binds its port:
+
+| Pass | Measured |
+| --- | --- |
+| `find -type d ! -perm 0777` (chmod) | 32.6s |
+| `find ! -user nestjs` (chown) | 37.9s |
+
+User and sys time are 0.00s on both -- pure I/O wait on Unraid's shfs, about
+40 stats a second, finding nothing to change either time. The two gaps are
+almost exactly 30 seconds each in the log, which reads like a timeout and is
+not: two identical walks of one tree cost the same.
+
+**It is not new, and it is not what `v2-91` fixed.** `v2-91` removed the
+*write* storm -- `chmod -R 777` rewrote every file on every boot, five minutes
+over FUSE. The *stat* walks survived it, and the cost scales with the file
+count, which is why a boot that used to be seconds is now a minute.
+
+#### Why the chown walk existed
+
+`adduser -S nestjs` without `-u` takes the next free system uid, which makes
+the uid a property of the base image rather than of this project.
+`node:20-alpine` moved a user in ahead of it and nestjs shifted from 101 to
+102, at which point a `secret-encryption.key` written mode 600 by the old uid
+became unreadable by the process that wrote it -- and the app exits rather than
+start on a database whose secrets it cannot decrypt. Stage and production both
+crash-looped, from a commit that changed nothing but an import script
+(2026-12-01, `2a9630a`).
+
+That commit rejected pinning the uid, on the grounds that a pinned uid would
+still disagree with files already written on every host that has run the image.
+**Rob overruled it and was right:** "There are only 2 deployments. I think
+pinning doing a single chown works better than every deployment." The original
+reasoning was arguing against a fleet that does not exist.
+
+The deeper cause is that the base image is not pinned at all --
+`FROM node:20-alpine`, a floating tag that moves on every Node 20.x patch and
+every Alpine refresh. Digest-pinning it would stop the uid moving by accident;
+it is deliberately **not** part of this item, because it also stops security
+patches arriving on their own and that is a separate decision. The build
+assertion below is what makes a bump loud either way.
+
+#### What it does
+
+- **uid and gid pinned to 10001**, well clear of Alpine's system range, with
+  explicit `-u`/`-g` so `adduser` fails rather than quietly picking something
+  else if it is ever taken.
+- **The build asserts it.** `[ "$(id -u nestjs)" != "10001" ] && exit 1`. This
+  is where the check belongs: the uid was never an input to our code, it was an
+  input to our *build*, read out of the base image's user table, so no spec
+  file can observe it. On 2026-12-01 this would have failed on a laptop instead
+  of producing an image that crash-looped two deployments.
+- **The chown is gated on a marker** holding the uid it was last done for.
+  Steady state is one `cat`.
+- **`-maxdepth 1` on the chmod pass.** Every upload directory is a direct
+  child of `/app/uploads`; without it `-type d` stats all 1,290 files to learn
+  they are not directories. 32.6s to 0.41s.
+
+Clean boot: ~62 seconds to about one.
+
+**The marker holds the uid, not a timestamp, so it is its own migration.** The
+102-owned trees on both hosts convert on the first boot after this ships, with
+no manual step on either. It is written only after a successful chown, which is
+the point of a marker over stat'ing the key file directly: an interrupted chown
+leaves no marker and is retried, where a probe file that happened to be
+converted already would report success over a half-converted tree.
+
+**The protection survives.** A uid change still triggers the full walk -- on
+the one boot that needs it, instead of every boot.
+
+#### Verified against real Docker volumes seeded as uid 102
+
+Build asserts 10001; first boot converts nested files and the mode-600 key;
+marker written as `10001`; second boot skips with "already asserted"; a marker
+hand-set to `102` re-runs the chown and rewrites it.
+
+**Untested:** the chown failure path (no marker, retry next boot), and shfs
+timing -- Docker Desktop's filesystem is fast, so the local test says nothing
+about FUSE.
+
+**Expect the first stage boot to be slow and to serve 502 for minutes** while
+it converts 1,290 files over FUSE. That is the boot that looks exactly like the
+crash loop this prevents, which is worth knowing before watching it.
+
+#### Not in this item
+
+**No deployment test in the suite.** The scenario needs Docker, a tolerant
+database path and minutes to run, to guard an event that happens when someone
+deliberately bumps a base image -- a poor trade against every suite run. A
+hand-run script tied to base-image bumps is the right shape, the same
+discipline as data-moving migrations, which the suite also never sees.
+
+**One thing that is worth adding, because it is free:** `sh -n
+docker/entrypoint.sh` plus an LF check on `*.sh` as a lint step. CLAUDE.md
+already warns that a CRLF checkout of that file restart-loops the container
+with a misleading "not found"; it is caught in milliseconds and has nothing to
+do with Docker.
+
+---
+
+### v2-96 — Nothing in the suite can say "pretend it is 9pm"
+
+**Status:** Not started.
+**Found:** by Rob, 2026-12-07, asking the right question about `v2-93`:
+"Should unit test have caught this?"
+
+Yes -- and `rsvp-cutoff.util.spec.ts` is not a thin spec. It covers EDT and
+EST, `HH:MM:SS` against `HH:MM`, cutoffs rolling back across a month boundary
+and across a year boundary, and both daylight-saving transitions. It passed
+with `v2-93` in place.
+
+**It missed it because the bug was not in the function under test.**
+`computeRsvpCutoffAt` and `isPastRsvpCutoff` were both correct. Three call
+sites each did `toDateString(new Date())` to mean "today", and `toDateString`
+reads UTC components -- right for a Prisma DATE column, which comes back as
+midnight UTC, and wrong for `new Date()`. Two correct functions composed
+wrongly, with no unit owning the composition: "what is today in Eastern" had no
+name until `v2-93` created `easternDateString`.
+
+So the spec tested the hard thing, timezone arithmetic, and missed the easy
+thing, because the easy thing was not a function.
+
+**The gap that let it reach production:** one spec in the whole API controls
+the clock. `useFakeTimers|setSystemTime` matches a single file,
+`tenant-resolution.service.spec.ts`. Every other date-dependent behaviour is
+tested at whatever o'clock the suite happens to run, so a bug that only appears
+after 19:00 Eastern passes all 1,338 tests every morning. It did.
+
+It also shaped the test written for `v2-94`: the facebook-sync spec's
+`dateOffset(0)` is UTC-based, so using it would have reintroduced `v2-93`
+inside the test proving `v2-93` fixed. The workaround was an event at 00:30,
+locked out at any hour the suite could run. A workaround, not a fix.
+
+#### Definition of done
+
+- A clock the suites can set, usable from both the unit and e2e configs.
+- Call-site tests at the three sites `v2-93` touched, each asserting an event
+  later today is not past when the frozen clock reads 21:00 Eastern and the UTC
+  date has already rolled over.
+- The facebook-sync spec's `dateOffset` helpers made Eastern-based, so a test
+  cannot silently re-acquire the bug it is guarding.
+
+**The general shape, worth keeping:** both `v2-93` and the uid crash in
+`v2-95` were bugs in things the code *consumed* rather than things it *did* --
+the system clock's timezone, the base image's user table. Unit tests cover what
+the code does. These need a pinned input or an assertion at the boundary where
+they enter.
+
+---
+
+### v2-97 — The next-day attendance pass cannot add the person who showed up
+
+**Status:** Not started. Small, and independent of `v2-98`.
+**Decided:** by Rob, 2026-12-07: "If I forgot to do attendance and realize it
+the next day, I should be able to do that."
+
+**Marking attendance already has no limit.** `markAttendance` carries no date
+or cutoff gate at all -- tomorrow, next week, next year all work. Worth
+recording, because the requirement reads like it needs work and does not.
+
+**Attendance is a column on a Going RSVP, which is what ties these together.**
+Rob, 2026-12-07: "They have to work together because you can Add a Walk-in, if
+I can't add a going person, I can't add the attendance. Which is why you let
+admin/moderator change attendance after the rsvp block."
+
+`markAttendance` is an `updateMany` filtered on `status: GOING` -- the criteria
+are a guard as much as a selector. No Going row means there is nothing to mark,
+so a route that refuses to create one does not merely inconvenience the
+attendance pass, it removes a person from it entirely.
+
+**`addToGoing` is gated on the past Eastern day and `addWalkin` is not, and
+both create the same row.** `addWalkin` writes `status: GOING, attended: true`
+with no date check; `addToGoing` writes a Going row and refuses once the day
+has rolled over (the gate `v2-93` corrected). Two routes for one effect, one
+door open and one shut.
+
+**So the gate's practical effect is to record the wrong thing.** The open door
+is the one that stamps `isWalkin: true`, so an admin doing attendance the next
+morning either loses the member or files a regular attendee as a walk-in. And
+because `markAttendance` is where `awardAttendance`, the coordinator award and
+`checkEventAchievement` fire, a member who cannot get a Going row silently
+loses attendance points and achievement progress for a dinner they ate.
+
+#### Definition of done
+
+- `addToGoing` loses the past-day gate, or keeps one generous enough for a
+  next-day pass. Rob considered "2.5 hours after the event" and rejected it:
+  "to be honest, I think there should not be a limit."
+- `addWalkin` and `addToGoing` agree. They create the same row and exist for
+  the same reason, so one cannot be gated while the other is not.
+- `isWalkin` keeps meaning what it says. Today the only ungated route sets it,
+  so the gate quietly turns next-day corrections into walk-ins.
+- The RSVP cutoff is untouched. This is about an admin recording what happened,
+  not about a member joining late -- `addToGoing` already skips the cutoff
+  deliberately, and that is the privilege the dialog exists for.
+
+---
+
+### v2-98 — Events store wall-clock in two columns with the timezone implicit
+
+**Status:** Not started. Foundational for `v2-99`.
+**Decided:** by Rob, 2026-12-07: "I think we should use UTC everywhere, and
+display and accept data based on your browser settings."
+
+`events.event_date` is `@db.Date` and `events.event_time` is `@db.Time(0)` --
+two columns holding a wall-clock with **no timezone stored anywhere**. There is
+no timezone column on `tenants`, on `cities` or on `events`, and
+`America/New_York` is hardcoded in **12 places across 8 files**: the cutoff
+util, ICS generation, the calendar feed's `X-WR-TIMEZONE`, admin reporting, the
+event list's "today", the Facebook sync.
+
+A community in Denver would get Eastern cutoffs, Eastern calendar files and an
+Eastern notion of "today". Latent rather than live -- every tenant is Eastern
+today -- but it is a correctness problem for a platform whose premise is that a
+community is a row.
+
+**This did not cause `v2-93`.** `computeRsvpCutoffAt` already converts the
+wall-clock to a real UTC instant through `America/New_York`, DST-aware by
+measuring the offset rather than assuming it, and `isPastRsvpCutoff` compares
+instants. That code was never wrong. `v2-93` was three callers computing
+"today" from UTC components. Storing an instant would not have prevented it.
+
+**What a stored instant does buy** is `v2-99`: "two hours after the start"
+cannot be expressed as a Prisma `where` across two columns, needs raw SQL over
+a computed expression, and cannot use the `(city_id, event_date)` index. With a
+`starts_at` column it is `{ gte: twoHoursAgo }`.
+
+#### Rendered in the community's zone, not the browser's
+
+**Decided:** by Rob, 2026-12-07: "I'm fine with setting a timezone for the
+community." He had asked for browser-local display and input; the concern
+raised against it was that a member checking the app from London would see a
+6:30 dinner as 11:30 PM, and an admin creating an event while travelling would
+have their own zone taken for the community's. These dinners are in
+restaurants, so the event's local time is the truth and the browser's zone is
+the wrong input.
+
+**This makes the frontend half free.** The form already sends what the admin
+typed -- a datepicker and `<input type="time">` straight through, converting
+nothing -- which is exactly right once the zone is the community's rather than
+the viewer's. No form change, no conversion on input. The work is the stored
+zone, the stored instant and the 12 hardcoded sites.
+
+A community spanning zones is deliberately out of scope: `feature_cities` makes
+it possible, and a zone per city is the natural extension if a community ever
+needs it. Tenant-level first, because every tenant today is one zone and a
+nullable city override can be added later without moving the tenant column.
+
+#### Definition of done
+
+- A timezone on the tenant. Not on the city: deferred, per above.
+- A `starts_at` UTC instant on `events`, with a migration computing it from
+  `event_date` + `event_time` through **each tenant's** new zone -- which means
+  the zone column has to be populated before the backfill reads it, in that
+  order, and `America/New_York` is the right default for every tenant that
+  exists today. **A data-moving migration, so hand-tested against a populated
+  scratch database** -- the e2e harness only ever builds an empty one.
+- A decision on whether the two old columns stay. Keeping them means two
+  sources of truth for one fact; dropping them means touching every read.
+- One function answering "what is now, in this community's zone", replacing
+  the 12 hardcoded sites. `easternDateString` is that function with the zone
+  baked in, created ad hoc by `v2-93`.
+- The frontend is unchanged, and a test proves it: an admin in a non-Eastern
+  browser creating a 6:30 event gets 6:30 in the community's zone. That is the
+  behaviour today by accident, and it should be held deliberately.
+- Every rendered time says which zone it is in. A labelled time is what makes
+  the community's zone defensible to a member who is somewhere else.
+
+---
+
+### v2-99 — An event stays in Upcoming until midnight
+
+**Status:** Not started. Wants `v2-98` first.
+**Decided:** by Rob, 2026-12-07: an event stays in Upcoming for **two hours**
+past its start time, and is Past from then on. He first said an hour, then
+settled on two: "it only stays upcoming for an 2 hours past the start time. At
+that point it should be past." The reason for any grace window at all is his:
+"I don't think we want to do it right at the event time because someone running
+late might want to see it."
+
+`getAll` filters Upcoming as `event_date >= today`, Eastern, so a 6:30 dinner
+sits in Upcoming until midnight. Two hours is the window a dinner actually
+occupies -- somebody arriving at 7:15, or still at the table at 8, is looking at
+a live event, not a historical one.
+
+**Note this is not the RSVP cutoff.** The cutoff is 150 minutes *before* the
+start; this is 120 minutes *after* it. They are unrelated boundaries that happen
+to be similar magnitudes, which is exactly how one gets reused for the other.
+
+**Cheap after `v2-98`, awkward before it.** Against a `starts_at` instant it is
+`{ gte: new Date(Date.now() - 2 * 3600_000) }`, indexable. Against split DATE
+and TIME columns it needs raw SQL over a computed expression and cannot use
+`(city_id, event_date)`.
+
+#### Definition of done
+
+- Upcoming excludes an event more than two hours past its start.
+- Past includes it from that moment, so an event belongs to exactly one list and
+  does not vanish from both for two hours.
+- The grace window is one named constant, next to `RSVP_CUTOFF_MINUTES_BEFORE`
+  rather than inline, and named for the direction it runs in -- the cutoff is
+  150 minutes before the start and this is 120 minutes after it, and a reader
+  needs to see that they are different boundaries on purpose.
+- A test at 1h59m and 2h01m past the start. **Move the event, not the clock**
+  (Rob, 2026-12-07): seed one event starting `now - 119 minutes` and one at
+  `now - 121 minutes`, then assert which list each lands in. No test clock
+  needed, so this does not wait on `v2-96`. It does want `v2-98`, because
+  writing "119 minutes ago" into split DATE and TIME columns means converting
+  back through the community's zone in the test itself -- the thing `v2-98`
+  removes.
+
