@@ -1,0 +1,123 @@
+import { PrismaService } from '../src/database/prisma/prisma.service';
+import { createTestApp, truncateAllTables } from './utils/test-app';
+import { TEST_TENANT_ID } from './setup-env';
+import { seedCity, seedLocation } from './utils/seed';
+import { runWithTenant, runUnscoped } from '../src/common/tenant/tenant-store';
+import { Prisma } from '@prisma/client';
+import type { INestApplication } from '@nestjs/common';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/**
+ * `updated_at` moves when a row is updated (`v2-100`).
+ *
+ * v1 stamped the column through TypeORM's `@UpdateDateColumn`. The Prisma
+ * rewrite carried the column over and dropped the behaviour, so for sixteen of
+ * the seventeen models holding it, `updated_at` froze at `created_at` for every
+ * row v2 has ever written. Production event 91 is the proof: created 01:36:03,
+ * cancelled 01:44:56, published 01:45:03, and still reporting 01:36:03.
+ *
+ * **This is asserted from the schema rather than from a list typed out here.**
+ * The DMMF knows which models carry the column, so a model added later is
+ * covered the day it is added and a model that loses `@updatedAt` in a careless
+ * edit fails here rather than in a member's calendar. A hand-written list would
+ * have to be remembered, and the whole defect is that nobody remembered.
+ *
+ * The failure this guards is silent: nothing throws, no query errors, the
+ * column simply stops telling the truth. The calendar feed derives its
+ * `SEQUENCE` from it, so a frozen column means a moved dinner republishes at a
+ * sequence no client will accept as newer.
+ */
+
+/** Models whose Prisma model carries an `updatedAt` field, from the DMMF. */
+const modelsWithUpdatedAt = Prisma.dmmf.datamodel.models
+  .filter((m) => m.fields.some((f) => f.name === 'updatedAt'))
+  .map((m) => m.name);
+
+describe('updated_at moves on update (v2-100)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+
+  beforeAll(async () => {
+    ({ app, prisma } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    await truncateAllTables(prisma);
+  });
+
+  it('finds the models to check, so an empty run cannot pass as a green one', () => {
+    // Without this the suite would report success if the DMMF filter ever
+    // returned nothing -- zero passing assertions reads identically to zero
+    // failures.
+    expect(modelsWithUpdatedAt.length).toBeGreaterThan(15);
+  });
+
+  it('declares @updatedAt on every model that has the column', () => {
+    // Read from schema.prisma rather than the DMMF. Prisma 7's RUNTIME
+    // datamodel is trimmed -- a field there is `{name, kind, type, dbName}`
+    // and carries no `isUpdatedAt`, so an assertion built on that property
+    // silently compares undefined against false and reports every model as
+    // broken. The schema file is where the attribute lives and is the thing
+    // a careless edit would remove.
+    const schema = readFileSync(join(__dirname, '..', 'prisma', 'schema.prisma'), 'utf-8');
+    const missing: string[] = [];
+    let model = '';
+    for (const line of schema.split('\n')) {
+      const m = /^model (\w+) \{/.exec(line);
+      if (m) model = m[1];
+      if (line.includes('@map("updated_at")') && !line.includes('@updatedAt')) {
+        missing.push(model);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it('moves updated_at when a row actually changes', async () => {
+    // One model exercised end to end against the database, because the
+    // attribute being declared and the value being written are different
+    // claims -- the first is schema, the second is the client doing it.
+    const city = await seedCity(prisma);
+    const before = await seedLocation(prisma, city.id);
+
+    // DATETIME(0) on most of these columns, so a sub-second update would be
+    // indistinguishable from no update at all. Waiting a second is what makes
+    // the assertion mean something rather than pass by rounding.
+    await new Promise((r) => setTimeout(r, 1100));
+
+    // Awaited INSIDE the callback on purpose: a Prisma promise is lazy, so
+    // returning it unawaited builds the query in tenant context and runs it
+    // outside, which throws "No tenant context for locations.update".
+    const after = await runWithTenant(TEST_TENANT_ID, async () => {
+      return await prisma.locations.update({
+        where: { id: before.id },
+        data: { name: 'Timestamp Test (renamed)' },
+      });
+    });
+
+    expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+    expect(after.createdAt.getTime()).toBe(before.createdAt.getTime());
+  });
+
+  it('leaves no ON UPDATE CURRENT_TIMESTAMP behind in the database', async () => {
+    // The two Muse sync tables had one. It kept their updated_at moving, which
+    // made them look like the tables that were right -- but CURRENT_TIMESTAMP
+    // is evaluated against MySQL's session zone, which is Eastern on this
+    // deployment, while the app reads the column as UTC. A database-level
+    // default would quietly reintroduce the five-hour error underneath the
+    // Prisma fix, so there must not be one.
+    const rows = await runUnscoped('schema assertion, not tenant data', async () =>
+      await prisma.$queryRaw<{ TABLE_NAME: string }[]>`
+        SELECT TABLE_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND COLUMN_NAME = 'updated_at'
+          AND EXTRA LIKE '%on update%'
+      `,
+    );
+    expect(rows.map((r) => r.TABLE_NAME)).toEqual([]);
+  });
+});

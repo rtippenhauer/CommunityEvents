@@ -7926,6 +7926,59 @@ never reaches it because the entry is refused above.
 
 ---
 
+### v2-100 — `updated_at` stopped moving at the cutover
+
+**Status:** In Progress.
+**Found:** by Rob, 2026-12-10, pasting production `events` rows while scoping
+the UTC work -- "Updated at is Muse.AI syncing Facebook."
+
+**v1 maintained `updated_at`; v2 does not.** TypeORM's `@UpdateDateColumn`
+stamped it on every write, so Muse's Facebook syncs -- which land about two
+hours before each dinner -- moved it, and so did everything else. The Prisma
+rewrite carried the column across and dropped the behaviour. Nothing replaced
+it.
+
+**Proved on production, event id 91.** Created `2026-12-09 01:36:03`, cancelled
+`01:44:56`, published `01:45:03` -- and `updated_at` still reads `01:36:03`.
+Pre-cutover rows show the opposite: id 90 was created `2026-12-02 19:05:48` and
+updated `2026-12-03 20:58:28`, and a run of older rows carry Muse's stamp at
+exactly two hours before their `event_time`.
+
+**16 of 17 models with the column are frozen.** The one that is not is
+`event_calendar_invites`, which `v2-50` adds. `facebook_accounts` and
+`facebook_event_attendees` *do* move, but through a database-level `ON UPDATE
+CURRENT_TIMESTAMP` rather than Prisma -- and MySQL's session clock on this
+server is Eastern (`NOW()` 21:31 against `UTC_TIMESTAMP()` 02:31), so those two
+are being stamped five hours wrong every time they move. A database-level
+default is the wrong instrument here for exactly that reason.
+
+**Why it is worth its own item rather than a line in `v2-62`.** It is a
+regression, not a redesign, and it breaks a feature on its own with no
+timezone involved: the calendar feed derives `SEQUENCE` from
+`icsSequence(new Date(event.updatedAt))`, so a frozen column means a moved
+dinner republishes at the *same* sequence and every client is specified to
+ignore it. That is very likely the original v1-era report behind `v2-50` --
+"the website moved; nothing else did" -- reappearing for a different reason.
+**`v2-50` depends on this**, since its whole purpose is making clients accept a
+change.
+
+#### Definition of done
+
+- `@updatedAt` on every model that carries the column, so Prisma stamps it in
+  UTC through the same path as every other write.
+- **The two `ON UPDATE CURRENT_TIMESTAMP` defaults removed**, not kept as a
+  belt-and-braces backstop: they write MySQL's Eastern wall-clock into a column
+  the application reads as UTC, so leaving them in place keeps a five-hour
+  error alive in the two tables that currently look correct.
+- A spec that updates a row, re-reads it, and asserts `updated_at` moved --
+  per model, or one parameterised over the list, because the failure is silent
+  and per-model.
+- **No data is moved.** Existing frozen values stay as they are; this only
+  changes who writes the column from here on. That is what makes it safe to
+  ship ahead of the UTC conversion, and it needs no backup gate.
+
+---
+
 ### v2-95 — Every boot stats the whole uploads tree twice to find nothing
 
 **Status:** Complete. Live on production 2026-12-10 as `324379a`, promoted
@@ -8214,6 +8267,13 @@ nullable city override can be added later without moving the tenant column.
 #### Definition of done
 
 - A timezone on the tenant. Not on the city: deferred, per above.
+- **A database backup taken immediately before the rollout** (Rob,
+  2026-12-10: "we will need to do a backup before we roll out anything that
+  migrates dates"). The Unraid `dbbackup` container takes per-database dumps
+  and supports an on-demand `backup-now`; take one and verify it restores into
+  a scratch database *before* the deploy, because a timezone conversion applied
+  twice, or applied to a column that was already UTC, is not something the data
+  itself can tell you about afterwards.
 - A `starts_at` UTC instant on `events`, with a migration computing it from
   `event_date` + `event_time` through **each tenant's** new zone -- which means
   the zone column has to be populated before the backfill reads it, in that
