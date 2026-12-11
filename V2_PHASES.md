@@ -8096,6 +8096,34 @@ It also shaped the test written for `v2-94`: the facebook-sync spec's
 inside the test proving `v2-93` fixed. The workaround was an event at 00:30,
 locked out at any hour the suite could run. A workaround, not a fix.
 
+#### How a cutoff test is built, which needs no clock
+
+**Decided by Rob, 2026-12-10.** Position the event relative to `new Date()` and
+assert either side of the real boundary, rather than freezing time:
+
+- start at `now + 150min + delta` -- the cutoff has not arrived, RSVP allowed
+- start at `now + 150min - delta` -- the cutoff has passed, RSVP refused
+
+Both events are in the **future**: the cutoff is 150 minutes *before* the
+start, so the boundary is crossed by moving the start toward now, not by
+putting the event in the past.
+
+**`delta` must exceed how long the run takes**, or the event drifts across the
+boundary mid-run and the test fails for the reason it was meant to catch. Rob:
+"if a test takes 5 min to run, 10 min is a good delta, if it starts taking 30
+min to run, we might have to use 45 min." **The full e2e suite measured 838s --
+about 14 minutes -- on 2026-12-10, so the delta today is 30 minutes, not 10.**
+Compute the start inside the test rather than in a shared `beforeAll`, and the
+only window that matters is that one test's duration.
+
+This is the same principle as `v2-99`'s boundary test and the fix applied to
+`event-invite-update-cancel.e2e-spec.ts`: move the event, not the clock. It
+means the RSVP-cutoff half of this item needs no clock seam at all.
+
+**What still does** is the `v2-93` class of bug -- "it is 9pm Eastern, so which
+day is it" -- where there is no event to move, only a wall-clock reading. That
+is what this item is for.
+
 #### Definition of done
 
 - A clock the suites can set, usable from both the unit and e2e configs.
