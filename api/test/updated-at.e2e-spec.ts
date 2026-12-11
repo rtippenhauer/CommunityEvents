@@ -99,6 +99,18 @@ describe('updated_at moves on update (v2-100)', () => {
     'event_facebook_links', 'demo_feedback',
   ];
 
+  /**
+   * Tables that hold the pair but name the create column for its domain
+   * meaning. These satisfy the rule -- a reader can still ask when the row
+   * appeared and when it last changed -- so renaming the column to
+   * `created_at` would cost a migration and a worse name to please a regex.
+   * The column is named here so the exemption is a decision, not an omission.
+   */
+  const CREATED_UNDER_ANOTHER_NAME: Record<string, string> = {
+    // "When the first REQUEST went out", which is what this row is a record of.
+    event_calendar_invites: 'sent_at',
+  };
+
   it('pairs created_at with updated_at on every table a person edits', () => {
     // Rob's rule, 2026-12-10: "anything created or edited by a user should be
     // recorded, anything automatically created, we don't need." Encoded here
@@ -106,7 +118,11 @@ describe('updated_at moves on update (v2-100)', () => {
     // deliberately -- it either gains the pair or gets named in a list above,
     // and either way somebody decided.
     const schema = readFileSync(join(__dirname, '..', 'prisma', 'schema.prisma'), 'utf-8');
-    const exempt = new Set([...AUTOMATIC, ...JOIN_OR_APPEND_ONLY]);
+    const exempt = new Set([
+      ...AUTOMATIC,
+      ...JOIN_OR_APPEND_ONLY,
+      ...Object.keys(CREATED_UNDER_ANOTHER_NAME),
+    ]);
     const unpaired: string[] = [];
     let model = '';
     let hasCreated = false;
@@ -127,6 +143,21 @@ describe('updated_at moves on update (v2-100)', () => {
     }
     finish();
     expect(unpaired).toEqual([]);
+  });
+
+  it('proves the renamed create column is really there', () => {
+    // Without this, naming a table in CREATED_UNDER_ANOTHER_NAME would be a
+    // way to silence the rule rather than satisfy it -- a table with neither
+    // column would pass by being listed.
+    const schema = readFileSync(join(__dirname, '..', 'prisma', 'schema.prisma'), 'utf-8');
+    for (const [table, column] of Object.entries(CREATED_UNDER_ANOTHER_NAME)) {
+      const body = new RegExp(`^model ${table} \\{([\\s\\S]*?)^\\}`, 'm').exec(schema)?.[1];
+      expect(body, `no model ${table} in schema.prisma`).toBeDefined();
+      expect(body, `${table} is exempt for ${column}, which it does not have`)
+        .toContain(`@map("${column}")`);
+      expect(body, `${table} is exempt but has no updated_at`)
+        .toContain('@map("updated_at")');
+    }
   });
 
   it('moves updated_at when a row actually changes', async () => {
