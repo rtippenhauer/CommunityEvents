@@ -6,6 +6,7 @@ import {
   OnInit,
   signal,
   computed,
+  effect,
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { forkJoin } from 'rxjs';
@@ -364,19 +365,18 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
                     } @else if (myRsvp()) {
                       <div class="rsvp-controls">
                         <!-- Three-state toggle -->
+                        <!-- Locked as a whole after the cutoff (v2-80). Only
+                             the Going toggle used to be disabled, which made
+                             Maybe a one-way door: it greyed out the button the
+                             member came from in the same frame their change
+                             landed. -->
                         <mat-button-toggle-group
                           [value]="myRsvp()!.status"
                           (change)="onRsvpStatusChange($event.value)"
-                          [disabled]="rsvpLoading()"
+                          [disabled]="rsvpLoading() || rsvpLocked()"
                           class="rsvp-toggle"
                         >
-                          <mat-button-toggle
-                            value="going"
-                            class="toggle-going"
-                            [disabled]="
-                              !isAdminOrMod() && isPastCutoff() && myRsvp()!.status !== 'going'
-                            "
-                          >
+                          <mat-button-toggle value="going" class="toggle-going">
                             <mat-icon>check_circle</mat-icon> Going
                           </mat-button-toggle>
                           <mat-button-toggle value="maybe" class="toggle-maybe">
@@ -395,20 +395,27 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
                           >
                             <mat-option [value]="0">Just me</mat-option>
                             @for (n of guestOptions.slice(1); track n) {
-                              <mat-option
-                                [value]="n"
-                                [disabled]="
-                                  !isAdminOrMod() &&
-                                  isPastCutoff() &&
-                                  n > myRsvp()!.additionalGuests
-                                "
-                              >
+                              <mat-option [value]="n">
                                 +{{ n }} guest{{ n === 1 ? '' : 's' }}
                               </mat-option>
                             }
                           </mat-select>
                         }
                       </div>
+
+                      @if (rsvpLocked()) {
+                        <div class="cutoff-banner">
+                          <mat-icon>lock_clock</mat-icon>
+                          <span>
+                            @if (cutoffTimeLabel()) {
+                              RSVP closed — deadline was {{ cutoffTimeLabel() }} today. Ask an
+                              organizer to change it.
+                            } @else {
+                              RSVP closed for today. Ask an organizer to change it.
+                            }
+                          </span>
+                        </div>
+                      }
 
                       @if (myRsvp()!.status === 'going' && isResidenceEvent() && !isNonValidated()) {
                         <mat-form-field appearance="outline" class="bringing-field">
@@ -499,10 +506,16 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
                                       <mat-icon>link</mat-icon>
                                     }
                                   </button>
+                                  <!-- Saving a guest name goes through
+                                       upsertRsvp, and removing a link drops
+                                       the headcount, so both lock after the
+                                       cutoff (v2-80). Copying an existing link
+                                       is a read and stays available. -->
                                   <button
                                     mat-icon-button
                                     class="edit-guest-btn"
                                     matTooltip="Edit guest"
+                                    [disabled]="rsvpLocked()"
                                     (click)="toggleEditGuest(idx)"
                                   >
                                     <mat-icon>{{
@@ -515,6 +528,7 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
                                       class="remove-link-btn"
                                       matTooltip="Remove guest"
                                       [disabled]="
+                                        rsvpLocked() ||
                                         removingLinkId() === guestLinkAt(myRsvp()!, idx)!.id
                                       "
                                       (click)="removeLink(guestLinkAt(myRsvp()!, idx)!.id)"
@@ -2697,6 +2711,17 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
     return now.getHours() * 60 + now.getMinutes() >= cutoffMinutes;
   });
 
+  /**
+   * The RSVP controls are read-only for this member (v2-80).
+   *
+   * Past the cutoff an ordinary member may not change their RSVP in any
+   * direction -- not the status, not the guest count, not what they are
+   * bringing. `upsertRsvp` and `removeRsvp` both refuse it server-side, so
+   * every control this gates would otherwise be a button that 403s. Admins and
+   * moderators are exempt, as they are in the service.
+   */
+  readonly rsvpLocked = computed<boolean>(() => !this.isAdminOrMod() && this.isPastCutoff());
+
   readonly cutoffTimeLabel = computed<string>(() => {
     const e = this.event();
     if (!e) return '';
@@ -2736,6 +2761,24 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
 
   ngOnDestroy(): void {
     clearInterval(this.clockInterval);
+  }
+
+  constructor() {
+    // The guest-count select and the bringing-item field are reactive
+    // controls, so a `[disabled]` binding in the template would fight the form
+    // directive. Disable them through the control instead (v2-80).
+    //
+    // An effect rather than a one-off, because `isPastCutoff` follows a clock
+    // signal that ticks every minute: a member with the page open when the
+    // deadline passes sees the controls lock, rather than finding out from a
+    // 403 on their next change.
+    effect(() => {
+      const locked = this.rsvpLocked();
+      for (const control of [this.guestsCtrl, this.bringingCtrl]) {
+        if (locked && control.enabled) control.disable({ emitEvent: false });
+        else if (!locked && control.disabled) control.enable({ emitEvent: false });
+      }
+    });
   }
 
   ngOnInit(): void {

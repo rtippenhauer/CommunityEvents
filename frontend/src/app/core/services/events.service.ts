@@ -206,7 +206,7 @@ export class EventsService {
 
   private readonly noCache = { headers: { 'Cache-Control': 'no-cache' } };
 
-  getAll(filters: { cityId?: number; upcoming?: boolean; fromDate?: string; status?: EventStatus } = {}): Observable<Event[]> {
+  getAll(filters: { cityId?: number | 'all'; upcoming?: boolean; fromDate?: string; status?: EventStatus } = {}): Observable<Event[]> {
     const params: Record<string, string> = {};
     if (filters.cityId) params['cityId'] = String(filters.cityId);
     if (filters.fromDate) params['fromDate'] = filters.fromDate;

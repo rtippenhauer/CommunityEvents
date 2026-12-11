@@ -1,4 +1,4 @@
-import { computeRsvpCutoffAt, isPastRsvpCutoff } from './rsvp-cutoff.util';
+import { computeRsvpCutoffAt, isPastRsvpCutoff, easternDateString } from './rsvp-cutoff.util';
 
 /**
  * RSVP closes 150 minutes before the event's Eastern wall-clock start. Until
@@ -87,5 +87,28 @@ describe('isPastRsvpCutoff', () => {
 
   it('is false well in advance of the event', () => {
     expect(isPastRsvpCutoff(eventDate, eventTime, new Date('2026-07-01T12:00:00Z'))).toBe(false);
+  });
+});
+
+/**
+ * `easternDateString` exists because three callers used `toDateString(new
+ * Date())`, which reads UTC parts. Dinners are an evening activity, so the
+ * bug was invisible all day and certain every night.
+ */
+describe('easternDateString', () => {
+  it('still reads as today at 19:10 Eastern, when the UTC date has rolled over', () => {
+    // 2026-12-07T00:10:00Z is 2026-12-06 19:10 EST. The UTC date is already
+    // the 7th; the Eastern date is the 6th, and the dinner is the 6th.
+    expect(easternDateString(new Date('2026-12-07T00:10:00Z'))).toBe('2026-12-06');
+  });
+
+  it('still reads as today at 21:03 Eastern in summer, one hour further out', () => {
+    // EDT is UTC-4, so the rollover is an hour later in wall-clock terms.
+    expect(easternDateString(new Date('2026-07-15T01:03:00Z'))).toBe('2026-07-14');
+  });
+
+  it('rolls over at Eastern midnight, not UTC midnight', () => {
+    expect(easternDateString(new Date('2026-12-07T04:59:00Z'))).toBe('2026-12-06');
+    expect(easternDateString(new Date('2026-12-07T05:01:00Z'))).toBe('2026-12-07');
   });
 });

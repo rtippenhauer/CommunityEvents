@@ -13,11 +13,15 @@ export interface ResendSendPayload {
   htmlBody?: string | null;
   textBody?: string | null;
   /**
-   * Added by `v2-50`. Resend has always supported attachments; this service
-   * simply never sent them, so **a message that overflowed to Resend arrived
-   * without its calendar invite** while the identical message on Brevo carried
-   * one. Nothing reported it: overflow is by definition the busy day, and the
-   * send itself succeeded.
+   * Carried for the same reason Brevo's payload carries them (v2-56).
+   *
+   * Until the immediate-send path honoured `brevoEnabled`, nothing that
+   * attached a file could ever reach Resend -- only the dispatcher did, and
+   * `queue()` drops attachments (see `v2-50`). Now that an invite or a
+   * self-test send falls through to Resend when Brevo is switched off, a
+   * provider that silently ignored the `.ics` would turn "we used the overflow
+   * provider" into "the calendar entry never arrived", which is a far worse
+   * failure than the one the fallback is there to prevent.
    */
   attachments?: EmailAttachment[];
 }
@@ -84,21 +88,16 @@ export class ResendService {
     if (payload.htmlBody) body['html'] = payload.htmlBody;
     if (payload.textBody) body['text'] = payload.textBody;
 
-    // Resend takes `filename`, where Brevo takes `name` -- the one difference
-    // worth noting, because a wrong key here is accepted and silently ignored
-    // rather than rejected. Base64, as Brevo's does, since the stored content
-    // is decoded text (see the migration note on email_queue.attachments).
-    //
-    // `contentType` is deliberately not forwarded, and neither does the Brevo
-    // path forward it: both providers infer the MIME type from the extension,
-    // and for a calendar invite the METHOD that matters is the one INSIDE the
-    // .ics, which is what clients read. Sending `text/calendar; method=CANCEL`
-    // as a header while the body said REQUEST would be the dangerous case, and
-    // it cannot arise while neither provider is told.
+    // Base64 at the edge, exactly as BrevoService does it: `content` on an
+    // EmailAttachment is utf-8 text (an `.ics` body, in every present caller),
+    // and both providers want it encoded. `content_type` is snake_case here
+    // and absent from Brevo's payload -- the two APIs differ, which is why
+    // this is spelled out per provider rather than shared.
     if (payload.attachments?.length) {
       body['attachments'] = payload.attachments.map((a) => ({
         filename: a.name,
         content: Buffer.from(a.content, 'utf-8').toString('base64'),
+        ...(a.contentType ? { content_type: a.contentType } : {}),
       }));
     }
 

@@ -78,18 +78,91 @@ export function accessTokenCookieOptions(): CookieOptions {
  * Safe to keep indefinitely: clearing a cookie that was never set is a no-op.
  * Removable once no session predating the v2-6 deploy can still exist.
  */
-export function staleAccessTokenCookieVariants(legacyDomain: string | undefined): CookieOptions[] {
+export function staleAccessTokenCookieVariants(
+  legacyDomains: string | undefined | ReadonlyArray<string | undefined>,
+): CookieOptions[] {
   const variants: CookieOptions[] = [
     { path: '/', secure: true },
     { path: '/', secure: false },
   ];
 
-  if (legacyDomain) {
+  const candidates = typeof legacyDomains === 'string' || legacyDomains === undefined
+    ? [legacyDomains]
+    : legacyDomains;
+
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const domain = candidate.toLowerCase();
+    if (seen.has(domain)) continue;
+    seen.add(domain);
     variants.push(
-      { path: '/', domain: legacyDomain, secure: true },
-      { path: '/', domain: legacyDomain, secure: false },
+      { path: '/', domain, secure: true },
+      { path: '/', domain, secure: false },
     );
   }
 
   return variants;
+}
+
+/**
+ * The domains a pre-cutover session cookie could have been scoped to, derived
+ * from the host the request actually arrived on.
+ *
+ * **Why the request host and not `BASE_DOMAIN`.** v1 scoped its cookie to its
+ * own deployment's `BASE_DOMAIN`, and under v2 a tenant *is* a domain -- so the
+ * legacy cookie a visitor holds is scoped to *their community's* host, which
+ * has nothing to do with this deployment's base domain. Clearing only
+ * `BASE_DOMAIN` clears a domain that community never had a cookie on, and the
+ * real one survives: the browser then holds two cookies named `access_token`,
+ * sends both, and the server reads whichever comes first. A dead v1 token wins
+ * on age, so a correct password appears to sign in and the session never
+ * sticks, with nothing in any log to explain it.
+ *
+ * Returns the host and each parent down to the registrable domain -- for
+ * `stage.dinnerbears.com`, both `stage.dinnerbears.com` and `dinnerbears.com`,
+ * because v1 stage scoped to the former and v1 production to the latter.
+ *
+ * **`www.` is NOT stripped, and that is the whole point of this revision.** It
+ * used to be, on the reading that `www` is a cosmetic prefix and the real
+ * cookie lives on the bare domain. v1 derives its cookie domain from
+ * `BASE_DOMAIN`, falling back to the frontend URL's host with `www.` removed --
+ * so whether the legacy cookie sits on `dinnerbears.com` or on
+ * `www.dinnerbears.com` depends entirely on what that variable was set to in
+ * the container, which this deployment cannot see. Stripping the prefix here
+ * made one of those two cases unclearable.
+ *
+ * It was not unclearable in theory. The DinnerBears production cutover was
+ * rolled back on 2026-12-04 because of it: every member arriving at
+ * `www.dinnerbears.com` held a v1 cookie scoped to `.www.dinnerbears.com`,
+ * v2's host-only `Set-Cookie` could not overwrite a domain-scoped cookie, and
+ * the clear list named only `dinnerbears.com` -- a domain no cookie was ever
+ * on. The browser then sent two `access_token` cookies and the dead one won.
+ * Incognito worked, which is the signature.
+ *
+ * Emitting the full host costs one extra `Set-Cookie` header on hosts that
+ * never had a `www` cookie, because clearing one that was never set is a no-op.
+ * Being wrong in the other direction costs a login nobody can complete.
+ *
+ * Stopping at two labels is deliberate rather than a public-suffix lookup: a
+ * browser refuses a `Domain` attribute that is a public suffix, so an over-long
+ * candidate like `co.uk` is ignored rather than harmful. Clearing a cookie that
+ * was never set is a no-op, so breadth here costs nothing but a response header.
+ */
+export function legacyCookieDomainsForHost(host: string | undefined): string[] {
+  if (!host) return [];
+
+  const full = host.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+
+  // An IP literal or a single-label host (`localhost`) can hold no domain
+  // cookie at all, so there is nothing to clear.
+  if (!full || full.includes(':') || /^[\d.]+$/.test(full)) return [];
+
+  const labels = full.split('.');
+  const domains: string[] = [];
+  for (let i = 0; i + 2 <= labels.length; i += 1) {
+    domains.push(labels.slice(i).join('.'));
+  }
+
+  return domains;
 }

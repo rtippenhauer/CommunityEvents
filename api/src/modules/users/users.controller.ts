@@ -38,6 +38,7 @@ import type { users as User } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import {
   ACCESS_TOKEN_COOKIE,
+  legacyCookieDomainsForHost,
   staleAccessTokenCookieVariants,
 } from '../../common/utils/auth-cookie.util';
 
@@ -86,7 +87,8 @@ export class UsersController {
     // deleting your own account left the session cookie in the browser -- it
     // only stopped working because the account was gone, not because the cookie
     // was removed.
-    for (const options of staleAccessTokenCookieVariants(this.legacyCookieDomain)) {
+    const domains = [...legacyCookieDomainsForHost(res.req?.hostname), this.legacyCookieDomain];
+    for (const options of staleAccessTokenCookieVariants(domains)) {
       res.clearCookie(ACCESS_TOKEN_COOKIE, options);
     }
   }

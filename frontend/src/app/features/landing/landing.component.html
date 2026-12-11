@@ -3,9 +3,9 @@
     <p class="eyebrow">{{ brandName() }}</p>
     <h1>Group events that actually happen.</h1>
     <p class="lead">
-      A place to run recurring get-togethers for a real community — who is coming, where it
-      is, and whose turn it is to pick somewhere. Built for the person who has been
-      organising it in a group chat.
+      A place to run recurring get-togethers for a real community — who is coming, where it is, and
+      whose turn it is to pick somewhere. Built for the person who has been organising it in a group
+      chat.
     </p>
     <div class="hero-actions">
       <a mat-raised-button class="cta" routerLink="/demo">
@@ -30,22 +30,91 @@
     </div>
   </section>
 
+  <!--
+    Where this came from (v2-60). The operator's own `about_story_html` and
+    story image when they have written one; the copy below when they have
+    not, so a fresh deployment still reads as something rather than showing a
+    gap. The band is the same component the member home page mounts — one
+    treatment, not two.
+  -->
+  @if (hasStory()) {
+    <app-story-section
+      [storyHtml]="storyContent()"
+      [imageUrl]="storyImageUrl()"
+      [imageAlt]="brandName() + ' story'"
+    />
+  } @else {
+    <section class="origin">
+      <h2>Where this came from</h2>
+      <p class="lead">
+        It started as one dinner group's website — who is coming, where are we eating, did anybody
+        book the table. It worked well enough that other groups asked whether they could use it to
+        run their own.
+      </p>
+      <p class="lead">
+        They couldn't. That group's name was baked into the colours, the emails, the calendar
+        entries and the database. Rebuilding it so that a community is something the software has
+        many of, rather than something it assumes, is how this project happened — and it is why a
+        community here gets its own everything rather than a corner of somebody else's site.
+      </p>
+      <p class="lead">
+        The name changed because the software outgrew the description. It was never really about
+        dinner.
+      </p>
+    </section>
+  }
+
   <section class="own">
     <h2>Your community, your site</h2>
     <p class="lead">
-      Every community runs on its own address with its own name, colours, wording and
-      artwork. Its members, events and history belong to it and are visible to nobody else.
-      A community can bring its own domain, its own sign-in and its own email account, or
-      use the ones this deployment provides.
+      Every community runs on its own address with its own name, colours, wording and artwork. Its
+      members, events and history belong to it and are visible to nobody else. A community can bring
+      its own domain, its own sign-in and its own email account, or use the ones this deployment
+      provides.
+    </p>
+  </section>
+
+  <section class="roadmap-section">
+    <h2>Where it is going</h2>
+    <p class="lead">
+      Events are the foundation, not the whole building. The work ahead is to let a community be
+      more than its calendar, and to let different kinds of group start from something that already
+      fits them.
+    </p>
+    <ul class="roadmap">
+      <li>
+        <strong>Templates for different kinds of group</strong>, so a book club, a hiking group and
+        a supper club each begin with the right words and screens.
+      </li>
+      <li>
+        <strong>Messaging between members</strong>, so arranging a lift doesn't require everybody's
+        email address.
+      </li>
+      <li>
+        <strong>A photo library</strong>, so the pictures from an evening live together instead of
+        scattered across whoever took them.
+      </li>
+      <li>
+        <strong>Discussion boards</strong>, for the conversations that aren't about one event.
+      </li>
+      <li>
+        <strong>A shared reference your community writes itself</strong> — the house rules, which
+        venue has parking, who is allergic to what.
+      </li>
+      <li><strong>Group decisions, put to a vote.</strong></li>
+    </ul>
+    <p class="lead">
+      No dates attached. That is the direction, and the reason the foundations were worth rebuilding
+      first.
     </p>
   </section>
 
   <section class="closing">
     <h2>Have a look around</h2>
     <p class="lead">
-      You get your own community, with events, members and a leaderboard already in it, and
-      you are its administrator — so you see the organiser's side rather than just the
-      visitor's. It is yours for a week.
+      You get your own community, with events, members and a leaderboard already in it, and you are
+      its administrator — so you see the organiser's side rather than just the visitor's. It is
+      yours for a week.
     </p>
     <a mat-raised-button class="cta" routerLink="/demo">
       <mat-icon>rocket_launch</mat-icon> Try it free

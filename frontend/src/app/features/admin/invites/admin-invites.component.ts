@@ -192,10 +192,18 @@ interface Invite {
           </div>
         </mat-card-header>
         <mat-card-content>
-          <table mat-table [dataSource]="filteredInvites()" class="invites-table">
+          <!-- Scrolls inside the card rather than overflowing it. At phone
+               width the six columns need about 580px, and without this the
+               actions column simply fell off the end: Copy, Hide, Revoke and
+               (v2-64) Send again all sat at the same off-screen coordinates,
+               unreachable. Pre-existing — all four are affected equally — but
+               an action nobody can reach is not an action, so it is fixed here
+               rather than left for the one button that is new. -->
+          <div class="table-scroll">
+            <table mat-table [dataSource]="filteredInvites()" class="invites-table">
             <ng-container matColumnDef="type">
               <th mat-header-cell *matHeaderCellDef>Type</th>
-              <td mat-cell *matCellDef="let row">
+              <td mat-cell *matCellDef="let row" data-label="Type">
                 <div class="type-cell">
                   <mat-chip>{{ row.type }}</mat-chip>
                   @if (row.inviteFlavor) {
@@ -216,22 +224,22 @@ interface Invite {
 
             <ng-container matColumnDef="boundToEmail">
               <th mat-header-cell *matHeaderCellDef>Bound To</th>
-              <td mat-cell *matCellDef="let row">{{ row.boundToEmail ?? '—' }}</td>
+              <td mat-cell *matCellDef="let row" data-label="Bound to">{{ row.boundToEmail ?? '—' }}</td>
             </ng-container>
 
             <ng-container matColumnDef="uses">
               <th mat-header-cell *matHeaderCellDef>Uses</th>
-              <td mat-cell *matCellDef="let row">{{ row.useCount }} / {{ row.maxUses ?? '∞' }}</td>
+              <td mat-cell *matCellDef="let row" data-label="Uses">{{ row.useCount }} / {{ row.maxUses ?? '∞' }}</td>
             </ng-container>
 
             <ng-container matColumnDef="expires">
               <th mat-header-cell *matHeaderCellDef>Expires</th>
-              <td mat-cell *matCellDef="let row">{{ row.expiresAt | date: 'shortDate' }}</td>
+              <td mat-cell *matCellDef="let row" data-label="Expires">{{ row.expiresAt | date: 'shortDate' }}</td>
             </ng-container>
 
             <ng-container matColumnDef="status">
               <th mat-header-cell *matHeaderCellDef>Status</th>
-              <td mat-cell *matCellDef="let row">
+              <td mat-cell *matCellDef="let row" data-label="Status">
                 @if (row.isRevoked) {
                   <mat-chip color="warn">Revoked</mat-chip>
                 } @else if (row.redeemedAt && row.maxUses === 1) {
@@ -245,8 +253,8 @@ interface Invite {
             </ng-container>
 
             <ng-container matColumnDef="actions">
-              <th mat-header-cell *matHeaderCellDef></th>
-              <td mat-cell *matCellDef="let row">
+              <th mat-header-cell *matHeaderCellDef class="actions-cell"></th>
+              <td mat-cell *matCellDef="let row" class="actions-cell">
                 <button
                   mat-icon-button
                   (click)="copyToken(row.token)"
@@ -263,7 +271,33 @@ interface Invite {
                 >
                   <mat-icon>{{ isHidden(row.id) ? 'visibility' : 'visibility_off' }}</mat-icon>
                 </button>
-                @if (!row.isRevoked && !isExpired(row) && !isHidden(row.id)) {
+                <!-- Re-send, on the same token (v2-64). Offered only for an
+                     emailed invitation that is still live: a link invite has no
+                     address, and an expired one needs a new invitation rather
+                     than a second copy of a dead link. Before this existed the
+                     only way to get an invitation out after a failed send was
+                     to revoke it — the button beside this one — and ask
+                     somebody to create the whole thing again. -->
+                @if (canResend(row)) {
+                  <button
+                    mat-icon-button
+                    (click)="resend(row)"
+                    [disabled]="resendingId() === row.id"
+                    aria-label="Send this invitation again"
+                    title="Send again (same link, same expiry)"
+                  >
+                    <mat-icon>forward_to_inbox</mat-icon>
+                  </button>
+                }
+                <!-- A spent invitation offered a Revoke button that cancelled
+                     nothing, because the member had already joined. All it did
+                     was relabel the row "Revoked", which reads as though their
+                     access had been withdrawn.
+
+                     "Spent" is not simply redeemedAt: a link invitation may
+                     allow several uses, and one redeemed twice out of ten is
+                     still worth revoking. Same test as the "Used" chip above. -->
+                @if (!row.isRevoked && !isSpent(row) && !isExpired(row) && !isHidden(row.id)) {
                   <button
                     mat-icon-button
                     color="warn"
@@ -284,7 +318,8 @@ interface Invite {
               [class.row-hidden]="isHidden(row.id)"
               [class.row-inactive]="row.isRevoked || isExpired(row)"
             ></tr>
-          </table>
+            </table>
+          </div>
           @if (filteredInvites().length === 0) {
             <p class="empty-state">No invites match the current filters.</p>
           }
@@ -349,8 +384,26 @@ interface Invite {
         align-items: center;
         font-size: 0.85rem;
       }
+      .table-scroll {
+        overflow-x: auto;
+        /* Momentum scrolling on iOS, and a scrollbar that does not sit on top
+           of the last row on platforms that reserve space for one. */
+        -webkit-overflow-scrolling: touch;
+      }
       .invites-table {
         width: 100%;
+        /* Below this the columns compress until the action buttons stack
+           instead of the row scrolling, which is the state that hid them. */
+        min-width: 700px;
+      }
+      /* Four 40px icon buttons on one line. Left to itself the column took the
+         width of one of them and stacked the rest four rows deep, which is
+         what a narrow viewport did to this column before the fourth button
+         existed as well. */
+      .actions-cell {
+        width: 180px;
+        min-width: 180px;
+        white-space: nowrap;
       }
       .type-cell {
         display: flex;
@@ -389,6 +442,102 @@ interface Invite {
         color: #999;
         padding: 24px;
       }
+      /* Placed last on purpose. A media query adds no specificity, so
+         these rules only win by coming after the base ones -- sitting
+         above them, the block below was overridden by the very
+         min-width: 700px it exists to undo, and the table stayed 700px
+         wide inside a 390px viewport. */
+      /* Below 700px the table stops being a table.
+         .....................................................................
+         It is held at min-width: 700px inside a horizontally scrolling box, so
+         on a 390px phone a little over half of it is visible and the rest is
+         reached by swiping sideways -- which is how the Status column came to
+         be off-screen with the row's own chip cut in half at the left edge.
+
+         Each row becomes a card and each cell a labelled line, the label
+         coming from the data-label attribute on the cell so the header row can
+         be hidden without the values losing their meaning. Nothing is dropped:
+         every column the desktop table shows is still here, stacked. */
+      @media (max-width: 700px) {
+        .table-scroll {
+          overflow-x: visible;
+        }
+        .invites-table {
+          min-width: 0;
+          background: transparent;
+        }
+        /* The header ROW, not <thead>.
+           .................................................................
+           <thead> is declared in the CDK table's own template, so it carries
+           that component's styling attribute and never matches a selector
+           scoped to this one -- the rule that targeted it did nothing at all.
+           <tr mat-header-row> is declared here, so it does match.
+
+           It has to go, not merely be hidden: a table-row still takes part in
+           table layout and sets the column widths, which is what kept the
+           table wide enough to run off the side of the phone even with
+           min-width cleared. Taking it out of flow blockifies it and removes
+           it from that calculation.
+
+           Not display: none, which would drop the column names from the
+           accessibility tree as well as the screen. */
+        .invites-table tr.mat-mdc-header-row {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+        .invites-table tr.mat-mdc-row {
+          display: block;
+          height: auto;
+          border: 1px solid var(--ce-rule);
+          border-radius: 8px;
+          padding: 10px 12px;
+          margin-bottom: 10px;
+          background: var(--ce-surface);
+        }
+        .invites-table td.mat-mdc-cell {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          width: auto;
+          border-bottom: none;
+          padding: 5px 0;
+          min-height: 0;
+        }
+        .invites-table td.mat-mdc-cell::before {
+          content: attr(data-label);
+          flex: 0 0 auto;
+          font-size: 0.75rem;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+          color: var(--ce-text-muted);
+        }
+        /* An address is one unbroken word and would otherwise push its own row
+           wider than the card. */
+        .invites-table td.mat-mdc-cell[data-label='Bound to'] {
+          display: block;
+          overflow-wrap: anywhere;
+        }
+        .invites-table td.mat-mdc-cell[data-label='Bound to']::before {
+          display: block;
+          margin-bottom: 2px;
+        }
+        /* The actions have no label, so they get the full width and sit at the
+           end of the card rather than opposite an empty space. */
+        .invites-table td.actions-cell {
+          justify-content: flex-end;
+          padding-top: 8px;
+        }
+        .invites-table td.actions-cell::before {
+          content: none;
+        }
+      }
+
     `,
   ],
 })
@@ -401,6 +550,8 @@ export class AdminInvitesComponent implements OnInit {
 
   readonly invites = signal<Invite[]>([]);
   readonly newInviteUrl = signal<string | null>(null);
+  /** The row whose re-send is in flight, so only its button is disabled. */
+  readonly resendingId = signal<number | null>(null);
   readonly columns = ['type', 'boundToEmail', 'uses', 'expires', 'status', 'actions'];
 
   showExpired = false;
@@ -471,6 +622,47 @@ export class AdminInvitesComponent implements OnInit {
     });
   }
 
+  /**
+   * Whether this row can be re-sent (v2-64).
+   *
+   * The same conditions the API enforces, so the button is absent rather than
+   * present-and-refused. An emailed member invitation only: a link invite has
+   * nobody to send it to, and it is shared by whoever holds it.
+   */
+  canResend(row: Invite): boolean {
+    return (
+      row.type === 'member' &&
+      !!row.boundToEmail &&
+      !row.isRevoked &&
+      !row.redeemedAt &&
+      !this.isExpired(row)
+    );
+  }
+
+  resend(row: Invite): void {
+    this.resendingId.set(row.id);
+    this.http.post(`/api/v1/invites/${row.id}/resend`, {}).subscribe({
+      next: () => {
+        // Says what it did and what it did not do. The recipient's existing
+        // link still works and the expiry has not moved, which is the thing an
+        // admin would otherwise have to guess at.
+        this.snackBar.open(
+          `Invitation re-sent to ${row.boundToEmail} — same link, same expiry`,
+          'OK',
+          { duration: 4000 },
+        );
+        this.resendingId.set(null);
+        this.loadInvites();
+      },
+      error: (err: { error?: { message?: string } }) => {
+        this.snackBar.open(err?.error?.message ?? 'Could not re-send the invitation', 'OK', {
+          duration: 5000,
+        });
+        this.resendingId.set(null);
+      },
+    });
+  }
+
   revoke(id: number): void {
     this.http.patch(`/api/v1/invites/${id}/revoke`, {}).subscribe({
       next: () => {
@@ -507,6 +699,11 @@ export class AdminInvitesComponent implements OnInit {
     const url = `${window.location.origin}/login?token=${token}`;
     this.clipboard.copy(url);
     this.snackBar.open('Link copied', 'OK', { duration: 2000 });
+  }
+
+  /** Nothing left to revoke -- mirrors the "Used" chip and the API's own test. */
+  isSpent(row: { redeemedAt: string | null; maxUses: number | null }): boolean {
+    return Boolean(row.redeemedAt) && row.maxUses === 1;
   }
 
   isExpired(invite: Invite): boolean {

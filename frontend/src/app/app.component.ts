@@ -63,6 +63,28 @@ export class AppComponent {
   private splashDialogOpen = false;
 
   readonly currentYear = new Date().getFullYear();
+
+  /** The platform's own site, credited in the footer (v2-58). */
+  readonly platformHost = 'www.communityeventsproject.com';
+
+  /**
+   * Whether to credit the platform in the footer.
+   *
+   * Shown everywhere except the deployment's own front door, where
+   * "Community Events Project powered by communityeventsproject.com" is
+   * circular. A community **on a subdomain** still gets it: Rob's call
+   * (2026-12-04) is that pointing those visitors at the platform is useful
+   * even though the domain is shared.
+   *
+   * Matched on the host rather than asking the API for `isRoot`, because the
+   * platform domain is already written into the link beside this and a second
+   * source for the same fact is a second thing to keep in step. The `stage.`
+   * strip is what makes stage behave like prod rather than crediting itself.
+   */
+  readonly showPlatformCredit = computed<boolean>(() => {
+    const host = window.location.hostname.toLowerCase().replace(/^(www|stage)\./, '');
+    return host !== 'communityeventsproject.com';
+  });
   get isStage(): boolean {
     return this.brandConfig.isStage();
   }

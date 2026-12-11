@@ -208,7 +208,8 @@ export class EventsController {
   @Delete(':id/rsvp')
   @UseGuards(JwtAuthGuard)
   unrsvp(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: User) {
-    return this.eventsService.removeRsvp(id, user.id);
+    // The role goes through because this is the frontend's "Not Going" (v2-80).
+    return this.eventsService.removeRsvp(id, user.id, user.role);
   }
 
   @Post(':id/rsvp/link')

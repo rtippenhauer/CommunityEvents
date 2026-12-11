@@ -312,6 +312,56 @@ it('accepts a CAMPAIGN_FACEBOOK invite with no city, which is the common case', 
     it('rejects unauthenticated requests', async () => {
       await request(server).patch('/api/v1/invites/1/revoke').expect(401);
     });
+
+    it('refuses to revoke a single-use invite that has been accepted', async () => {
+      const created = await request(server)
+        .post('/api/v1/invites')
+        .set('Cookie', memberCookie)
+        .send({ type: 'member', boundToEmail: 'admin-revoke-used@example.test' })
+        .expect(201);
+      await prisma.invites.update({
+        where: { id: created.body.id },
+        data: { redeemedAt: new Date(), redeemedBy: member.id, useCount: 1 },
+      });
+
+      // The member has already joined, so this cancels nothing -- it only
+      // relabels the row "Revoked", which reads as access withdrawn.
+      await request(server)
+        .patch(`/api/v1/invites/${created.body.id}/revoke`)
+        .set('Cookie', adminCookie)
+        .expect(400);
+
+      const invite = await prisma.invites.findFirst({ where: { id: created.body.id } });
+      expect(invite!.isRevoked).toBe(false);
+    });
+
+    it('still revokes a multi-use link that has only been partly used', async () => {
+      const created = await request(server)
+        .post('/api/v1/invites')
+        .set('Cookie', adminCookie)
+        .send({ type: 'member', boundToEmail: 'multi-use@example.test' })
+        .expect(201);
+      // Redeemed once of ten: eight invitations' worth of access is still live,
+      // and stopping it is exactly what revoking is for.
+      await prisma.invites.update({
+        where: { id: created.body.id },
+        data: { redeemedAt: new Date(), redeemedBy: member.id, useCount: 2, maxUses: 10 },
+      });
+
+      await request(server)
+        .patch(`/api/v1/invites/${created.body.id}/revoke`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      const invite = await prisma.invites.findFirst({ where: { id: created.body.id } });
+      expect(invite!.isRevoked).toBe(true);
+    });
+
+    it('returns 404 rather than a 500 for an invite that is gone', async () => {
+      // update() by id throws P2025 when the row has vanished, which on this
+      // route surfaced as an unhandled 500.
+      await request(server).patch('/api/v1/invites/999999/revoke').set('Cookie', adminCookie).expect(404);
+    });
   });
 
   describe('PATCH /invites/:id/revoke-own', () => {
@@ -401,6 +451,47 @@ it('accepts a CAMPAIGN_FACEBOOK invite with no city, which is the common case', 
       expect(res.body.inviteFlavor).toBe('member');
       expect(res.body.maxUses).toBe(10);
       expect(res.body.eventId).toBe(event.id);
+    });
+
+    /**
+     * Past the cutoff this used to return 201 with a token and a URL for an
+     * invitation that was already expired -- `expiresAt` IS the cutoff, so
+     * there is no window left to hand anybody. Rob confirmed it through Muse,
+     * which would then post that dead URL to a Facebook event (2026-12-06).
+     *
+     * Yesterday at 18:30 rather than earlier today, so the assertion does not
+     * depend on what time the suite happens to run: an event today at 18:30
+     * has a cutoff of 16:00, which a morning run is NOT past.
+     */
+    it('refuses an event invite once the RSVP cutoff has passed', async () => {
+      const past = new Date();
+      past.setDate(past.getDate() - 1);
+      const created = await request(server)
+        .post('/api/v1/events')
+        .set('Cookie', adminCookie)
+        .send({
+          cityId: city.id,
+          locationId: location.id,
+          title: 'Yesterday Dinner',
+          eventDate: past.toISOString().slice(0, 10),
+          eventTime: '18:30',
+        })
+        .expect(201);
+
+      const res = await request(server)
+        .post(`/api/v1/events/${created.body.id}/invite-links`)
+        .set('Cookie', adminCookie)
+        .send({ flavor: 'member' })
+        .expect(400);
+
+      expect(res.body.message).toMatch(/closed/i);
+
+      // And nothing was written -- the old behaviour left a dead row behind.
+      const links = await request(server)
+        .get(`/api/v1/events/${created.body.id}/invite-links`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+      expect(links.body).toHaveLength(0);
     });
 
     it('lists event invite links for admin and moderator', async () => {

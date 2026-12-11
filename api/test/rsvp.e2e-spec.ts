@@ -35,6 +35,7 @@ describe('RSVP Lifecycle (e2e)', () => {
   let location: Location;
   let admin: User;
   let adminCookie: string;
+  let moderator: User;
   let moderatorCookie: string;
   let member: User;
   let memberCookie: string;
@@ -57,7 +58,7 @@ describe('RSVP Lifecycle (e2e)', () => {
     location = await seedLocation(prisma, city.id);
 
     admin = await seedUser(prisma, city.id, { role: UserRole.ADMIN, email: 'admin@example.test' });
-    const moderator = await seedUser(prisma, city.id, { role: UserRole.MODERATOR, email: 'mod@example.test' });
+    moderator = await seedUser(prisma, city.id, { role: UserRole.MODERATOR, email: 'mod@example.test' });
     member = await seedUser(prisma, city.id, { role: UserRole.MEMBER, email: 'member@example.test' });
     member2 = await seedUser(prisma, city.id, { role: UserRole.MEMBER, email: 'member2@example.test' });
     adminCookie = await loginAs(app, admin);
@@ -200,7 +201,11 @@ describe('RSVP Lifecycle (e2e)', () => {
         .expect(201);
     });
 
-    it('blocks increasing the guest count on an existing Going RSVP past the cutoff, but allows decreasing it', async () => {
+    // v2-80 replaced the old one-way rule. These four used to read "blocks
+    // increasing the guest count but allows decreasing it" and "always allows
+    // switching to maybe/not_going", which is the asymmetry that made the
+    // cutoff a trapdoor: a member could leave Going and never return.
+    it('blocks changing the guest count past the cutoff, in either direction', async () => {
       const { eventDate, eventTime } = easternDateTimeFromNow(30);
       const event = await createPublishedEvent({ eventDate, eventTime });
       await prisma.event_rsvps.create({ data: {
@@ -220,10 +225,10 @@ describe('RSVP Lifecycle (e2e)', () => {
         .post(`/api/v1/events/${event.id}/rsvp`)
         .set('Cookie', memberCookie)
         .send({ status: 'going', additionalGuests: 1 })
-        .expect(201);
+        .expect(403);
     });
 
-    it('always allows switching to maybe/not_going past the cutoff', async () => {
+    it('blocks switching to maybe or not_going past the cutoff', async () => {
       const { eventDate, eventTime } = easternDateTimeFromNow(30);
       const event = await createPublishedEvent({ eventDate, eventTime });
       await prisma.event_rsvps.create({ data: {
@@ -233,11 +238,57 @@ describe('RSVP Lifecycle (e2e)', () => {
         additionalGuests: 1,
       } });
 
+      for (const status of ['maybe', 'not_going']) {
+        await request(server)
+          .post(`/api/v1/events/${event.id}/rsvp`)
+          .set('Cookie', memberCookie)
+          .send({ status, additionalGuests: 1 })
+          .expect(403);
+      }
+
+      // The row is untouched, so the headcount an organiser is holding to a
+      // reservation cannot move after the deadline.
+      const after = await prisma.event_rsvps.findFirstOrThrow({
+        where: { eventId: event.id, userId: member.id },
+      });
+      expect(after.status).toBe(RsvpStatus.GOING);
+    });
+
+    it('blocks deleting an RSVP past the cutoff', async () => {
+      // The frontend's Not Going is a DELETE, not a status change, and this
+      // route had no cutoff gate at all before v2-80 -- a confirmed attendee
+      // could remove themselves minutes before the dinner.
+      const { eventDate, eventTime } = easternDateTimeFromNow(30);
+      const event = await createPublishedEvent({ eventDate, eventTime });
+      await prisma.event_rsvps.create({ data: {
+        eventId: event.id,
+        userId: member.id,
+        status: RsvpStatus.GOING,
+        additionalGuests: 0,
+      } });
+
       await request(server)
-        .post(`/api/v1/events/${event.id}/rsvp`)
+        .delete(`/api/v1/events/${event.id}/rsvp`)
         .set('Cookie', memberCookie)
-        .send({ status: 'not_going', additionalGuests: 1 })
-        .expect(201);
+        .expect(403);
+
+      expect(await prisma.event_rsvps.count({ where: { eventId: event.id } })).toBe(1);
+    });
+
+    it('allows a moderator to delete their own RSVP past the cutoff', async () => {
+      const { eventDate, eventTime } = easternDateTimeFromNow(30);
+      const event = await createPublishedEvent({ eventDate, eventTime });
+      await prisma.event_rsvps.create({ data: {
+        eventId: event.id,
+        userId: moderator.id,
+        status: RsvpStatus.GOING,
+        additionalGuests: 0,
+      } });
+
+      await request(server)
+        .delete(`/api/v1/events/${event.id}/rsvp`)
+        .set('Cookie', moderatorCookie)
+        .expect(200);
     });
   });
 

@@ -3,11 +3,18 @@ import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { LandingComponent } from './landing.component';
 import { BrandConfigService } from '../../core/services/brand-config.service';
+import { AppConfigService } from '../../core/services/app-config.service';
+import { of } from 'rxjs';
 
 describe('LandingComponent', () => {
   let fixture: ComponentFixture<LandingComponent>;
 
-  function setup(brandName = 'CommunityEvents', appUrl = 'https://communityeventsproject.com') {
+  function setup(
+    brandName = 'CommunityEvents',
+    appUrl = 'https://communityeventsproject.com',
+    story = '',
+    storyImage = '',
+  ) {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       imports: [LandingComponent],
@@ -15,7 +22,15 @@ describe('LandingComponent', () => {
         provideRouter([]),
         {
           provide: BrandConfigService,
-          useValue: { brand: signal({ name: brandName }), appUrl: () => appUrl },
+          useValue: {
+            brand: signal({ name: brandName }),
+            appUrl: () => appUrl,
+            storyImageUrl: () => storyImage,
+          },
+        },
+        {
+          provide: AppConfigService,
+          useValue: { getValue: () => of(story) },
         },
       ],
     });
@@ -60,5 +75,34 @@ describe('LandingComponent', () => {
   it('says on the front door that a demo is temporary', () => {
     setup();
     expect(fixture.nativeElement.textContent).toContain('yours for a week');
+  });
+  // v2-60. The compiled-in origin copy is the answer for a deployment whose
+  // operator has not written a story yet — a fresh install must not show a
+  // gap where the section is.
+  it('falls back to the compiled-in origin copy when no story is configured', () => {
+    setup();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Where this came from');
+    expect(fixture.nativeElement.querySelector('app-story-section')).toBeNull();
+  });
+
+  // ...and gives way to the operator's own words once there are any, so the
+  // front door and the member home page tell the same story rather than two.
+  it('renders the configured story in place of the compiled-in copy', () => {
+    setup(
+      'CommunityEvents',
+      'https://communityeventsproject.com',
+      '<p>It was never about dinner.</p>',
+    );
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('It was never about dinner.');
+    expect(text).not.toContain('Where this came from');
+  });
+
+  // An image on its own is a story too: an operator who uploaded one and
+  // wrote nothing should still see it rather than silently nothing.
+  it('shows the story band when only an image is configured', () => {
+    setup('CommunityEvents', 'https://communityeventsproject.com', '', '/uploads/story.png');
+    expect(fixture.nativeElement.querySelector('.map-img')).not.toBeNull();
   });
 });

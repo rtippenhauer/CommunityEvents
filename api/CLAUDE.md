@@ -37,7 +37,7 @@ src/modules/
 ├── announcements/  # Announcements, comments, flagging
 ├── notifications/  # In-app notifications, push, SSE
 ├── admin/          # Admin-only endpoints
-└── email/          # Queue, dispatcher, Brevo, Gmail SMTP
+└── email/          # Queue, dispatcher, Brevo, Resend overflow
 
 ## Security Checklist (enforce on every endpoint)
 - [ ] JWT guard applied

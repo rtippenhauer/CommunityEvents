@@ -4547,6 +4547,142 @@ who types a password gets "invalid credentials" today, which is the same dead
 end one step earlier. Out of scope unless it falls out cheaply — the email is
 what was asked for, and it reaches somebody who has already left the page.
 
+### v2-55 — A graphic at the bottom of every email
+
+**Status:** Complete
+**Requested:** by Rob, 2026-12-02, while preparing the DinnerBears cutover.
+
+A community could brand its emails with a logo in the header band, its own
+palette and its tagline, but had nowhere to put a sign-off graphic. Adds a
+seventh brand image slot, `emailFooter` → `brand_email_footer_url`, rendered
+full-bleed at the card's 600px above the brand line.
+
+**Empty is the normal case and means no graphic**, so a community that uploads
+nothing keeps the footer it had. There is deliberately no compiled-in fallback:
+one would mail a stranger's artwork from every community that had not replaced
+it, which is the defect `brand_logo_url`'s DinnerBears fallback already caused
+once (v2-10).
+
+**The work was mostly an extraction.** The footer markup existed eight times —
+seven hand-copied copies across the event templates in `events.service` and one
+in `EmailService.wrapHtmlBody` — so adding a graphic meant eight near-identical
+edits or one shared helper. `common/utils/email-footer.util.ts` is that helper,
+pure and beside `emailPalette`, taking the resolved graphic rather than reading
+config, so the dispatcher cron cannot render one community's footer onto
+another's mail. The copies had already drifted: the invite template's brand line
+carries `margin:0 0 6px` where the rest carry `margin:0`, because only it has a
+second line beneath. That is now the helper's `note` argument.
+
+**The slot is not on the public `/config/branding` payload**, unlike the other
+six. No page renders it, so the admin screen reads it from site-settings rather
+than widening what every unauthenticated visitor is served.
+
+#### Stage check
+
+Upload a banner in Site Settings → Images, then trigger any email — an invite
+to yourself is enough. The graphic should sit across the bottom above the brand
+line, scale down on a phone, and leave a community with no upload unchanged.
+
+### v2-58 — Credit the platform in the footer, and tell Muse which build answered
+
+**Status:** Complete (2026-12-04, shipped in the 2.0.0 cutover image `909dba5`)
+**Asked for:** by Rob, 2026-12-04, preparing the DinnerBears 2.0 announcement —
+"I think we do need to do a formal v2.0 initial release of DinnerBears 2.0
+powered by CommunityEventsProject.com."
+
+Two small things that both answer "where did this come from".
+
+**The footer credits the platform.** Above the version line, a community now
+shows `{brand} powered by www.communityeventsproject.com`, linked. The brand
+name comes from `BrandConfigService`, so it reads in the community's own words.
+
+**It hides itself on the platform's own domain.** `showPlatformCredit()`
+lower-cases the host and strips a leading `www.` or `stage.` before comparing,
+so `communityeventsproject.com`, `www.` and `stage.` variants all suppress it —
+there is no point telling CommunityEventsProject that it is powered by itself.
+Every other host shows it. Confirmed on stage 2026-12-04: present on
+`stage.tippenhauerworks.com`, absent on `stage.communityeventsproject.com`.
+
+**`/muse/me` reports the build.** `MuseIdentity` gained
+`build: { version, gitCommit }` beside the existing `tokenExpiresAt` and
+`community`. Muse runs on Glitch and cannot open the site, so before this there
+was no way for him to say which build answered him — and during the cutover
+that is exactly the question. Confirmed working by Glitch, 2026-12-04.
+
+**`common/utils/build-info.ts` is the one source.** `APP_VERSION` reads
+`package.json` once at module load and `GIT_COMMIT` reads the env var the image
+is stamped with. `HealthService` and `MuseService` both import it rather than
+each deriving their own, so the footer and Muse can never disagree.
+
+#### Notes
+
+`package.json` moved to **2.0.0** in the same image. It had tracked v1's version
+through the whole rewrite so the two deployments stayed comparable; v1 has since
+moved on to 1.6.4 independently, so 2.0.0 is above both. The displayed version
+comes from `api/package.json` by way of `/health` — the root and frontend copies
+are kept in step by hand.
+
+`LEGAL_ENTITY_NAME` is still deployment-wide, so the copyright line reads
+`Dinnerbear.Com LLC` under the new credit on every community. Correct for
+DinnerBears, wrong for everyone else, and already on the cutover's
+known-and-accepted list. Its own item eventually.
+
+# Post-migration backlog
+
+Everything known-broken as of the DinnerBears production cutover
+(2026-12-05), gathered here as one phase rather than scattered through the
+history above. **None of it blocked the migration** — that call was made
+deliberately for each item, mostly on the night of 2026-12-04 — and none of it
+is a parity regression unless the entry says so.
+
+Items keep the numbers they were first given; nothing is renumbered, so a
+commit, branch or tag naming `v2-56` still means this `v2-56`. Where an item
+was found before the cutover its write-up has been moved here from its
+original position in the history.
+
+**Migration-only items have been dropped** (Rob, 2026-12-05): anything whose
+window closed when the production import ran is not a backlog item. `v2-53`
+(pre-cutover invite entries duplicating rather than updating — a one-time
+population, and the 2.0 note already tells members to delete the old one),
+`v2-54` (the email log not surviving the import — its own text said the
+decision had a one-shot window), and the `CUTOVER_RUNBOOK.md` corrections
+under `v2-70` went this way.
+
+**v2-55 and v2-58 are not here** because they are done and shipped; they stay
+in the history above with the rest of the completed work.
+
+| Item | What | Found |
+| --- | --- | --- |
+| `v2-71` | ~~Member-only profile photos are cached by Cloudflare and served to anybody~~ — **deployed and the edge cache purged; done** | after |
+| `v2-56` | **Disabling Brevo does not disable Brevo** — the toggle stops the queue and nothing else. `sendNow` never reads `brevoEnabled`, so password resets, security alerts and verifications keep going out through a provider the operator switched off | before |
+| `v2-61` | **An uploaded file belongs to no community** — no tenant in the path, no guard on the public mounts, and the purge deletes rows only | after |
+| `v2-72` | A token can be issued that no route will ever accept | after |
+| `v2-59` | A single +1 stops Muse removing anybody from a Facebook event | after |
+| `v2-63` | A blocked email can never be retried | after |
+| `v2-64` | An invitation cannot be re-sent | after |
+| `v2-65` | Entering a provider's credentials does not turn the provider on | after |
+| `v2-62` | Calendar entries are stamped five hours early | after |
+| `v2-52` | Enabling push can report success and subscribe nothing | before |
+| `v2-50` | Move and cancel the calendar entry an invite already created | before |
+| `v2-51` | A guest who wants to join has nowhere to go | before |
+| `v2-57` | The email log calls Resend "gmail" | before |
+| `v2-66` | Every community's app installs as "CommunityEvents" | after |
+| `v2-67` | The push error names a setting that does not exist | after |
+| `v2-69` | Every community's Terms names the same legal entity | after |
+| `v2-68` | The releases screen shows all 33 releases at once | after |
+| `v2-70` | Documents and tooling still describe the pre-cutover world | after |
+| `v2-60` | ~~The root tenant's front door tells nobody the story~~ — **deployed; done** | after |
+| `v2-73` | A community can give Claude an account of its own — **wanted, not a defect** | after |
+| `v2-74` | Both containers report `(unhealthy)` forever — cosmetic | after |
+| `v2-75` | The promote script tells you to deploy in a way that does nothing | after |
+| `v2-76` | A self-test keeps passing after the provider that passed it is switched off | after |
+| `v2-77` | Resend sends get no delivery, bounce or suppression feedback | after |
+| `v2-78` | Nothing checks Resend's account allowance, and the daily limit matches no plan | after |
+| `v2-79` | Email Admin's panel headers overlap at phone width | after |
+
+Ordered by how much being wrong costs, not by number. "Found" says whether the
+item predates the cutover or came out of it.
+
 ---
 
 ### v2-50 — Move and cancel the calendar entry an invite already created
@@ -4689,3 +4825,3452 @@ e2e, asserted per recipient group (RSVP holders, auto-invited non-responders):
 
 Publish a dinner to yourself, move it a day — the entry should move in Google
 Calendar. Then cancel it — the entry should disappear or show as cancelled.
+
+---
+
+### v2-51 — A guest who wants to join has nowhere to go
+
+**Status:** Not started
+**Reported:** by Rob, 2026-11-29, while seeding `stage.dinnerbears.com` for the
+DinnerBears import rehearsal. Deferred deliberately until after the cutover.
+
+A member shares a guest link for a dinner. The guest opens it, RSVPs, and the
+confirmation page offers a **Join** button — "Want to discover future dinners
+and join the group?". It is the one moment the app has a non-member who has
+just demonstrated interest and whose email address it already holds.
+
+**The button is a dead end.** It is a plain
+`<a href="/login">` — no invite token, no event, no email
+(`guest-rsvp/guest-rsvp.component.ts:138` and `:174`, on the `confirmed` and
+`used` states). Registration is invite-gated, so the guest lands on the login
+page, tries to sign up and is refused: `auth.service.ts:169` throws
+`no_invite` whenever no token is present and the caller is not the admin
+bootstrap. Nothing on the page explains why, and the guest has no way to ask.
+
+The only route through is for an admin to notice unaided and send a member
+invite by hand. That is what happened on stage on 2026-11-29 — invites 9 and 10
+in `dinnerbears_stage` were issued manually from the admin screen, which is why
+they are `type = member` with a NULL `event_id`, and why user 6 carries
+`invite_source = 'direct'` and `invited_by = 2` (the admin) rather than any
+trace of the guest link they actually came from.
+
+**Confirmed against this repo at `8ea5f08`**, read-only:
+
+| Claim | Verified |
+| --- | --- |
+| Join carries no token | `guest-rsvp.component.ts:138`, `:174` — `href="/login"`, no query |
+| Registration refuses a tokenless signup | `auth.service.ts:169-170` — `AuthFlowError('no_invite')` |
+| A guest link knows the email | `event_guest_links.recipient_email`, set at issue |
+| No invite is minted anywhere in the guest flow | no `invites.create` under the guest-RSVP paths |
+| The correct pattern already exists | `events.service.ts:2355-2375` — the venue reservation path mints an `EVENT_INVITE` with `eventId`, `boundToEmail`, flavor, a 30-day expiry, and sends `/login?token=…` |
+
+**The fix is mostly a copy of a method one screen away.** The reservation path
+is the shape: mint an `EVENT_INVITE` bound to `recipient_email` with the
+event's id and city, then point Join at `/login?token=…`. `eventId` on the
+invite is what makes the rest of the item possible, and it is the field the
+manual workaround loses.
+
+**Which flavor is a product decision, and it is not neutral.**
+`create-event-invite.dto.ts:6` defaults an event invite to
+`InviteFlavor.NON_VALIDATED`, and the event's share dialog already offers both
+as badges — "Guest Member" and "Full Member"
+(`share-invites-dialog.component.ts:42`, `:55`). Only an `EVENT_INVITE` can
+produce a `non_validated` user at all: `auth.service.ts:193` requires
+`type === event_invite` **and** `inviteFlavor === non_validated` together. So
+today's dead end is also why no guest has ever become a Guest Member — the
+role is unreachable from the guest path, not merely unused.
+
+#### The second half: joining does not connect you to the dinner you attended
+
+Even when a guest does become a member by the manual route, nothing ties the
+new account to what it came from:
+
+- **No RSVP is created for the event they are attending.** On stage, event 8's
+  RSVPs are users 4 and 5 only. User 6 — `rtippenhauer+post@gmail.com`, a real
+  member, physically coming — is counted solely inside user 5's
+  `additional_guests = 2`. They cannot change their own attendance, and an
+  organiser reading the list sees a guest name and a member who appears to be
+  going to nothing.
+- **`event_guest_links` gains no reference to the user it became.** Row 1 keeps
+  `recipient_email` and `used_at` and stops there. The guest and the member are
+  two unrelated records that happen to share an address.
+- **Attribution lands on the wrong person.** The guest link was created by user
+  5; the new member is credited to user 2.
+
+This is the same family as the deferred attendee-count problem — guest rows and
+RSVP rows tallied separately, so the two never reconcile. Worth fixing together
+rather than twice.
+
+**Definition of Done.** A guest who clicks Join completes registration without
+an admin touching anything; the invite they redeem carries the event; the
+resulting member holds their own RSVP for that dinner; `event_guest_links`
+records which user the link produced; and the attendee list counts them once.
+
+---
+
+### v2-52 — Enabling push can report success and subscribe nothing
+
+**Status:** Not started
+**Found:** 2026-11-29, seeding the DinnerBears import rehearsal. Three attempts
+to enable push on an iOS home-screen PWA produced no row and no error; the
+fourth, minutes later, worked. The difference was elapsed time, not anything
+Rob did.
+
+The service worker is registered with
+`registrationStrategy: 'registerWhenStable:30000'` (`app.config.ts:29-32`), so
+it is not available immediately after launch — it registers when the app goes
+stable, or 30 seconds in, whichever comes first. Until then
+`swPush.isEnabled` is `false`, and `requestSubscription()`
+**returns silently** rather than failing:
+
+```ts
+if (!this.swPush.isEnabled || !vapidPublicKey) return;   // push.service.ts:38
+```
+
+Both call sites treat that quiet return as success
+(`profile-notifications.component.ts:342-343` and
+`profile-settings.component.ts:769`):
+
+```ts
+await this.pushService.requestSubscription();
+this.snackBar.open('Push notifications enabled!', 'OK', { duration: 3000 });
+```
+
+So a member who taps Enable in the first seconds after opening the app is told
+push is on, no subscription is created, and nothing anywhere records a problem.
+They then do not get notifications and have no reason to try again — the app
+already told them it worked. This is the same silence the cutover smoke test is
+built around, except it is ours rather than the import's.
+
+**Confirmed against this repo at `8ea5f08`**, read-only. Verified on v1 stage by
+observation and on this repo by reading; the code is identical in both.
+
+| Claim | Verified |
+| --- | --- |
+| SW is not ready at launch | `app.config.ts:29-32`, `registerWhenStable:30000` |
+| A missing SW returns quietly | `push.service.ts:38` |
+| Both call sites claim success anyway | `profile-notifications.component.ts:342`, `profile-settings.component.ts:769` |
+| VAPID absence takes the same path | same line — an unconfigured deployment also reports success |
+
+**Fix shape.** Have `requestSubscription()` throw a distinguishable error
+instead of returning (`SW_NOT_READY`, `PUSH_UNCONFIGURED`), and have the
+handlers either await readiness — `swPush.isEnabled` resolves once the worker
+registers — or say "still starting up, try again in a moment". A success
+message should only follow a POST the server accepted.
+
+#### Two smaller things found alongside it
+
+**Turning push off is a no-op.** `unsubscribe()` locates the current
+subscription with `requestSubscription({ serverPublicKey: '' })`
+(`push.service.ts:51-55`); an empty key cannot resolve it, so the call rejects,
+`.catch(() => null)` returns `null`, and the method returns before unsubscribing
+or sending the DELETE. The row stays on the server and the browser keeps its
+subscription. On iOS the only way out is deleting the home-screen app.
+
+**`manifest.webmanifest` is served as `application/octet-stream`**, on both
+stage deployments, where it should be `application/manifest+json`. iOS accepted
+it, so this is not the cause of anything above, but it is a one-line nginx fix
+and the wrong type is the kind of thing a future browser version stops
+tolerating.
+
+---
+
+### v2-56 — Disabling Brevo does not disable Brevo
+
+**Status:** Complete — merged to `main` 2026-12-06, tag `v2-56`. Confirmed on
+stage by Rob the same day. Superseded detail follows:
+**Was:** code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**awaiting the stage pass** — not yet built into a v2-stage image
+**Reproduced live on stage, 2026-12-06**, which is the clearest evidence
+this item has. Stage tenant 1 has `brevo_enabled = 0`, and two password
+resets went out through Brevo anyway, minutes apart:
+
+```
+276  password_reset  sent  brevo  created 05:23:25  sent 05:23:25  (immediate)
+275  password_reset  sent  brevo  created 05:22:47  sent 05:22:47  (immediate)
+277  invite          sent  gmail  created 05:24:17  sent 05:24:35  (queued)
+```
+
+`created_at = sent_at` marks the immediate path. The invitation a minute
+later went through the queue and correctly fell through to Resend, so the
+toggle was working for queued mail and ignored for everything else —
+exactly the split this item describes. **The fix is on the branch and has
+never been deployed**, so this is still live on both deployments.
+
+**Found:** by Rob, 2026-12-04, during the DinnerBears stage cutover.
+**Does not block the prod migration** (Rob, 2026-12-04) — the cutover is
+protected by `docs/CUTOVER_RUNBOOK.md` step 9b, which says to enable the
+provider explicitly and to prove a *queued* message sends rather than trusting
+the Setup check.
+
+The Setup check reported **"Passed — mail works both ways"** on
+`stage.dinnerbears.com` at the same moment an invitation to a new member sat in
+the email log at `blocked`. Both were true, and that is the defect: the one
+feature built to answer *"can this community send mail?"* answered yes when the
+answer was no.
+
+**The two paths gate on different things.** An immediate send —
+`EmailService.sendNowOrThrow` → `sendBranded` → `brevo.send` — checks
+`sendingIsBlocked` and `BrevoService.isConfigured()`, which is the API key plus
+the From address. It never reads `brevoEnabled`. The dispatcher, which carries
+everything queued, requires `providerConfig.brevoEnabled` as well. The self-test
+takes the immediate path deliberately (`mail-selftest.service.ts` gates on
+`isConfigured()` so a refused credential surfaces as a finding rather than as a
+message queued and forgotten), so it cannot see the flag that stops the queue.
+
+**This is the import's normal landing state, not an exotic one.** The import
+forces `brevoEnabled: false` with the credentials withheld, and entering a key
+on Admin → Email does not flip the toggle. So every imported community is in
+exactly this configuration until somebody notices, and the check actively
+reassures them while they are.
+
+**The same gap has a second, worse face, found the same night.** Rob switched
+Brevo **off** and Resend on, then registered two accounts. The invitation went
+through the dispatcher, honoured the flag, and sent via Resend. Both
+verification emails went via **Brevo**, which was switched off, and the email
+log says so.
+
+`EmailService.sendNow` — password resets, password-changed notices, security
+alerts, email verification, and several event mails — calls `sendBranded` →
+`brevo.send()` and consults only `sendingIsBlocked` and, inside BrevoService,
+`isConfigured()`. It never reads `brevoEnabled`. So the toggle stops the queue
+and nothing else.
+
+That is not only a misleading check, it is a control that does not control. An
+operator disabling Brevo because a key leaked, or because the account is over
+budget, keeps sending through it — and the one screen they would look at to
+confirm reports `brevo` beside each message while displaying the provider as
+off. **The fix therefore has to reach `sendNow`, not only the self-test.**
+Deciding what "off" should mean for a password reset is the real question: most
+likely fall through to Resend as the dispatcher does, and fail loudly if neither
+provider is permitted, rather than silently using the disabled one.
+
+**Rob is happy with either fix, and both are small** (2026-12-04): have the
+check assert `brevoEnabled` as well as `isConfigured()`, or reword it so it
+claims only what it proves. The first is better — a green check that means less
+than it says is worse than no check at all. Doing both is better still: assert
+the flag, and have the failure message name the toggle rather than the
+credentials, since that is the cause it will now be catching.
+
+**Deferred until after the DinnerBears cutover** at Rob's call. The cutover
+risk is covered by `docs/CUTOVER_RUNBOOK.md` step 9b, which now says to enable
+the provider explicitly and to prove a *queued* message sends rather than
+trusting the check.
+
+#### Stage check
+
+On a community with a Brevo key and From address set, switch the provider off.
+The Setup check must now fail, and say so in terms of the toggle. Switch it back
+on, re-run, and confirm it passes — then send an invite and watch the queue row
+reach `sent`, which is the thing the check is standing in for.
+
+**Stage tenant 44 will still read `passed` from before the fix**, earned
+through Brevo while Brevo was switched off — see `v2-76`. Re-run the check
+there so the recorded pass describes the provider that now sends.
+
+**On a community that falls through to Resend, expect `sent` and not
+`delivered`.** Stage tenant 44 is exactly that shape — Brevo off with a key,
+Resend overflow on — so it is the one that will show this. The self-test's
+delivered leg comes only from `recordDelivered`, which matches on a provider
+message id, and the sole webhook route is `@Post('brevo')`. The test still
+**passes**, because `recordReply` keys on the nonce alone and sets `passed`
+whatever the prior state — it simply skips the middle state. So a stalled
+Resend self-test cannot distinguish "not delivered" from "delivered, not
+replied to", which is a real loss of signal and not a regression: the
+dispatcher's Resend path always behaved this way, and `v2-56` is only what
+makes the self-test able to reach it.
+
+**This is our gap and not Resend's** — see `v2-77`. Resend does report
+delivery events, and `sendBranded` returning `messageId: null` for a Resend
+send is a choice this codebase makes, not a limit it is under.
+
+---
+
+### v2-57 — The email log calls Resend "gmail"
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-04, while testing Resend overflow on the DinnerBears
+stage cutover. **Explicitly not a blocker for the prod migration** (Rob,
+2026-12-04).
+
+**Reproduced live on stage, 2026-12-06.** Rob sent an invitation from the
+root tenant with Brevo off and Resend overflow on. `email_queue` row 277:
+`category=invite`, `status=sent`, **`provider=gmail`**, created 05:24:17 and
+sent 05:24:35. Gmail's own headers on the delivered message read
+`mailed-by: rsend.communityeventsproject.com`, which is the Resend Forge
+Return-Path. So the row says Gmail, the message went via Resend, and no
+Gmail transport was involved at any point.
+
+**Confirmed to go ahead, 2026-12-05**: "adding another provider, let's fix the
+enum, we will keep both." This closes a sequencing worry raised the same day.
+A provider comparison had put Resend's replacement in question, and `v2-57`,
+`v2-77` and `v2-78` all commit to Resend more deeply — renaming the stored
+value to `resend` and then dropping the provider would have left a third
+fossil beside the `gmail` value and the 500 limit, both of which came from
+exactly that. Resend stays, so the rename is safe to run.
+
+**A third provider is a later enum value, not a reason to redesign this.**
+Adding one costs a migration whether the enum holds two values or three, so
+there is nothing to pre-build here; what matters is that the two values it
+holds name the providers that exist.
+
+With Brevo switched off, an invitation went out through Resend and the admin
+Email Log recorded its provider as **`gmail`**. The send itself is correct and
+`resend_sent_today` increments properly; only the label is wrong.
+
+**Two call sites write it**, as of `v2-56`. `EmailDispatcherService.sendOne`
+was the only one when this was found:
+
+```ts
+await this.resend.send({ ... });
+patch.provider = EmailProvider.GMAIL;
+providerConfig.resendSentToday += 1;
+```
+
+and `EmailService.recordImmediateSend` now does the same for the immediate
+path, which before `v2-56` could not reach Resend at all. **Both must change
+together**, or the rename fixes the queued sends and leaves every password
+reset, verification and invite still filed under `gmail`.
+
+The cause is that `enum email_queue_provider` still holds only `brevo` and
+`gmail`. v1's migration `1749000019000-ReplaceGmailWithResend` swapped the
+*service* and left the enum value alone, and v2 inherited it — so every
+Resend send ever made, in both versions, is filed under a provider neither
+codebase has.
+
+**Worth fixing for when it is read.** The Email Log is the screen an operator
+opens during a mail problem, and it currently names a provider that does not
+exist here — sending whoever is debugging at 1am hunting for Gmail SMTP
+settings that were deleted a year ago.
+
+**It is a data-moving migration**, so it needs hand-testing against a populated
+database: the e2e harness only ever builds an empty one, and existing rows must
+be rewritten. Add `resend` to the enum, backfill `gmail` → `resend`, drop
+`gmail`, then change both call sites above. `docs/DATABASE_SCHEMA.md` and
+[[hand-testing-data-migrations]] cover the scratch-database procedure.
+
+**Dropping the value is safe, and is safest now** (confirmed with Rob,
+2026-12-05, who chose the pure rename over keeping `gmail` for a future Gmail
+sender). There is no Gmail transport anywhere in v2 — `GMAIL_USER` and
+`GMAIL_APP_PASSWORD` are classified in `env-classification.ts` but read by
+nothing, as `tenant-secret-keys.ts` says — so **no `gmail` row in either
+database is a genuine Gmail send**, and the backfill cannot mislabel one. Both
+v2 databases were checked on 2026-12-05: the only `gmail` rows are ids 268 and
+273 on stage tenant 44, both Resend. That stops being true the moment a real
+Gmail path writes a row, which is the argument for doing this before adding
+one rather than after.
+
+#### Stage check
+
+Switch Brevo off with Resend configured, send anything, and confirm the Email
+Log row reads `resend`. Then confirm older rows that said `gmail` now also read
+`resend` rather than being left behind by the backfill.
+
+---
+
+### v2-59 — A single +1 stops Muse removing anybody from a Facebook event
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, within an hour of the DinnerBears cutover. Muse
+added him to the Winterfest event (87) to prove the sync wrote through, then
+could not take him off again. He read it correctly on sight: "if there's a +1
+Muse can't remove someone from the list. It showed a mismatch on the counts."
+
+**The guard is right and its arithmetic is wrong.**
+`facebook-sync.service.ts` refuses to remove anybody from a list it believes it
+only partially received, which is correct — a dropped page of guests must never
+silently delete the people it failed to see. It decides completeness like this:
+
+```ts
+const complete =
+  entry.going_count === undefined || entry.going_count === entry.guests.length;
+```
+
+**`going_count` counts heads; `guests.length` counts accounts.** A member
+bringing one guest is 2 in Facebook's going count and 1 entry in the payload,
+carrying `plus_ones: 1`. So on any event where a single person has a +1 the two
+numbers can never agree, `complete` is false on every sync forever, and
+`clearSourceForMissing` is never reached. The feature does not error — it
+reports a warning nobody is required to read and quietly stops removing people.
+
+**Event 87 is the worked example.** `last_going_count` 5, the site counting 4
+going (three members plus Jason Foltz as somebody's +1), and one
+`facebook_sync` RSVP carrying `facebook_guest_count: 1`. That single guest is
+the whole discrepancy, and it was enough to disable removal for the event.
+
+**Definition of done**
+
+- Compare like with like: `going_count` against `guests.length` plus the sum of
+  `plus_ones` across the payload, so a complete list with guests reads as
+  complete. Keep the guard itself — only the right-hand side changes.
+- Decide this at ONE place. The count arrives from Muse and is interpreted
+  here; a second interpretation elsewhere is how the two drift apart again.
+- A spec with a payload of three accounts where one carries `plus_ones: 1` and
+  `going_count: 4`, asserting that `complete` is true and a missing account is
+  removed. The regression this fixes is invisible without it, because nothing
+  throws.
+- The warning text should say which number it compared and what it got.
+  "going_count didn't match the guests sent" is true but does not tell an
+  operator that a +1 caused it, which is why this took a cutover to find.
+
+**Not to be fixed by dropping the guard.** Rule 12 exists because a partial
+read that removes everyone is worse than a stale list: the people it deletes
+are really going, and the dinner loses its headcount with no error anywhere.
+
+---
+
+### v2-60 — The root tenant's front door tells nobody the story
+
+**Status:** **Done.** Merged to `main` 2026-12-05 (PR #74) and deployed the
+same day in commit `8d0ce48`.
+**Found:** by Rob, 2026-12-05, hours after the cutover. He had just rewritten
+the root tenant's Our Story and uploaded a story image, saw neither on
+communityeventsproject.com, and asked the right question: "Why is the image not
+showing up? It's a different page since I'm not logged in?" It is.
+
+**One tenant is the exception, and it is the one visitors see.** On every
+community, a signed-out visitor to `/` gets `HomeComponent`, which renders
+`home_hero_html`, `about_story_html`, `home_howitworks_html` and the story
+image — all editable from the admin panel. On the root tenant `rootLandingGuard`
+hands `/` to `LandingComponent` instead, and that page is compiled into the
+image: its only dynamic value is `brandName()`. So the operator's own front door
+is the one page in the product its operator cannot edit, and the story they
+wrote has nowhere to appear.
+
+**It also forked the narrative.** The CEP origin story now exists twice — once
+as prose in `landing.component.html`'s `.origin` section and once in the
+`about_story_html` row — free to disagree the moment either is touched.
+
+**Definition of done**
+
+- The story band is ONE component, mounted by both pages. Extracted to
+  `shared/components/story-section/`, content passed in, nothing fetched
+  inside it — which is also the shape REQ-CMS-01.3 needs a block to have.
+- `LandingComponent` renders the operator's `about_story_html` and story image
+  when there are any, and the existing compiled-in `.origin` copy when there
+  are not. A fresh deployment must never show a gap where the section is.
+- `hasContent` moves to `shared/utils/` — the rich-text editor stores
+  `<p><br></p>` for "empty", so every surface that hides a block needs the same
+  test rather than its own.
+- `HomeComponent` renders identically to before. The markup and styles move
+  verbatim; this item changes what the landing page shows, not what members see.
+
+**Deliberately NOT in this item.** The signed-out root `/` still goes to the
+landing page rather than the member home page — showing a prospective customer
+the operator's own test community's events, stats and leaderboard is worse than
+the problem being fixed. Generalising editable pages beyond this one band is
+REQ-CMS-01.2/.4, and Rob has already said he wants the same treatment for
+tippenhauerworks.com and future app pages, so the band being shared is the
+down payment on that rather than a workaround for it.
+
+---
+
+### v2-61 — An uploaded file belongs to no community
+
+**Status:** In Progress — next up after `v2-56`'s merge, 2026-12-06.
+**Found:** by Rob, 2026-12-05, reasoning from the tenant purge to the thing
+underneath it: "that means we can't scope the photos to a tenant, you can see
+other tenants photos."
+
+**Uploads are partitioned by category, never by community.** `main.ts:130-142`
+mounts seven directories — `locations`, `achievements`, `custom-icons`,
+`branding`, `avatars`, `reports`, `feedback` — through `useStaticAssets`.
+Nothing in the path or the filename records which community a file belongs to,
+and `useStaticAssets` applies no guard: these are served to anybody who asks,
+signed in or not, tenant resolved or not.
+
+**So the only index of who owns a file is the database rows that point at it.**
+Every other scoping rule in this codebase is enforced by
+`tenant-scope.extension.ts`; uploads sit entirely outside it, because they are
+not rows.
+
+**Two consequences, and the second is the one that makes it urgent.**
+
+1. **A URL is the whole authorization.** A member of one community holding a
+   URL from another can fetch it, as can anyone who has never signed in. Files
+   cannot be enumerated — names are `<timestamp>-<random>.<ext>` and Express
+   serves no directory listing — so this is not a browsable archive. But it is
+   security by unguessable URL, and URLs leak the ordinary ways: a forwarded
+   mail carrying a story image, a cached page, a shared link, browser history.
+   `reports/` and `feedback/` are the sharp end — those are screenshots members
+   attached to bug reports, which is precisely the material most likely to show
+   somebody else's name or address.
+2. **Deleting a community orphans its files instead of erasing them.**
+   `tenant-purge.ts` performs no filesystem operations whatsoever — it deletes
+   rows, in a carefully worked out order, and stops. The rows it deletes are the
+   only record of which file belonged to the community being erased. So after a
+   deletion the files remain on disk and remain publicly fetchable, with nothing
+   left anywhere that could identify them for cleanup. A community erased at its
+   own request still has its members' photographs on the server.
+
+**Definition of done**
+
+- A file's owning community is recoverable **without the database row** — the
+  storage path is the obvious answer (`<category>/<tenantId>/<name>`), and it
+  is what makes the purge possible at all.
+- Serving goes through something that can refuse: resolve the tenant, compare
+  it with the file's, and 404 on mismatch rather than 403, which confirms
+  existence. `useStaticAssets` cannot do this, so these paths stop being static
+  mounts.
+- `tenant-purge.ts` deletes the community's upload directory in the same
+  operation that deletes its rows, and says in its own comment why it must.
+- **Existing files must be migrated, not left behind.** Every stored URL in
+  the database points at the old flat path; a change that only affects new
+  uploads breaks every photograph taken before it. This is a data-moving
+  migration and needs hand-testing against a populated database
+  (`docs/DATABASE_SCHEMA.md`, and the standing rule that the e2e harness only
+  ever sees an empty one).
+- Decide deliberately whether `branding/` is public. A community's logo appears
+  in mail that Brevo mirrors from its own servers, so it probably must be — but
+  that should be a decision in a comment, not an accident of the current mount.
+
+#### Orphan sweep, done 2026-12-05
+
+The first half of this item — finding what the missing ownership record has
+already cost — was run by hand on the production uploads volume.
+
+**57 files, 47.1 MB, quarantined** to
+`/mnt/user/appdata/communityevents/uploads-orphaned-2026-12-05/`, a sibling of
+`uploads/` and therefore outside every served path. Moved, not deleted, at
+Rob's call: **review for a week or two, then remove.**
+
+- `(root)` 10 · `branding/` 21 · `locations/` 22 · `profiles/` 4
+- Oldest 2026-06-07, newest **2026-11-23** — nothing from the cutover or
+  after, which is what made it safe to touch a live volume.
+- The 10 root-level files are the bug `main.ts` documents in its own comment:
+  attachments written to the uploads root and returned under a URL nothing
+  serves. They were never reachable.
+
+**How "orphaned" was established**, since a wrong answer deletes a member's
+photograph: a full `mysqldump` was searched for every filename-shaped token
+rather than a hand-listed set of columns — `about_story_html` and announcement
+bodies embed upload URLs in rich text, so a column list would have missed them.
+Three independent passes agreed on the same 57: raw match, a second pass with
+quoted-printable soft breaks unwrapped (stored mail splits long URLs across
+lines), and a stem search across the whole dump, which found zero hits. The
+detection was re-run immediately before the move and agreed exactly — no file
+newer than the first pass was swept up.
+
+**Verified after the move:** 1066 files on disk, 1066 referenced paths, zero
+referenced files missing. Every branding and custom-icon URL was fetched from
+the origin with a cache-buster and returned 200.
+
+The reverse check found no broken images: 35 referenced names had no file, and
+all 35 were benign — 34 `bear-*` avatar assets shipped in the frontend bundle,
+and one Google Fonts URL inside an email body that the pattern split on a line
+break.
+
+**This sweep is not the fix.** It cleans up what the missing ownership record
+has cost so far; the item stays open until a file's community is recoverable
+without the database row.
+
+**Why it did not block the cutover.** The deployment ran one real community
+until 2026-12-05. Cross-tenant reads need a second community whose files are
+worth reading, and the orphaning only matters once a community is deleted,
+which has never happened in production.
+
+---
+
+### v2-62 — Calendar entries are stamped five hours early
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, comparing calendar feeds either side of the
+import.
+
+v2 writes `LAST-MODIFIED:20261118T174237Z` where v1 wrote `224237Z`, and
+`SEQUENCE` is low to match. **The stored values are identical in both
+databases**, so nothing was lost in the import — this is the rendering of a
+stored timestamp, and the server stores local Eastern time rather than UTC,
+which is a five-hour difference in November.
+
+**Low impact today only by accident.** Every UID changed at the cutover, so
+calendars treated every entry as new and never had to compare sequences. The
+bug bites the next time an event is edited and a calendar has to decide which
+version is newer.
+
+**Definition of done**
+
+- Fix the conversion where it happens, not at the call site.
+- **Audit every other place the same conversion is made.** A timestamp written
+  five hours early in one file is a sign the rule is misunderstood, not that
+  one line was typed wrong; `DTSTAMP`, `CREATED` and the reminder arithmetic
+  all deserve the same look.
+- A spec that pins a known local time to its expected `Z` value, so the next
+  person cannot "fix" it back.
+
+---
+
+### v2-63 — A blocked email can never be retried
+
+**Status:** Complete — merged to `main` 2026-12-06, tag `v2-56`. Confirmed on
+stage by Rob the same day. Superseded detail follows:
+**Was:** code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**awaiting the stage pass** — not yet built into a v2-stage image
+**Found:** by Rob, 2026-12-05, trying to re-send Don's invitation after
+enabling the provider. It had been queued while sending was off, so it sat at
+`blocked`, and the retry button did not touch it.
+
+`EmailService.retryFailed` (`email.service.ts:969`) updates only
+`status: FAILED`:
+
+```ts
+where: { status: EmailQueueStatus.FAILED },
+```
+
+`BLOCKED` is the status a message takes when the provider was off at queue
+time — which, per `v2-56`, is the normal landing state of every imported
+community. So the one status most likely to need a retry is the one status
+retry ignores, and the only way out was to revoke the invitation and have
+somebody send a new one.
+
+**Definition of done**
+
+- Retry covers `BLOCKED` as well as `FAILED`, or the screen offers a separate
+  action that does and says what it will send.
+- The count reported back distinguishes the two, because retrying a blocked
+  message is an operator saying "the provider is fixed now", which is a
+  different claim from "try that failure again".
+
+---
+
+### v2-64 — An invitation cannot be re-sent
+
+**Status:** Complete — merged to `main` 2026-12-06, tag `v2-56`. Confirmed on
+stage by Rob the same day. Superseded detail follows:
+**Was:** code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**awaiting the stage pass** — not yet built into a v2-stage image
+**Found:** by Rob, 2026-12-05, same incident as `v2-63`.
+
+`InvitesService` (`invites.service.ts:61-71`) refuses a second invitation to an
+address that already has a live one — correct, or an admin pressing a button
+twice sends two. But there is no path that re-sends the existing invitation
+either, so when the first send fails for a reason outside the invitation
+(provider off, as here), the only route forward is to revoke the row so the
+duplicate guard stops matching, and ask somebody to create it again from
+scratch.
+
+**Definition of done**
+
+- A **Resend** action on an existing live invitation that re-queues the mail
+  without minting a new token, so links already sent keep working.
+- It must be visible where the failure is visible. An admin who sees an invite
+  stuck at `blocked` should be able to act on it there.
+- Resending does not extend the expiry silently — if it should, say so on the
+  button, because `v2-51`'s 48-hours-means-48-hours work is in the same area.
+
+---
+
+### v2-65 — Entering a provider's credentials does not turn the provider on
+
+**Status:** Complete — merged to `main` 2026-12-06, tag `v2-56`. Confirmed on
+stage by Rob the same day. Superseded detail follows:
+**Was:** code complete on `v2-56-email-provider-controls` (`7e5d79e`),
+**awaiting the stage pass** — not yet built into a v2-stage image
+**Found:** by Rob, 2026-12-05: "adding a new email provider should either turn
+it on or pop up a message that it needs turned on."
+
+Saving a Brevo key and From address leaves `brevoEnabled` exactly as it was,
+and nothing on the screen says so. The import sets it false deliberately, so
+for an imported community the natural sequence — paste the credentials, run
+the Setup check, see it pass (`v2-56`), send an invitation — ends with the
+invitation `blocked` and no indication why.
+
+**Definition of done**
+
+- Either saving credentials for a provider that is off offers to enable it, or
+  the screen states plainly that the provider is still off and will not send.
+  Silently saving half a configuration is the thing to stop doing.
+- Pairs with `v2-56`. That item makes the check tell the truth; this one stops
+  the operator needing the check to find out.
+
+**Explicitly not auto-enabling without saying so** (Rob, 2026-12-05). He
+enabled it by hand at 19:44 on 2026-12-04 after testing and expects that to
+stay a decision, not a side effect.
+
+---
+
+### v2-66 — Every community's app installs as "CommunityEvents"
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, adding DinnerBears to his iPhone Home Screen
+and being offered "CommunityEvents" with the DinnerBears icon.
+
+`public/manifest.webmanifest` and `index.html`'s `apple-mobile-web-app-title`
+are static files served before Angular boots, so they carry the deployment's
+name and icons rather than the community's. `frontend/CLAUDE.md` already warns
+that these two files have no CSS-variable indirection and do not follow admin
+branding; the consequence nobody had met until today is that the installed app
+— the icon on a member's phone — wears the wrong name.
+
+**Definition of done**
+
+- The manifest is served per tenant, resolved the way every other tenant
+  decision is, rather than shipped as a static asset.
+- `apple-mobile-web-app-title` and the icon set follow it.
+- **Members who already installed the app keep working.** An existing Home
+  Screen web clip holds the old manifest, and `v2-52`'s push findings came out
+  of exactly that staleness — so the item is not done until re-adding is
+  either unnecessary or clearly signposted.
+
+---
+
+### v2-67 — The push error names a setting that does not exist
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, after an announcement did not reach his phone.
+
+Enabling notifications failed with **"Could not enable push notifications.
+Please try again."**, and the in-app settings screen said notifications were
+blocked — pointing at a browser permission. On iOS, Web Push only works inside
+a standalone Home Screen PWA; the permission the message implies is not where
+the user is being sent, and "try again" does not describe the fix, which was to
+re-add the app to the Home Screen.
+
+**Definition of done**
+
+- On iOS, detect that the page is not running standalone and say that
+  specifically: this must be opened from the Home Screen icon.
+- Stop saying "try again" for a condition that repeating will not change.
+- Related to `v2-52`, which is about the subscription silently not happening;
+  this one is about what the member is told when it does not.
+
+---
+
+### v2-68 — The releases screen shows all 33 releases at once
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, after the release history rebuild restored v1's
+full list.
+
+The screen was written when there were eight entries and renders every release
+in full. There are now 33, and 2.0's note alone is long.
+
+**Definition of done**
+
+- Collapse to a list of versions with the newest expanded, or paginate — either
+  is fine, as long as a member can find a version without scrolling past every
+  one that came after it.
+- The unread/last-seen behaviour (`last_seen_release_id`) must survive it.
+
+---
+
+### v2-69 — Every community's Terms names the same legal entity
+
+**Status:** Not started
+**Found:** 2026-12-05, reviewing what the cutover made visible.
+
+`LEGAL_ENTITY_NAME` is a deployment-wide environment variable, but the Terms
+of Service and Privacy Policy it fills in are per-community documents. A
+community on its own domain, with its own mail and its own members, publishes
+legal documents naming somebody else's entity.
+
+**Definition of done**
+
+- The entity is a per-community setting, falling back to the deployment value
+  when blank — the same most-specific-first shape `AppConfigService` already
+  uses for contact addresses.
+- A community that has not set one must not silently publish the operator's.
+
+---
+
+### v2-70 — Documents and tooling still describe the pre-cutover world
+
+**Status:** Not started
+**Found:** 2026-12-05, during and after the cutover.
+
+Small, but each one misleads somebody doing something consequential:
+
+**Corrected 2026-12-05:** this item originally claimed `CLAUDE.md` and the
+`/stage` skill were stale because stage had been renamed to `demo.`. They are
+not, and the rename was temporary.
+
+Rob switched the stage deployment's DinnerBears tenant from
+`stage.dinnerbears.com` to `demo.dinnerbears.com` **to test images in email**,
+then flipped it back. The reason it works is the reason it cannot stay: NPM's
+`$lan_only` map matches any host containing `stage.` and returns 444 to
+anything not from home, the office, WireGuard or Cloudflare-with-a-home-client.
+Brevo mirrors email images from its own servers at send time, so on a `stage.`
+host that fetch is refused and every image in the mail renders broken. A host
+without `stage.` in it is reachable publicly — which is exactly what the lock
+exists to prevent, so it is a deliberate temporary swap, not a fix.
+
+**Stage is LAN-only again as of 2026-12-05, which is the intended state.** The
+cost is that email images cannot be verified on stage without repeating the
+swap. The root tenant was never renamed: `communityevents_stage` holds
+`stage.communityeventsproject.com` for it, confirmed against the database. A
+404 from `demo.communityeventsproject.com` is the correct answer for a host no
+tenant claims, not a broken `domain` row.
+
+**This is worth a real item rather than a note.** Proving a community's mail
+chain on stage requires either the swap above or an exemption in the
+`$lan_only` map, and `v2-48`'s self-test is the feature that most needs it.
+
+- `/v2-done` step 2 instructs an edit to CLAUDE.md sections that no longer
+  exist ("Completed v2 Items", "Current v2 Work Item", "V2 Rewrite Status"),
+  so the command cannot be followed as written and was skipped on 2026-12-05.
+
+---
+
+### v2-71 — Member-only profile photos are cached by Cloudflare and served to anybody
+
+**Status:** **Done.** Fix merged to `main` 2026-12-05 (PR #75) and deployed
+the same day in commit `8d0ce48` to stage and both production hosts. All 11
+production profile-photo URLs were purged at the edge and re-checked: each now
+answers `401` with `cf-cache-status: BYPASS`. Closed.
+**Found:** 2026-12-05, while inventorying orphaned uploads for `v2-61`. An
+unauthenticated `curl` of a profile photo returned `200 image/jpeg`.
+
+**The code gets this right and the CDN undoes it.**
+`ProfilePhotosController` exists precisely so profile photos are not public —
+its own comment says "streamed through this route so they're only viewable by
+signed-in members, not the open web" — and `main.ts` deliberately leaves
+`profiles/` out of the static mounts for the same reason. The guard works: a
+request for a file that does not exist returns **401**.
+
+But the response for a file that *does* exist carries
+
+```
+cache-control: max-age=49586
+expires: Sun, 06 Dec 2026 05:30:00 GMT
+```
+
+with no `private` and no `no-store`, because it is `res.sendFile`'s default.
+Cloudflare caches image extensions by default, so the first signed-in member to
+view a photo puts it in the edge cache, and from then on **anyone** with the
+URL gets it without credentials, for roughly fourteen hours, renewed on every
+hit.
+
+**Proved, not inferred** (2026-12-05):
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/uploads/profiles/<real>.jpg` | `200 image/jpeg`, `cf-cache-status: HIT`, `age: 9019` |
+| the same URL with `?cb=<random>` | **401** — cache bypassed, guard enforced |
+| `GET .../profiles/<nonexistent>.jpg` | **401** |
+
+The query string is the whole difference, which is why this survived: every
+test anyone would run by hand, and the app itself, request the bare URL.
+
+**Definition of done**
+
+- The response sets `Cache-Control: private, no-store` (and no `Expires`)
+  before the body is sent. `res.sendFile` will not do this on its own.
+- **Purge the existing Cloudflare cache for this path** — fixing the header
+  does not evict what is already at the edge.
+- Decide whether an edge rule should refuse to cache `/api/v1/uploads/profiles/*`
+  regardless, as defence in depth: a header is one `sendFile` away from being
+  lost again, and the next private category added will inherit the same trap.
+- **Audit every other authenticated route that returns a file.** The report and
+  feedback attachment mounts are the ones to look at first, since those are
+  screenshots members attached to bug reports.
+- A spec asserting the header on this route, because nothing else in the
+  system will ever notice its absence.
+
+**Relationship to `v2-61`.** That item is about uploads having no owning
+community. This one is narrower and worse: a category the code *does* protect
+is unprotected in production anyway. Fixing `v2-61` by moving everything behind
+a guard does not fix this — a guarded response with a public cache header is
+still public.
+
+---
+
+### v2-72 — A token can be issued that no route will ever accept
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, after issuing a token on Admin → Automation
+Accounts for the Claude automation account imported from v1. The screen
+reported it connected, correctly — the token is real, stored, unrevoked and
+good until 2027-02-03. It authenticates nothing.
+
+**Issuing and verifying disagree about what an integration account is.**
+
+```ts
+// integrations.service.ts — requireIntegrationAccount
+account.role !== UserRole.MUSE && account.role !== UserRole.AUTOMATION
+    -> "That account is not an integration account."
+
+// api-token.service.ts — verify
+if (row.user.role !== UserRole.MUSE) return null;
+```
+
+An `automation`-role service account passes the first and fails the second, so
+a token issued to it is refused on every route that accepts one — and the only
+routes that accept one are `muse/{*splat}`, the single place
+`MuseTenantMiddleware` is mounted.
+
+**Neither half is wrong on its own, which is why this survived.** `verify`'s
+restriction is deliberate and commented: Claude's automation account is a
+service account too, and must not be able to drive the Muse endpoints. The
+issuing check is the looser, older idea of "an integration account". The defect
+is that nothing reconciles them, so the admin UI offers a credential the API
+cannot honour, and the operator finds out by a 401 that says only "A valid
+integration token is required."
+
+**Definition of done**
+
+- One answer to "may this account hold an integration token", used by both
+  sides. If `muse` is the only role a token can authenticate as, then it is the
+  only role a token may be issued to, and the screen should refuse — saying
+  why — rather than minting one.
+- If `automation`-role tokens are meant to be useful, they need a route that
+  accepts them; that is a larger decision and should be made explicitly rather
+  than implied by an issuing check.
+- The 401 should distinguish "no such token" from "this token's account cannot
+  use this route". The present message sends an operator to check the token,
+  which is the one thing that is fine.
+- A spec asserting that whatever `requireIntegrationAccount` permits,
+  `verify` accepts. The two live in different modules and nothing today
+  connects them.
+
+**Related:** the account's role is deliberately mutable — automation login flips
+it up to `admin` and back to browse role-gated pages — so any reconciliation
+must survive that flip rather than reading the role once at issue time.
+
+---
+
+### v2-73 — A community can give Claude an account of its own
+
+**Status:** Not started. **Wanted** (Rob, 2026-12-05): "I would like tenants to
+be able to create a claude account for their tenant only."
+
+**This is the answer to the question `v2-72` leaves open.** That item records
+that an `automation`-role account can be issued a token no route accepts. The
+reason not to simply delete the issuing path is this: a per-community Claude
+account is wanted, and once it exists those tokens have somewhere to go.
+
+**It also resolves a tension rather than weakening it.** Automation login is
+refused for non-root tenants in production, and the comment explains why:
+`CLAUDE_AUTOMATION_SECRET` is **one platform-wide value**, so accepting it on
+any community's host would be "the operator silently acting as someone inside
+their community". That objection is about a *platform* credential reaching
+*into* a community. It does not apply to a credential a community's own admin
+creates, holds and can revoke — that is the community deciding for itself, which
+is the opposite relationship.
+
+So the shape is already right: the token names its own tenant,
+`MuseTenantMiddleware` establishes the tenant from it, and `api_tokens` is a
+scoped model. What is missing is a role whose tokens verify, and routes that
+accept them.
+
+**Definition of done**
+
+- A community admin can create a Claude account on their own Automation
+  Accounts screen, issue a token, see the prefix, and revoke it. No operator
+  involvement, and nothing platform-wide.
+- **The token reaches that community and nothing else.** This is the whole
+  requirement. It must be impossible for a token issued by one community to
+  resolve anywhere but that community — proved by a spec that presents a
+  community's token to another community's host and asserts a 401, which is
+  the test that would have caught the `v2-72` class of mistake too.
+- **It must not be able to drive the Muse routes.** `verify`'s role check
+  exists for exactly that reason and should survive: Muse's integration and a
+  community's Claude account are different things that both happen to be
+  service accounts.
+- Decide what it *can* reach, explicitly and narrowly, rather than by
+  inheriting an existing guard. "Whatever an admin can do" is the easy answer
+  and the wrong one — an automation credential sitting in a config file should
+  not be able to delete the community.
+- **Its actions are attributable.** `audit_log` already records the actor;
+  a Claude account's writes must be distinguishable from a person's, or the
+  log stops answering "who changed this".
+- The platform-wide `CLAUDE_AUTOMATION_SECRET` path stays as it is — root
+  tenant only, stage only for anything else. This item does not relax it; it
+  makes it unnecessary for the case people actually want.
+
+**Decided** (Rob, 2026-12-05): **the community's admin creates it themselves**,
+and it behaves like v1's single-tenant Claude account. No operator-created
+variant, so no consent record is needed and the 2026-08-18 rule is untouched —
+the only way a Claude account exists inside a community is that community's own
+admin making one.
+
+"Functions like the one in v1" is the behavioural spec: v1 had exactly one
+community, so its Claude account had the run of it. The v2 reading of that is
+*the same capability, bounded by the tenant* — which is what the scoping
+extension already gives any correctly-scoped caller, and why the test that
+matters is a token from one community presented to another's host.
+
+---
+
+### v2-74 — Both containers report `(unhealthy)` for ever
+
+**Status:** Complete (2026-12-06, shipped with `v2-75`, `v2-91` and `v2-92`
+in the build that holds 2.0.1; live on production 2026-12-07 as 6c3805f).
+The probe names `127.0.0.1`. No IPv6 listener was added, for the reason the
+Definition of Done gives.
+**Found:** by Rob, 2026-12-05, during the `8d0ce48` deploy. **Cosmetic** — the
+containers are healthy, and nothing acts on the status: there is no `depends_on:
+condition: service_healthy`, no orchestrator restart policy keyed on it, and
+NGINX Proxy Manager routes by hostname rather than by health. The only cost is
+that `docker ps` has been lying since the first v2 image, which makes it
+useless for the one question it exists to answer.
+
+**The probe asks the wrong address.** `Dockerfile:68`:
+
+```
+CMD wget -qO- http://localhost:8080/nginx-health || exit 1
+```
+
+The endpoint itself is fine — `docker/nginx/nginx-combined.conf:50` returns a
+flat `200 healthy`. The mismatch is one layer below. The image is Alpine, where
+`localhost` resolves to `::1` first, and nginx is listening IPv4-only:
+`nginx-combined.conf:2` is a bare `listen 8080;` with no `listen [::]:8080;`
+beside it. So `wget` connects to `[::1]:8080`, gets nothing, and the probe has
+failed three times in a row on every container that has ever run this image.
+
+**Definition of done**
+
+- The probe names `127.0.0.1` rather than `localhost`. That is the whole fix,
+  and it is preferable to adding an IPv6 listener: a loopback health probe has
+  no reason to care which stack it crosses, and a second `listen` directive
+  would be a new surface added to make a diagnostic work.
+- Confirm `docker ps` shows `(healthy)` on stage before promoting, since that
+  is now the only thing that reads it.
+
+**Related:** `scripts/promote-v2-prod.sh` is the other half of the same lesson
+from this deploy — see `v2-75`. Both are cases of a deploy-time signal that
+reads as reassuring while meaning nothing.
+
+---
+
+### v2-75 — The promote script tells you to deploy in a way that does nothing
+
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f). The closing message now
+says what `docker restart` actually does and points at the Force Update link
+in the Docker tab's **Version** column -- which is where it lives, and not in
+the container's icon menu, a distinction that cost Rob a search on the 2.0.1
+deploy.
+**Found:** by Rob, 2026-12-05, deploying `8d0ce48` to production. **This cost
+real time**, and the reason it did is the point: the advice looks like it
+worked. `docker pull` reports the new image, `docker restart` returns `0`, the
+container comes up, and it is running the old bytes.
+
+`scripts/promote-v2-prod.sh` closes with:
+
+```sh
+echo "    Production does not restart itself. Pull the new tag on Unraid:"
+echo "      docker pull $PROD_IMAGE && docker restart CommunityEvents-v2-Prod"
+```
+
+**`docker restart` cannot pick up a new image.** A container is bound to the
+image **ID** resolved when it was created, not to the tag. Re-pointing the tag
+leaves that binding alone, so restarting replays the same layers; the container
+must be recreated. On Unraid that means an **Apply** on the container's template
+in the GUI (or `docker rm` plus a recreate, which on Unraid means losing the
+template's own argument list unless it is dumped first). The health line the
+script prints next — `curl /api/v1/health` and compare `gitCommit` — is what
+eventually exposes it, but only to somebody who does not trust the step above
+it.
+
+**Definition of done**
+
+- The closing message says to recreate, not restart: Unraid GUI → the
+  container → **Apply**, which pulls and recreates in one action.
+- It keeps the `gitCommit` check, and says explicitly that the check is how you
+  know the recreate took — the one place in the deploy where a verification
+  step earns its line.
+- The same instruction is corrected wherever it has been copied. It is in
+  `docs/CUTOVER_RUNBOOK.md` twice: lines 64-65, as the way to correct a
+  `gitCommit` that reads wrong — the very check that is supposed to catch
+  this — and again at line 537 as **image rollback**, which is the worst
+  instance of it. Rolling back a bad deploy by retagging a known-good digest
+  and restarting leaves the bad image running, while the operator believes the
+  rollback is in. (`v2-70` covers the runbook's other post-cutover drift; this
+  line is a correctness fix, not drift, so it belongs here.)
+
+**Not an Unraid quirk.** Plain Docker behaves the same way, which is why the
+instruction has survived review: it is wrong everywhere, uniformly, and silent
+everywhere too.
+
+---
+
+### Also deferred, not yet an item
+
+- **The email footer banner may read better as a header** (Rob, 2026-12-05,
+  on first seeing it in a real message). `v2-55` shipped it at the bottom; the
+  question is placement, not mechanism.
+- **The root tenant still wears DinnerBears' tagline.** `brand_tagline` on
+  tenant 1 is "Good food. Great company.", publicly visible in the landing
+  page footer. This is a settings change rather than code, left for Rob to
+  word.
+---
+
+### v2-76 — A self-test keeps passing after the provider that passed it is switched off
+
+**Status:** Not started
+**Found:** by Claude, 2026-12-05, while confirming with Rob that
+`brevo_enabled = 0` on stage tenant 44 was deliberate — he had turned Brevo off
+to test Resend overflow. Related to `v2-56`, which is what makes the stale pass
+consequential, and `v2-48`, which owns the self-test.
+
+`AdminController`'s email-config save resets the self-test, but only in the
+`keyChanged` branch:
+
+```ts
+const keyChanged = body.brevoApiKey !== undefined && body.brevoApiKey !== config.brevoApiKey;
+...
+if (keyChanged) {
+  // **A passing self-test against a replaced key is a lie** (v2-48).
+  await this.selfTest.resetForKeyChange();
+```
+
+**The same reasoning applies to the toggles and nothing acts on it.** A pass
+recorded against a provider that is now switched off is a lie by the identical
+argument: it attests to a chain — credentials, sender verification, templates,
+delivery, reply — that the next send will not use. Stage tenant 44 is the
+worked example. It reads `selftest_state = passed`, `selftest_provider = brevo`,
+passed 2026-12-05 00:15, with `brevo_enabled = 0` since 2026-12-03. Post-`v2-56`
+its mail goes out through Resend, a path that recorded pass has never exercised.
+
+**The rule is not "reset on any toggle change".** Turning overflow *on* does not
+invalidate a Brevo pass — Brevo is still primary and still what sends. What
+invalidates it is the passing provider no longer being the provider that would
+be used, which `v2-56` made directly expressible:
+
+```ts
+const provider = await this.emailService.resolveImmediateProvider();
+if (updated.selftestProvider && provider !== updated.selftestProvider) { ... }
+```
+
+**Definition of done.** A toggle change that re-points sending away from the
+provider that earned the pass resets the state to `never_run`, in the same place
+and for the same stated reason as the key-change branch. `resetForKeyChange` is
+then named for only half of what it does and should say "chain changed" instead.
+`EmailService` is not currently injected into the branch of `AdminController`
+that would need it — check before assuming this is a five-line change.
+
+#### Stage check
+
+On a community with a Brevo key, passed self-test and overflow configured:
+switch Brevo off and confirm the state drops to `never_run` rather than
+continuing to claim a pass. Then switch overflow on with Brevo still on and
+confirm the pass is **kept**, since nothing about what sends has changed.
+---
+
+### v2-77 — Resend sends get no delivery, bounce or suppression feedback
+
+**Status:** Not started
+**Wanted, confirmed by Rob 2026-12-05**: "I do want to add the web hook for
+resend."
+
+**Proven from the account, 2026-12-06**, with an admin key Rob minted for
+this work: `GET /webhooks` returns `{"object":"list","has_more":false,
+"data":[]}`. Not "we could not find one in the code" — the account has never
+had a webhook registered, in either version's lifetime. The domain
+`dinnerbears.com` has existed since 2026-06-10.
+
+**Confirmed again, visually, the same day.** Rob's Resend dashboard shows
+both stage invitations with status **Delivered**, and the page carries a
+**Suppressions** tab. Resend is tracking exactly the two things this item
+says we discard — delivery outcome and suppressions — and has been all
+along. Our self-test stops at `sent` only because nothing here listens. The
+data is already on the other side of a webhook we have never registered.
+**Found:** by Claude, 2026-12-05, after asserting to Rob that "Resend reports
+nothing back" and being asked to check. **The claim was wrong.** Resend has had
+webhooks all along; this deployment has never registered or implemented one, so
+the Resend half of the mail system is write-only.
+
+**What is missing is ours.** Verified against Resend's own documentation on
+2026-12-05:
+
+- The send endpoint returns `{"id": "<uuid>"}`. `ResendService.send` is
+  `Promise<void>` and never parses the success body, so that id is **discarded
+  at the moment it arrives**. That is why `sendBranded` answers
+  `messageId: null` for a Resend send — a choice, not a constraint.
+- Resend emits `email.delivered`, `email.bounced`, `email.complained`,
+  `email.failed`, `email.delivery_delayed`, `email.suppressed`, `email.sent`,
+  `email.opened`, `email.clicked` — a superset of what this codebase already
+  consumes from Brevo.
+- Requests are Svix-signed, verified against the **raw** body (re-stringifying
+  the parsed JSON breaks the signature) using headers `svix-id`,
+  `svix-timestamp`, `svix-signature`. The signing secret is per endpoint and is
+  returned by Resend's create/retrieve/list webhook API calls.
+
+**The consequence is worse than the self-test leg.**
+`email-webhook.controller.ts` holds the only webhook route, `@Post('brevo')`,
+and it is the sole writer of delivery events and the suppression list. So a
+community sending on Resend overflow accrues **no bounce handling and no
+suppressions at all**: dead addresses are mailed again indefinitely, and
+nothing records a complaint. For stage tenant 44, which Rob deliberately
+switched to Resend, that is its current state.
+
+Pre-existing — the dispatcher has always been able to send via Resend — and
+`v2-56` widens the exposure by letting the immediate path reach Resend too.
+
+**There is nothing to port: v1 never built it either.** `../DinnerBears`
+has the same single `@Post('brevo')` route and the same
+`ResendService.send(): Promise<void>` discarding the response. Resend went in
+as a send-only overflow at the Gmail swap and the feedback half was never
+written, in either version. This is greenfield work, not a transcription.
+
+**The belief was load-bearing, which is why it survived.** Two `///` comments
+in `schema.prisma` stated it as a property of the providers — "Only Brevo
+reports deliverability" and "Resend reports nothing" — and the second was the
+stated justification for `delivered` being an optional waypoint rather than a
+required step in the self-test chain. Both corrected 2026-12-05. **The design
+decision itself stands and should survive this item**: the reply is the only
+leg that proves all five, so requiring `delivered` would tie the test to
+whichever providers happen to be integrated. It was right for a reason nobody
+had written down, and defended with one that was false.
+
+**A small thing noticed alongside:** Resend's API reference says a
+`User-Agent` header is required and a request without one gets a `403`.
+`ResendService.send` sets only `Authorization` and `Content-Type`, and sends
+work because Node's `fetch` supplies `User-Agent: node` of its own accord
+(checked 2026-12-05). We meet a documented requirement by runtime default
+rather than by intent. Not a defect and not urgent — but a generic client
+name set explicitly would cost one line and stop a runtime change from
+turning every send into a 403. It must stay generic: a User-Agent naming
+the deployment or its operator would leak it to a third party.
+
+**Registration has an API, so this can mirror `BrevoWebhookService.register`
+rather than being a dashboard step.** `POST https://api.resend.com/webhooks`
+takes `endpoint` and `events` and answers `{ object, id, signing_secret }`,
+the secret prefixed `whsec_`. List, Retrieve, Update, Delete, Rotate Signing
+Secret, List/Retrieve/Replay Event and List Attempts are all documented
+under `api-reference/webhooks/` — including the rotation this codebase
+already does for Brevo.
+
+**Definition of done.** `ResendService.send` returns the response `id` and
+`sendBranded` stores it; a `@Post('resend')` route verifies the Svix headers
+against a per-endpoint signing secret and maps the delivery, bounce, complaint
+and suppression events onto the same tables the Brevo route writes. The secret
+is a credential, so it belongs in the encrypted-column list and must never be
+returned by the admin view — `email-config.view.ts` is a deny-list and a new
+secret column has to be decided about explicitly. The self-test's delivered leg
+then works on Resend as a by-product.
+
+**Verify the id mapping before relying on it.** The docs show the send response
+as `id` and the webhook payload as `data.email_id`, both UUID-shaped, but they
+never state the two are the same value — and `data.message_id` is a different
+thing entirely, an RFC Message-ID like `<111-222@email.example.com>`. Matching
+`selftestMessageId` against the wrong one of those fails silently, which is the
+same class of bug as `v2-57`. Confirm empirically on stage first.
+
+#### Stage check
+
+On tenant 44, send to a known-bad address and confirm a suppression row appears,
+as it would for Brevo. Then run the setup check and confirm it reaches
+`delivered` rather than jumping `sent` → `passed`.
+---
+
+### v2-78 — Nothing checks Resend's account allowance, and the daily limit matches no plan
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05 — "I think resend has a larger daily limit"
+— and checked against Resend's own pricing and rate-limit pages the same day.
+He is right about a paid plan and the opposite of right about the free one,
+which is what makes the stored default wrong either way.
+
+**Settled by the account itself, 2026-12-06.** `resend.com/settings/usage`
+reads, for Transactional on **Free**: *Monthly limit* **2 / 3,000** and
+*Daily limit* **0 / 100**. So the ceilings this item needs are 100 a day and
+3,000 a month, confirmed by the account rather than inferred from pricing
+copy — and the two sends in the monthly figure are the tests Rob described.
+The same page shows **Domains 1 / 3** and a **rate limit of 10 req/s**,
+which matches the `ratelimit-limit: 10` header seen on every response and
+confirms that header is requests per second, not volume.
+
+**The page is not an API.** It displays remaining, which is exactly what
+this item wanted and could not get programmatically — there is still no
+public account, usage or quota endpoint, so whatever backs that page is not
+in the published reference. The gate stays built on the send response
+headers; the page is where a human checks the plan, and where the
+configured ceiling should be reconciled against reality when it drifts.
+
+**Nothing on prod can send through Resend today, which is why none of this
+has bitten yet.** `RESEND_API_KEY` is unset and all eight prod tenants have
+`resend_api_key` NULL. The reason is cutover provenance, not a defect: the
+import withholds both credentials unless `--with-email-credentials` is
+given, and it ran without it, so DinnerBears arrived with its From address,
+sender name and 500 limit — none of them credentials — and neither key.
+`brevo_api_key_set_at` on tenant 11 is 2026-12-05 15:46, which only the
+admin screen writes: Brevo was restored by hand after the cutover and Resend
+never was. **v1's key is still in the retired `dinnerbears` database**,
+`email_provider_config.resend_api_key`, 36 characters, `re_` prefix, and in
+**plaintext** — v1 predates `v2-7`'s column encryption. Worth rotating on
+restore rather than copying forward.
+
+**Restoring it is what arms everything above.** The 500/day on tenant 11 is
+five times the Free plan's 100, and the moment a key exists the unbraked
+overflow path becomes reachable on prod. The limit should come down before
+the key goes in, not after. The key must be written through the admin screen
+or the admin API, never by SQL: `resend_api_key` is in
+`encrypted-columns.ts`, so a raw write would store plaintext in a column the
+extension will try to decrypt.
+
+**The headline is not the default, it is that the Resend branch has no account
+gate at all.** `EmailDispatcherService.sendOne` reads, with the comment intact
+above it:
+
+```ts
+// Two independent budgets, and both have to allow the send.
+// ... Two communities each under their own limit of 300 will spend 350 of one
+// 300/day account between them and be cut off having never exceeded what
+// either believed was its budget. Only the account number can see that coming.
+const accountHasRoom = room.remaining === null || room.remaining > 0;
+const useBrevo = ... && providerConfig.brevoSentToday < providerConfig.brevoDailyLimit && accountHasRoom;
+const useResend = !useBrevo && ... && providerConfig.resendSentToday < providerConfig.resendDailyLimit;
+```
+
+`useBrevo` ends in `accountHasRoom`. `useResend` does not, and no Resend
+equivalent of `room.remaining` is ever fetched. **The admin screen already
+shows the hole**: the Brevo block renders "This community sent 3 / 300" and
+"Account has left 293", and the Resend block renders only "Sent today
+0 / 500" — there is no account line because there is no account figure to
+put in it. So the paragraph describing the
+failure sits directly above the branch that has it — Brevo was fixed and the
+overflow provider was not. It is the fallback path, so it is unbraked at
+exactly the point it is the only path left.
+
+**Measured on 2026-12-05**, summing the stored per-community limits:
+
+| | rows | Σ resend/day | Σ brevo/day |
+| --- | --- | --- | --- |
+| prod | 8 | **7,500** | 2,400 |
+| stage | 7 | 6,000 | 2,100 |
+
+Prod has provisioned 7,500 Resend sends per day against an account allowance of
+**3,000 per month** — two and a half months of budget, available daily.
+Seven of the eight rows hold the 1000 default and tenant 11, DinnerBears,
+holds 500. **Nobody chose that 500** (Rob, 2026-12-05: "I did not see the
+limit"). It is Gmail's old daily cap, surviving as data — and still Google's
+published figure, checked 2026-12-05: Gmail Help's "Limits for sending &
+getting mail" gives "more than 500 emails sent in a day" for a free account,
+with no separate SMTP figure. v1's migration
+`1749000019000-ReplaceGmailWithResend` renamed `gmail_daily_limit` to
+`resend_daily_limit` and set the column default to 1000 — its `down` shows
+the previous default was 500 — and `CHANGE COLUMN` rewrites the default for
+future rows without touching existing data. So the single existing row kept
+the Gmail figure, and v2's import copied it to tenant 11 and to stage tenant
+44. **The same migration left the `gmail` enum value behind**, which is
+`v2-57`: one swap, two fossils, both still describing a provider that was
+removed. So fixing
+`EMAIL_PROVIDER_DEFAULTS` alone changes nothing for any community that exists;
+existing rows need a decision too. The Brevo column over-commits the same way
+(2,400/day against roughly 300), but there `accountHasRoom` catches it at send
+time, which is the difference.
+
+**What Resend actually publishes** (resend.com/pricing and
+`docs/api-reference/rate-limit`, read 2026-12-05):
+
+| plan | monthly | daily |
+| --- | --- | --- |
+| Free | 3,000 | **100**, resetting at **midnight UTC** |
+| Pro, $20/mo | 50,000 | none |
+
+`EMAIL_PROVIDER_DEFAULTS.resendDailyLimit` is **1000**, which is neither.
+
+**On the free plan it is 10x too permissive, in the worst place.** The
+dispatcher's gate is `resendSentToday < resendDailyLimit`, so 900 sends that
+Resend will refuse are counted as available. Overflow is by definition what
+runs when Brevo is exhausted — so the ceiling is imaginary at exactly the
+moment it is the only ceiling left. On Pro it is the reverse and merely
+wasteful: 50,000/month is about 1,600/day, and the guard stops at 1000.
+
+**Resend's real constraint has nowhere to live.** The schema has
+`resendDailyLimit` and no monthly field, because Brevo's allowance is daily and
+the model was built around it. Resend's is monthly on every plan and daily only
+on Free. A community can sit under 100/day and still exhaust 3,000/month, and
+**several communities on one account will do it much sooner** — the
+account-versus-community distinction CLAUDE.md already names for allowances and
+template ids, in the dimension nothing currently measures.
+
+**And the reset window is the other provider's.** `quota-day.ts` exists
+precisely to stop our day and the provider's day diverging — its comment
+records the stage incident where four invites either side of UTC midnight read
+`1 / 300` while Brevo had counted all four. But `EMAIL_QUOTA_TIMEZONE` is one
+deployment-wide zone applied to **both** providers, and Resend's free daily
+quota is fixed to UTC: "a UTC calendar day (00:00–24:00 UTC) … not a rolling
+24-hour window".
+
+So the file's own advice, followed, breaks the provider it was not written for.
+Set the zone to `America/New_York` so Brevo's counter lines up — which is the
+documented reason the setting exists — and Resend's counter is then five hours
+out, reintroducing the exact bug for the second provider.
+
+**This is live on prod, not latent.** Corrected 2026-12-05 from a screenshot
+Rob sent: the Email Admin screen reads "The sending day rolls over at midnight
+America/New_York", so `EMAIL_QUOTA_TIMEZONE` is set on the host even though it
+is blank in `.env.example` and the repo `.env`. Resend's free quota resets at
+midnight UTC, which is 7pm or 8pm in New York, so the two windows are five
+hours apart right now.
+
+**And the screen states the false version to the admin.** The copy is
+unconditional — "and **both** counts start again then" — while only Brevo's
+does. Whoever reads it is being told the overflow counter rolls over at a time
+it does not.
+
+**Definition of done.** The Resend branch consults an account-level allowance
+the way the Brevo branch does; the daily limit defaults to 100, matching the
+Free plan, with a decision recorded about the existing rows that hold 1000;
+Resend's quota day is computed in UTC regardless of `EMAIL_QUOTA_TIMEZONE`
+(the zone describes the Brevo account, and the comment should say so rather
+than implying it is provider-neutral); and the monthly allowance is
+representable — or, if deferred, the admin screen stops implying the daily
+number is the whole budget.
+
+**Answered 2026-12-05, from `resend.com/docs/llms.txt` and the pages it
+indexes. Resend has no account endpoint**, so `room.remaining` cannot be
+mirrored. There is no `/account`, `/usage`, `/quota`, `/limits` or `/me`;
+`GET /emails/metrics` is analytics (sent, delivered, bounced, opened,
+clicked), carries no allowance or plan, and is cached up to 15 minutes.
+
+**It reports the quota in response headers instead, and they say used, not
+remaining:**
+
+- `x-resend-daily-quota` — the used daily count. **Free plans only.**
+- `x-resend-monthly-quota` — the used monthly count.
+- Separately, `ratelimit-limit` / `ratelimit-remaining` / `ratelimit-reset`
+  / `retry-after` are about **requests per second** (10/sec per team), not
+  volume. Do not read one for the other.
+
+The docs do not say which responses carry the quota headers, so confirm they
+appear on an ordinary send before building on them.
+
+**So the gate is built from the send response, which is the same change
+`v2-77` needs.** `ResendService.send` discards the response whole; it holds
+the `id` that `v2-77` wants and these headers. Capture both and the
+Brevo-shaped `accountHasRoom` test becomes expressible without a second API
+call. Summing `resendSentToday` across tenants is then unnecessary and would
+be worse: it counts only what this deployment sent, while the header counts
+the account.
+
+**The counter is per account, and the account is not the deployment** (Rob,
+2026-12-05: "I don't want it to be global limit because there might be
+multiple accounts"). An earlier draft of this item said to persist it
+deployment-wide, which is wrong for the same reason per-tenant is wrong.
+Neither is the unit the quota belongs to:
+
+- **Per tenant** undercounts. Two communities on one key each see only their
+  own share of an allowance they are spending together — the failure the
+  dispatcher's own comment describes.
+- **Deployment-wide** overcounts once any community brings its own key. A
+  community on its own Resend account would be braked by sends made from an
+  account it has no part in, and would stop sending while its own allowance
+  sat unused.
+
+**So key the counter on the account, identified by the API key that was
+used.** Tenants sharing a key share one row and see the true shared figure;
+a tenant with its own key gets its own. This also needs no extra call: the
+header came back on a response to that key, so the value and its owner
+arrive together.
+
+**Identify the account by a fingerprint, never by the key.** `resend_api_key`
+is in `encrypted-columns.ts` under a randomised cipher, so it cannot be
+filtered, grouped or joined on — the constraint CLAUDE.md states, and the one
+that makes a key column useless as a grouping key. Note this is unrelated to
+the encryption key id already carried in each envelope, which names the key
+that encrypts, not the account that sends.
+
+**Can the digest be consistent without weakening the token?** (Rob,
+2026-12-05.) Yes, and the house already has the pattern. `keyIdFor` in
+`secret-key-ring.ts` does the same job for encryption keys:
+
+```ts
+createHash('sha256')
+  .update('communityevents:secret-key-id:')
+  .update(bytes)
+  .digest('hex')
+  .slice(0, 8);
+```
+
+Domain-separated, deterministic, truncated. Two shapes are available, and
+they differ in one assumption:
+
+- **A bare SHA-256**, exactly as above with its own prefix. Consistent
+  forever, no key material involved, nothing to rotate. Its safety rests on
+  the token being high-entropy: a digest of a *guessable* secret is a lookup
+  table, which is why `password_hash` is bcrypt and is called out in
+  `encrypted-columns.ts` as not belonging there. Resend's keys are long
+  random strings, so this holds today — but it is an assumption about a
+  third party's key format, renewed every time a provider is added.
+- **An HMAC-SHA-256 peppered with the key ring's primary**, which does not
+  rest on that assumption at all. Somebody holding the database cannot
+  confirm a guessed key without also holding the encryption key, which by
+  design is not in the database. Same determinism, same truncation.
+
+**Prefer the HMAC**, because the thing it protects against is the case we
+cannot audit: a future provider whose keys are short, structured or derived
+from something guessable. The cost is that the pepper rotates.
+
+**And rotation is already handled, twice over.** `npm run secrets:rewrap`
+exists to rewrite every encrypted column under a new primary, and it
+decrypts each value on the way past — so recomputing a fingerprint there is
+free and keeps the pair in step. More importantly the transient does not
+matter: because the counter stores **Resend's own account-wide used figure**
+rather than a tally of our sends, a fingerprint that changes mid-rotation
+creates a second row that re-learns the true number from the very next
+response header. It cannot under-count. A sum-of-our-sends counter would
+have restarted at zero and over-permitted — another reason to mirror the
+provider's number rather than keep our own.
+
+**Compute it in the extension, not in a service.** The same rule as the
+cipher: writing `resendApiKey` should write its fingerprint, so the two can
+never drift and no caller has to remember. `encrypted-columns.ts` is the
+natural place to declare the pairing, since it already owns the column.
+Watch for `encrypted-columns.spec.ts`, which walks the schema for
+secret-looking column names and fails unless each is registered or waived
+with a reason — a `resend_api_key_fingerprint` column will trip it, and the
+waiver is the right answer rather than registration, since a fingerprint
+must stay filterable.
+
+**The account is shared across deployments, not just tenants** (Rob,
+2026-12-05: "I will most likely use that same token for stage and we are
+back to the 2 database problem"). He added the v1 key to prod tenant 11 the
+same day, and stage tenant 44 already holds one. Stage and prod are separate
+databases by design, so no row in either can see the other's sends.
+
+**Measured 2026-12-05.** prod 11: key set, overflow on, limit 500, Brevo
+**on**. stage 44: key set, overflow on, limit 500, Brevo **off** — so every
+stage email falls through to Resend, spending the allowance prod's password
+resets and verifications depend on.
+
+**Updated 2026-12-06.** Rob added a second key, `communityeventsproject`,
+to the root tenant of **both** deployments. Stored correctly — the column
+reads as a 104-character envelope rather than a `re_` prefix, so it went
+through the admin path and not SQL. `resend_from_email` is
+`admin@communityeventsproject.com` on both, which is the Forge domain.
+**Overflow is off on both**, so the key is inert until the toggle moves —
+which is `v2-65` working as intended, and worth saying out loud because a
+stored credential that does nothing looks like a bug from the screen.
+
+**The limits are now four rows and all four are wrong.** prod 1 is 1000,
+stage 1 is 500, prod 11 is 500, stage 44 is 500 — **2,500 a day configured
+against an account ceiling of 100**, shared across both deployments. None
+of them can be right, and the sum being twenty-five times the real ceiling
+is the clearest statement of why the per-community limit cannot be the gate
+on its own.
+
+**The counter design survives this; the fingerprint does not reach across.**
+
+- **Survives, and this is why the header mattered.** `x-resend-daily-quota`
+  reports the **account's** used count, not ours. The response stage
+  receives already includes prod's sends and vice versa, so each database
+  caches the same account-wide truth and neither needs to see the other.
+  The decision to mirror the provider's number rather than sum our own is
+  exactly what makes two databases safe; a local tally could not have been
+  made correct here at all.
+- **Does not reach across.** The fingerprint is an HMAC peppered with the
+  deployment's own encryption key, and stage and prod hold different keys,
+  so one token fingerprints differently in each database. That is harmless
+  — each only ever groups within itself — but it must be written down, or
+  somebody later compares the two and concludes they are different
+  accounts. **Fingerprints are deployment-local by construction and are not
+  comparable between deployments.**
+
+**The residual risk is staleness, and it fails cleanly.** Each deployment's
+cached figure is only as fresh as its own last send. If prod burns 95 of
+100 while stage is idle, stage still believes there is room and attempts a
+send — and gets `429 daily_quota_exceeded`, which this item already
+requires the dispatcher to tell apart from a rate limit. Worst case is one
+wasted attempt per deployment per window, refused rather than lost.
+
+**But the sharing is itself the problem, and no counter fixes it.** With
+stage's Brevo off, a morning of stage testing can consume the whole 100/day
+and leave prod unable to send a password reset until UTC midnight. An
+accurate counter would only explain why. The real options are a separate
+Resend account for stage, or a stage limit small enough that stage cannot
+starve prod — and the second works today, before any of this is built:
+setting stage 44's `resend_daily_limit` to something like 10 caps stage at
+a tenth of the shared allowance using the per-community limit that already
+exists. **Both deployments currently carry 500 against a 100/day account**,
+which is the v1 Gmail cap and is wrong in both.
+
+**The arithmetic is the plan's ceiling minus the header's used count**
+(Rob, 2026-12-05: "if we KNOW the plan and can add the limit, then we should
+be able to calculate what is left on either side before sending"). Correct,
+and "either side" is the point — the used count is account-wide, so prod and
+stage each subtract from the same number and reach the same answer without
+talking to each other. Two ceilings are needed, not one: Free is 100 a day
+**and** 3,000 a month, and the paid plans have no daily cap at all, so the
+stored plan must be able to say "no daily limit" rather than a large number.
+
+**The ceiling is configuration, and configuration drifts.** An upgrade to a
+paid plan that nobody mirrors here would throttle sending at 100 while
+50,000 sat unused. The header catches it for free: if the used count ever
+exceeds the ceiling we believe in, the ceiling is wrong, and that should be
+logged loudly rather than clamped silently. It is the one check that cannot
+be fooled by a stale setting, because it comes from the account itself.
+
+**What it cannot do is see sends made since our last response.** The figure
+is only as fresh as this deployment's last send, which is the staleness
+noted above — a bounded, cleanly-failing error, not a reason to prefer a
+local tally.
+
+**Measured from the account, 2026-12-06.** `GET /api-keys` returns three:
+`dinnerbears production` (created 2026-06-10, last used 2026-12-06 00:37
+UTC), `Onboarding` (created 2026-06-10, **last used the same day and never
+since**), and `claude` (minted for this work). So the single
+`dinnerbears production` key is what both deployments hold — the shared
+token in the flesh.
+
+**Two things follow.** `Onboarding` is a credential nobody has used in six
+months and is worth revoking on general principle; nothing here needs it,
+and the key list does not expose permissions, so it cannot be assumed
+harmless. And **minting a separate key for stage is now a clean move**: it
+gives the dashboard per-key attribution and lets stage be revoked without
+touching prod, and the counter design tolerates it, because over-splitting
+the fingerprint is harmless where under-merging would not be.
+
+**The fingerprint groups by key, and a key is not an account.** Resend's
+dashboard filters by "All API keys", so several keys on one account is the
+normal shape — and giving stage its own key is a good idea on its own, for
+revocation and attribution. But two keys on one account would fingerprint
+differently and take separate counter rows while sharing one allowance,
+which is the undercount this item exists to stop.
+
+**It does not actually break, for the same reason the two databases do
+not.** Each row caches the **account-wide** figure the header reports, not a
+tally of what that key sent. Two rows then hold the same number rather than
+two halves of it. So the fingerprint may over-split freely, and the only
+thing it must never do is merge two genuinely different accounts into one
+row. That is a much weaker requirement than "identify the account", and it
+is worth saying plainly: the fingerprint does not have to be right, only
+conservative.
+
+**And the measured volume is tiny.** The dashboard shows **two sends in
+fifteen days**, both stage invitations, both delivered. The shared-allowance
+risk above is real but not currently biting, and the earlier framing of it
+here overstated the urgency. It becomes real the day prod falls through to
+Resend in volume — a Brevo key failing or its 300/day running out — which
+is an argument for the stage cap as cheap insurance rather than as a fix for
+something happening now.
+
+**It is not Resend-specific.** Several communities already share one Brevo
+key — that is how "Account has left 293" counts sends this deployment did
+not make — so the Brevo allowance lookup wants the same grouping.
+
+**Keep it server-side.** It is not a credential and a dump of it is not a
+dump of the keys, but it does reveal which communities share an account, and
+nothing in any response needs it.
+
+**And handle the refusal, because Resend will not.** A quota refusal is
+`429` with `daily_quota_exceeded` or `monthly_quota_exceeded`, distinct from
+`429 rate_limit_exceeded`, and the knowledge base is explicit that **Resend
+does not queue or retry the refused email**. The dispatcher must tell the
+three apart: a rate limit is worth retrying shortly, a quota is not worth
+retrying until the window turns.
+
+**The Free figures are confirmed** by a dedicated page,
+`knowledge-base/account-quotas-and-limits`: 100 a day on a UTC calendar day
+resetting at midnight UTC, 3,000 a month, **and both sent and received
+emails count toward them**. Paid Pro, Scale and Enterprise have no daily
+limit, only the monthly one. Overage is off by default.
+
+**Brevo's 300 is confirmed, by Brevo.** The pricing page served only a title
+to a plain fetch and the help centre answered 403, so this was logged as
+unverified on 2026-12-05 and then settled the same day by Rob's screenshot:
+the Email Admin card read "This community sent 3 / 300" and "Account has
+left 293", and that second figure is `providerRemaining`, fetched from
+Brevo's own account endpoint. Three sends from DinnerBears and four from the
+other communities on the same key account for the seven. So
+`brevoDailyLimit: 300` matches what the provider itself reports, and the
+Brevo half of this item needs no further checking.
+
+#### Stage check
+
+Set `resendDailyLimit` to 3 on a community, send four messages through overflow,
+and confirm the fourth is held rather than refused by Resend. Then, with
+`EMAIL_QUOTA_TIMEZONE` set to a non-UTC zone, confirm the Resend counter still
+rolls over at UTC midnight while Brevo's follows the configured zone.
+---
+
+### v2-79 — Email Admin's panel headers overlap at phone width
+
+**Status:** Done — fixed on `v2-56-email-provider-controls`, confirmed by Rob
+on stage 2026-12-06 (`ce7edc3`). Picked up mid-testing because it was the same
+class of defect as two others found the same day, not because it was planned.
+
+**The cause was a fixed height, not a margin.** Material gives an expansion
+header 48px collapsed and 64px expanded and lays title and description out in a
+row with `overflow: hidden` on the content. Measured against Material's own
+rules at a 347px panel, "Brevo Template IDs" plus "Numeric IDs from your Brevo
+template library" needs 51px — so the text was clipped inside its own box,
+which is what read as one panel sitting on the next.
+
+The height is set through Material's custom properties
+(`--mat-expansion-header-collapsed-state-height` and its expanded twin) rather
+than overridden, so there is no specificity fight and no drift if Material
+changes a default. Title now sits above description: side by side each got
+about half of 300px and both wrapped.
+
+**Found:** by Rob, 2026-12-05, in a screenshot of prod Email Admin on his phone
+while asking about the Resend limit. Cosmetic, and on a screen only admins see.
+
+The three credential panels collide: "Resend Credentials / API key and sender
+address for overflow" sits on top of the panel below it, whose title shows as a
+clipped "Brevo" above an orphaned "Template IDs".
+
+```html
+<mat-expansion-panel-header>
+  <mat-panel-title>Brevo Template IDs</mat-panel-title>
+  <mat-panel-description>Numeric IDs from your Brevo template library</mat-panel-description>
+</mat-expansion-panel-header>
+```
+
+Nothing styles the header, so it keeps Angular Material's fixed collapsed
+height of 48px. At 390px both the title and the description wrap to two lines,
+the content outgrows the box, and the overflow is drawn over the next panel
+rather than pushing it down. Desktop is fine, which is why it has not been seen
+— the strings fit on one line there.
+
+**Definition of done.** The header grows with its content — `height: auto` with
+`min-height` keeping the 48px floor, and padding restored, since Material's
+header relies on the fixed height for its vertical centring. Check the
+**expanded** state too, which has its own 64px height, and check the other
+`mat-expansion-panel` headers in the admin area for the same thing rather than
+fixing this one screen.
+
+**Verify in a browser at 390px**, per [[check-ui-in-a-browser-before-pushing]].
+This was found in a photograph of a phone and the cause is inferred from the
+markup; it has not been reproduced locally.
+
+#### Stage check
+
+Open Email Admin at phone width and confirm all three panel headers are legible
+and separate, collapsed and expanded.
+
+---
+
+### v2-80 — Changing to Maybe inside the RSVP window cannot be undone
+
+**Status:** Done (on `v2-56-email-provider-controls`, 2026-12-05)
+**Found:** by Rob, earlier, and asked again on 2026-12-05: "someone able to
+mark maybe within 2.5 hours of the event but you can't change back to going."
+**Checked the same day: not fixed.** Both layers still behave as described,
+and nothing was logged about it before this entry.
+
+**The rule is one-way by construction.** `events.service.ts` blocks the
+upgrade and leaves the downgrade open:
+
+```ts
+// Block upgrading to GOING after cutoff — applies to new RSVPs and existing
+// non-Going RSVPs
+if (status === RsvpStatus.GOING &&
+    existing?.status !== RsvpStatus.GOING &&
+    isPastCutoff && !isPrivileged) {
+  throw new ForbiddenException('RSVP is closed — the deadline has passed');
+}
+```
+
+So a member who is Going inside the window may move to Maybe or Not Going
+freely, and the moment they do, the condition that let them back in is false.
+There is no record that they were ever Going, so nothing can distinguish an
+accidental tap from somebody who genuinely was never coming.
+
+**The frontend mirrors it exactly, which is what makes it a trap rather than
+a refusal.** `event-detail.component.ts` disables only the Going toggle:
+
+```html
+<mat-button-toggle value="going" [disabled]="
+    !isAdminOrMod() && isPastCutoff() && myRsvp()!.status !== 'going'" >
+<mat-button-toggle value="maybe">
+<mat-button-toggle value="not_going">
+```
+
+Maybe and Not Going stay enabled after the cutoff with no warning, and the
+toggle is bound to `myRsvp()!.status`, so Going greys out in the same frame
+the change lands. A member sees three live buttons, presses one, and watches
+the one they came from go dead. Nothing told them beforehand, and the only
+way back is an organiser using `addToGoing`, which exists precisely to skip
+this gate.
+
+**Why it is not simply a missing `else`.** The asymmetry is deliberate for
+guest counts directly below — "already-Going users can decrease but not add"
+— and the cutoff exists so an organiser can hold a headcount to a
+restaurant. Letting any Maybe become Going after close would hand back the
+guarantee the cutoff is there to give. The defect is that an *accidental or
+reconsidered* change is irreversible, not that the gate exists.
+
+**Rob chose a third shape, and a simpler one** (2026-12-05): "do not allow
+any changes except admin/moderator." The cutoff becomes a hard close rather
+than a one-way door. A member cannot move the headcount in either direction
+once the deadline passes, which is a stronger guarantee for the organiser
+holding a reservation than the old rule gave — and it ends the trapdoor by
+removing the move that opened it, with no need to record a prior state.
+
+**What changed.**
+
+- `upsertRsvp` has one gate where it had two: past the cutoff, an
+  unprivileged caller is refused whatever they are changing. The old pair
+  blocked only the moves that *raised* the headcount.
+- `removeRsvp` has the same gate, and had none at all before. This was the
+  worse half: the frontend's Not Going is a `DELETE`, not a status change, so
+  a confirmed attendee could delete themselves out of a held reservation
+  minutes before the dinner. `removeRsvp` now takes the caller's role, and
+  takes it as a required argument so a future caller cannot omit it and
+  silently reopen the hole.
+- The event-detail toggle group is disabled as a whole rather than one
+  button, with a `rsvpLocked()` computed naming the rule once.
+- `guestsCtrl` and `bringingCtrl` are disabled through the control rather
+  than a template binding, since a `[disabled]` binding fights the reactive
+  form directive. It is an effect, so a member with the page open when the
+  deadline passes watches the controls lock rather than learning from a 403.
+- The guest panel's edit and remove-guest buttons lock too — saving a guest
+  name goes through `upsertRsvp`, and removing a link drops the headcount.
+  Copying an existing link is a read and stays available.
+- A banner inside the has-RSVP branch says the deadline has passed and to ask
+  an organiser. The no-RSVP branch already had one.
+
+**One consequence worth naming:** on a residence event, "what are you
+bringing" also locks at the cutoff. It moves no headcount, so it could be
+carved out, but the instruction was no changes and a carve-out is easier to
+add later than to take back.
+
+**Account deletion is the one exception, and it already was** (Rob asked,
+2026-12-05: "that should be the only delete/change in that time frame").
+`softDeleteSelf` cancels RSVPs on upcoming events itself, in raw SQL:
+
+```sql
+DELETE FROM event_rsvps WHERE user_id = ? AND tenant_id = ?
+  AND event_id IN (SELECT id FROM events WHERE event_date >= CURDATE() AND tenant_id = ?)
+```
+
+It never calls `removeRsvp`, so the new gate cannot see it and nothing had
+to be carved out. Deleting your account is now literally the only way a
+member leaves tonight's list after the deadline -- and it is self-limiting,
+since the price is the account itself. Note the rule there is whole-day
+(`CURDATE()`, on the database clock), deliberately coarser than the
+2.5-hour cutoff. Admins cannot self-delete at all (`hasAdminRights` refuses)
+and there is no admin-initiated delete route, so this cannot be turned on
+somebody else.
+
+**But nobody tells the organiser**, and that is worth its own look. The
+member gets an email and an audit row is written; the reservation goes from
+eight to seven with no signal to anyone holding it. That is the exact
+outcome the cutoff exists to prevent, so if the loophole is closed anywhere
+it is here -- a notification to admins and moderators when a deletion drops
+somebody from an event already inside its cutoff window -- rather than by
+refusing the deletion. Not logged as its own item yet.
+
+**Not touched.** Guest *links* already expire at this same instant
+(`invites.service.ts` shares `computeRsvpCutoffAt` precisely so the two
+agree), and the Facebook sync writes RSVP rows directly rather than through
+`upsertRsvp`, so neither is affected. `addToGoing` and the attendance dialog
+still skip the gate, which is the organiser's route back in.
+
+**Verified.** `rsvp.e2e-spec.ts` covers both directions, the delete, and a
+moderator's exemption; four tests there used to pin the old asymmetry and now
+pin the new rule. Checked in a browser at 390px as an ordinary member against
+a local event past its cutoff: all three toggles disabled with Going still
+showing as the chosen state, the guest select disabled, and the banner
+legible — per [[check-ui-in-a-browser-before-pushing]].
+
+#### Stage check
+
+As an ordinary member with a Going RSVP, inside 2.5 hours of an event, switch
+to Maybe and try to switch back. Then repeat as a moderator and confirm the
+window does not apply.
+
+---
+
+### v2-81 — Account deletion leaves tonight's RSVP in place
+
+**Status:** Not started
+**Found:** by Claude, 2026-12-05, verifying `v2-80` — Rob deleted a test
+member's account on a local instance and asked to check the count. The
+account was anonymised correctly and **the RSVP survived**, so the member
+stayed in the headcount for an event two hours away, listed as "Deleted
+Member".
+
+**It is a timezone bug in a predicate that was written to avoid one.**
+`softDeleteSelf` cancels upcoming RSVPs in raw SQL, with a comment saying
+why it is raw:
+
+```
+// Cancel RSVPs on upcoming events. Kept as raw SQL: CURDATE() is
+// evaluated by the database, and expressing this as a nested relation
+// filter would need the cutoff computed in Node, which reintroduces the
+// server-vs-database clock difference the original avoided.
+```
+
+```sql
+DELETE FROM event_rsvps WHERE user_id = ? AND tenant_id = ?
+  AND event_id IN (SELECT id FROM events WHERE event_date >= CURDATE() AND tenant_id = ?)
+```
+
+`events.event_date` is an Eastern wall-clock date. `CURDATE()` is whatever
+day it is on the **database server**. The two agree only while the database
+runs in the same zone the events are written in, and the comment's reasoning
+is backwards: it trades a clock *skew* of seconds for a timezone difference
+a whole day wide.
+
+**Measured, 2026-12-05 22:50 EST.** The local dev MySQL runs UTC, so
+`CURDATE()` was already `2026-12-06` while the event was that evening at
+22:50 on `2026-12-05`. `'2026-12-05' >= CURDATE()` is false, the subquery
+matched nothing, and the RSVP was left behind.
+
+**Prod and stage are not broken today, and that is a coincidence.** The
+Unraid MySQL answers `CURDATE()` as `2026-12-05` — it runs on local time,
+so Eastern events line up. Nothing records that this is load-bearing, and
+[[unraid-rebuild-container-gotchas]] is the reason to care: a rebuild from
+the console sets `TZ` empty, which is how a container ends up on UTC. The
+day that happens, every evening deletion silently stops cancelling, and
+nothing fails loudly.
+
+**The window is every evening event.** UTC midnight is 7pm EST, so from 7pm
+onward the database already calls it tomorrow — which covers essentially
+every dinner this platform exists to run.
+
+**And the line below it has the same predicate**, revoking event invites the
+departing member created, so those are not revoked either.
+
+**The codebase does this correctly everywhere else.** `upsertRsvp` computes
+`todayEastern` with `Intl.DateTimeFormat` in Node before comparing, and
+`rsvp-cutoff.util.ts` converts Eastern wall clock to UTC explicitly. This
+one site trusts the database clock instead.
+
+**Definition of done.** The cancellation selects the same events the rest of
+the application calls upcoming, independent of the database server's zone.
+Note the wider question this sits inside: `rsvp-cutoff.util.ts` hardcodes
+Eastern for every tenant, which is wrong for a platform meant to host
+communities anywhere — a fix here should not quietly make that assumption
+harder to remove later.
+
+#### Stage check
+
+With the database on a zone ahead of the community's, delete a member's
+account while they hold a Going RSVP for an event later that evening, and
+confirm the RSVP is cancelled and their event invites revoked.
+
+---
+
+### v2-82 — Resend's "legacy infrastructure" notice, and what Forge would cost
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-05, in his Resend dashboard, and raised as
+follow-up work alongside `v2-77`: "maybe look at what it takes to upgrade to
+their new API."
+
+The dashboard carries a banner: **"1 domain still sends through our legacy
+infrastructure. Resend Forge is faster, with better deliverability."** with
+an Activate action.
+
+**The first question is answered, and it is the uncomfortable answer.**
+`GET /domains` on 2026-12-06 returns exactly one: `dinnerbears.com`,
+verified, `us-east-1`, sending enabled, receiving disabled, both tracking
+flags off. So the "1 domain" on legacy infrastructure is the only domain
+there is, and it is the one prod's overflow sends from. There is no second
+domain to try this on.
+
+**Which makes the stage check below a prerequisite rather than a step.**
+Stage and prod share this account *and* this domain, so "test it on stage
+first" is not available until a stage-only domain exists. Adding a
+subdomain for stage is the cheap way to buy that, and it is worth doing
+before Activate is clicked rather than after.
+
+**Answered from Resend's own documentation, 2026-12-06** (`docs/forge.md`,
+the `enable-forge` and `verify-domain` API references, and the 2026-12-03
+changelog; the dashboard's own `domains/forge` page 404s).
+
+**It is irreversible, and that is the headline.** The FAQ "Can I turn Forge
+off or move back to the previous engine?" answers: *"There's no option to
+switch a domain back, and you won't need one."* Domains that move to Forge
+stay on it, and removing the DNS record does not move one back. The one
+mitigation offered is automatic: if Forge cannot complete a delivery, the
+mail *"automatically goes out through the engine Resend has used for
+years."*
+
+**What it is.** *"Resend's next-generation email infrastructure"*, fully
+managed, on Resend's own IPs and their own sending and receiving engine.
+Free on every plan. Runs only in `us-east-1`, which is where
+`dinnerbears.com` already is.
+
+**What it needs from DNS: one CNAME, and that is all for sending.** A
+Return-Path label such as `forge.dinnerbears.com` pointing at
+`send.forge.rmta.net`. Two constraints matter here: it must be **DNS only,
+not proxied** in Cloudflare or it will not verify, and *"a CNAME can't
+coexist with other records at the same name"* — `forge.dinnerbears.com` is
+free today, so no collision.
+
+**Existing records stay.** *"Your existing DNS records stay untouched.
+Don't remove them."* The domain keeps sending through its current records
+while the Forge record verifies, so the change is additive.
+
+**The MX step does not apply to us, and must not be applied anyway.** The
+MX record is a *receiving* concern, and `dinnerbears.com` has
+`receiving: disabled`. The instruction says to replace the MX pointing at
+Resend (`inbound-smtp.<region>.amazonaws.com`) — **we have no such
+record**. What the apex does have is Cloudflare Email Routing
+(`route1/2/3.mx.cloudflare.net`), which is what carries inbound calendar
+replies to the Worker — the reply leg of `v2-48`'s self-test and of
+calendar RSVPs. Resend's existing MX sits on `send.dinnerbears.com`, not
+the apex. **Applying that step literally to the apex would silently kill
+inbound mail**, and the docs do not state what a receiving-disabled domain
+is offered, so the response has to be read rather than assumed.
+
+**Tracking would have blocked it, and does not.** Open and click tracking
+are unsupported on Forge; a domain with either on stays "Ready" and keeps
+using the old infrastructure. Both are `false` on `dinnerbears.com`.
+
+**One possible blocker to find out about from the call itself.** Forge
+returns `forge_unavailable` for dedicated-IP domains, domains with **legacy
+DKIM**, and domains claimed by another team. Our DKIM is a short
+`resend._domainkey` RSA key from June; whether that counts as legacy is not
+something the docs let us determine in advance.
+
+**It migrates gradually, and that is the risk to `v2-78`.** Status runs
+Disabled → Pending → Ready → Active, with *"no fixed timeline"*, and it
+*"can't be sped up, paused or limited"*. During it, *"part of your email
+still goes out the usual way"* — the FAQ exists to answer *"I have
+activated Forge but I'm still seeing the old headers."* The docs **do not
+state** whether `x-resend-daily-quota` and `x-resend-monthly-quota` survive
+on Forge. `v2-78`'s whole gate reads those headers, so a quota counter
+built mid-migration could see them intermittently and draw the wrong
+conclusion.
+
+**Webhooks are said to be unaffected** — *"your API calls, SMTP
+credentials, and webhook events keep working exactly as today"*, and
+receiving keeps *"the same `email.received` webhook events, API, and
+retention"*. Svix signature verification specifically is **not stated**.
+
+**Receiving is opt-in, not forced** (Rob asked, 2026-12-06, remembering it
+as compulsory). *"Receiving moves to Forge only once you replace your
+current MX record with it. Until then, inbound email keeps arriving the way
+it does today, so you can activate Forge for sending first and move
+receiving later."* Activation presents the record; replacing it is our
+action and ours alone.
+
+**And we should never take it, because received mail is metered.** The
+quotas page: *"Each received email counts as 1 email against your daily and
+monthly limits, just like sent emails."* The pricing FAQ agrees, and
+Inboxes are the same — *"Inbox emails use your transactional quota."*
+Inbound currently arrives through Cloudflare Email Routing and the Worker,
+free and unmetered. Moving it to Resend would spend the 100/day allowance
+on every calendar reply — the same allowance members' password resets draw
+on. **So the apex MX stays with Cloudflare as a standing decision**, not
+merely as a thing to avoid breaking during a migration.
+
+**That also argues the inbound path is not a "provider" concern at all**,
+which `v2-83` should take account of: a tenant choosing its sending
+provider does not imply routing its inbound mail through that provider, and
+conflating the two would hand a metered bill to something that is free
+today.
+
+**Unknown: whether bounce and Return-Path traffic counts.** Not stated
+anywhere. It matters because Forge's CNAME *is* the Return-Path. Weak
+evidence that it does not: a Return-Path already exists on legacy
+(`send.dinnerbears.com` to `feedback-smtp.us-east-1.amazonses.com`), and
+after exactly two sends the usage page reads **2 / 3,000** rather than
+more. Suggestive, not proof.
+
+**A new domain IS created on Forge. Rob was right and this item was
+wrong.** Recorded here because the docs do not say so anywhere — they
+describe Forge as opt-in throughout ("Under Configuration, click Activate
+Resend Forge"), which is what the earlier draft of this paragraph reasoned
+from. Observation beat the documentation.
+
+**Measured 2026-12-06**, minutes after `communityeventsproject.com` was
+added through Resend's Cloudflare integration. `GET /domains/{id}` returns
+`status: verified` with three records, all `verified`:
+
+```
+DKIM  TXT    resend._domainkey  -> p=MIGfMA0GCSqGSIb3...
+SPF   CNAME  rsend              -> rsend.forge.rmta.net
+SPF   CNAME  send               -> send.forge.rmta.net
+```
+
+Those CNAMEs are the Forge records — Forge status is read from the entry
+pointing at `send.forge.rmta.net`, and it is `verified`. No
+`POST /domains/{id}/forge` was called and no choice was offered. Compare
+`dinnerbears.com`, added in June, whose `send` record is an **MX** to
+`feedback-smtp.us-east-1.amazonses.com` with a TXT SPF beside it: the
+legacy shape.
+
+**So the account now holds one Forge domain and one legacy domain**, which
+is exactly the arrangement this item wanted and could not safely create —
+`v2-78`'s header question is now answerable by sending from
+`communityeventsproject.com` while DinnerBears stays untouched.
+
+**It is already sending through Forge at "Ready", measured 2026-12-06.**
+The first real message from `admin@communityeventsproject.com` arrived at
+Gmail with `mailed-by: rsend.communityeventsproject.com` — the `rsend`
+Forge CNAME, not a legacy `send.` host — and `signed-by:
+communityeventsproject.com`. So the caution below is weaker than it looked:
+traffic is on Forge now, and a header capture today would be measuring
+Forge rather than a coin toss. Still worth repeating once the dashboard
+reads Active, since the docs say the split is gradual.
+
+**But it reads "Ready", not "Active", and the difference matters.** The
+dashboard shows a `RESEND FORGE` field — `Ready` — eight minutes after the
+domain was added (added 12:09, DNS verified 12:10, domain verified 12:11).
+Per the guide the progression is Disabled → Pending → Ready → Active, the
+last step has *"no fixed timeline"* and *"can't be sped up, paused or
+limited"*, and during it *"part of your email still goes out the usual
+way"*. So a send today measures **whatever path that message happened to
+take**, not Forge's behaviour. The experiment is still worth running — it
+establishes what we see during the transition — but it does not answer
+"does Forge keep the quota headers" until the domain reads Active.
+
+**And the API cannot tell us when that happens.** `GET /domains/{id}`
+exposes no Forge field; status is read from the `send` CNAME record, which
+already reads `verified` while the dashboard says Ready. Ready and Active
+are dashboard labels the API does not appear to distinguish, so watching
+for the flip is either a manual check or an inference from the headers
+themselves — which is circular if the headers are the thing being measured.
+Worth confirming against a second send later rather than assuming.
+
+**`Enable receiving` is a toggle sitting directly below `Enable sending`
+on that screen, and it is off.** Keep it off. Received mail counts 1:1
+against the same 100/day, and inbound already arrives free through
+Cloudflare. It is one click, which is reason enough to write down that it
+should never be clicked.
+
+**A receiving-disabled domain is offered no Receiving MX at all.** The docs
+were silent on this; the record set above settles it. The MX step in the
+pasted prompt is a non-event for both our domains, rather than a hazard to
+be careful around.
+
+**And the Cloudflare integration did not touch the apex MX.** Verified
+against the zone: `communityeventsproject.com` still has
+`route1/2/3.mx.cloudflare.net`, and the Email Routing rules are intact —
+`calendar@` and `calendar-stage@` to the `communityevents_calendar` Worker,
+`admin@` forwarded, catch-all drop. Inbound calendar replies are unaffected.
+Worth having checked, because that zone *does* receive: prod's
+`inbound_emails` holds replies to `calendar@communityeventsproject.com`.
+
+#### Plan, if it is done
+
+1. **Not on `dinnerbears.com` first.** It is irreversible and it is the
+   live community's only sending domain. `v2-84` adds
+   `communityeventsproject.com`, shared by prod and stage — Forge that one
+   and let it reach Active while DinnerBears keeps sending as it does
+   today. It is not a throwaway, since the root tenant will send through
+   it, but it carries no members' mail, which `dinnerbears.com` does. The
+   third domain slot is free if a genuinely disposable trial domain is
+   preferred.
+2. **`POST /domains/{id}/forge`** on that domain, and read the response
+   rather than assuming it — specifically whether any Receiving MX record
+   appears at all for a receiving-disabled domain.
+3. **Add only the CNAME**, DNS-only, unproxied. **Touch no MX record.** The
+   apex MX belongs to Cloudflare Email Routing and is not Resend's to
+   replace. Adding the record via the Cloudflare API is possible here but
+   is a live-DNS change on a real domain and wants saying out loud first.
+4. **`POST /domains/{id}/verify`** with `{"scope": ["forge"]}`, then poll
+   `GET /domains/{id}` until verified; stop at 30 minutes and report which
+   records are pending.
+5. **Watch the send headers on that domain** through Pending → Ready →
+   Active, and record whether the quota headers persist. That is the
+   question `v2-78` needs answered and the reason to do this on a domain
+   that does not matter yet.
+6. **Only then consider `dinnerbears.com`**, with the self-test's full
+   round trip (`v2-48`) as the acceptance test, not an accepted send.
+
+**Sequence against the other items.** Either finish `v2-77` and `v2-78`
+against the current infrastructure and move afterwards, or move the
+throwaway domain first and build against Forge. Not both at once: the
+migration is gradual, so a half-migrated domain is the one state in which
+neither answer is stable.
+
+**Sequence it after `v2-77` and `v2-78`, or deliberately before — not in the
+middle.** Building the webhook and the quota gate against one sending stack
+and then migrating the domain underneath them is how a working integration
+quietly stops matching its documentation.
+
+**Volume makes this unhurried.** Two sends in fifteen days.
+
+#### Stage check
+
+Whatever it turns out to be, a stage-only domain goes first and sends a
+self-test through it before `dinnerbears.com` is touched. That domain does
+not exist yet — see above.
+
+---
+
+### v2-83 — Email providers should be rows, not columns
+
+**Status:** Not started (its own phase — this is the largest item here)
+**Proposed:** by Rob, 2026-12-06: "I think we should support multiple email
+providers (the more the better) and let each tenant determine which ones
+they want to use and priority. If we are storing the email information as
+`<provider>_api_key`, I think we need to do that in a different fashion with
+a set of values that any provider might use. For Resend, we could include
+the ability to specify the plan or the limit. We can default but allow them
+to update. This gives us enough flexibility to support tenants using their
+existing email services."
+
+**The current shape does not survive a third provider.**
+`email_provider_config` has a column per provider per concern —
+`brevo_api_key`, `brevo_enabled`, `brevo_daily_limit`, `brevo_sent_today`,
+`resend_api_key`, `resend_overflow_enabled`, `resend_daily_limit`,
+`resend_sent_today` — and the dispatcher hardcodes the order between
+exactly two of them. Adding Mailjet means eight more columns, another
+branch, another `isConfigured`, another fallback copy, and another entry in
+every screen that renders them. The cost is linear and the code is already
+showing it.
+
+**Three things fall out for free once it is rows.**
+
+- **Priority is data.** `useBrevo` / `useResend` becomes a loop over a
+  tenant's providers in their chosen order, and the "overflow" concept
+  stops being a special second slot. A tenant with one provider has a list
+  of one.
+- **The three-copy fallback rule collapses.** CLAUDE.md records that the
+  deployment-credential fallback has three copies — `BrevoService`,
+  `ResendService`, `BrevoWebhookService.register` — and that a new one must
+  be gated too. One resolver over a registry is one copy.
+- **A tenant brings its own service**, which is the actual requirement
+  behind this and the thing the current shape cannot express at all.
+
+**A measured example of the cost, found 2026-12-06.** The sender address is
+per provider, not per tenant: `brevo_from_email` and `resend_from_email`
+are separate columns. Stage tenant 44 holds `no-reply@dinnerbears.com` for
+Brevo and `hello@dinnerbears.com` for Resend, so **the same community sends
+from a different address depending on which provider happened to carry the
+message**. Prod tenant 11 has them in step only because somebody kept them
+in step by hand.
+
+That is worse than untidy. A recipient's reply goes wherever the From or
+Reply-To points, and the inbound path is routed per address — so a calendar
+reply or a self-test reply could land on an address nothing is listening
+to, depending on which provider sent the invitation. **Worth checking
+against the Cloudflare Worker's routing before `v2-83` lands**, because if
+it only routes one of those two addresses the bug exists today on stage.
+One sender identity per tenant, with the provider as a carrier rather than
+an identity, is the shape to aim for.
+
+**Shape that fits this codebase.** The provider *catalogue* stays in code —
+one descriptor per provider naming its required fields, its webhook
+payload, its quota semantics — and the database holds only a tenant's
+choices against it. That keeps the property the codebase relies on
+everywhere else: adding a provider is a code change the compiler checks,
+not a free-form blob a typo silently breaks. `tenant-scoped-models.ts` is
+exhaustive over `Prisma.ModelName` for the same reason.
+
+**Constraints any design here has to respect.**
+
+- **One encrypted column, not per-provider ones.** `encrypted-columns.ts`
+  registers model-and-column pairs at the type level, so a single
+  `credential` column on a per-tenant-per-provider table works and scales;
+  a column per provider does not. The randomised cipher still means that
+  column cannot be filtered or grouped on — see the fingerprint discussion
+  in `v2-78`, which this design inherits rather than replaces.
+- **New models must be classified** in `tenant-scoped-models.ts` or the
+  build fails. Deliberately.
+- **Template ids belong to the account, not the community** (CLAUDE.md), so
+  they travel with the credential row, not the tenant.
+- **It is a data-moving migration on two populated databases**, which the
+  e2e harness never exercises — it builds an empty one. Hand-testing per
+  [[hand-testing-data-migrations]].
+
+**Where it collides with work already queued.**
+
+- **`v2-57` is the sharp one.** It renames the `email_queue_provider` enum
+  value `gmail` → `resend`, as a migration against populated data. If
+  providers become rows, that column becomes a reference to one, and the
+  rename is a migration performed twice. **Fold `v2-57` into this item, or
+  run it knowing it is interim** — the thing to avoid is doing it, then
+  redesigning, which is how the `gmail` value and the 500 limit became
+  fossils in the first place.
+- **`v2-77` should be built provider-shaped.** A webhook route of
+  `/webhooks/:provider` with the descriptor supplying payload and
+  signature handling costs little more than `/webhooks/resend` and does not
+  have to be unpicked later. Rob wants that item sooner rather than later,
+  so this is the cheap way to have both.
+- **`v2-78` survives intact.** Its account-level quota gate, the
+  header-derived counter and the fingerprint all become properties of a
+  provider descriptor rather than of Resend specifically — which is what
+  "specify the plan or the limit, defaulted but editable" asks for.
+
+**Not urgent.** Two sends in the last month, both tests. The argument for
+doing it is that every item above gets cheaper after it, not that anything
+is failing now.
+
+#### Stage check
+
+A tenant with two providers configured, reordered so the second is first,
+sends successfully through the new first. Then disable it and confirm the
+fallthrough reaches the second. Then a tenant with one provider, and a
+tenant with none, both behave as they do today.
+
+---
+
+### v2-84 — Domains and API keys for the deployment's own sending
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06: "we should setup communityeventsproject.com
+with a token, and I like having a separate token for stage.<domain>.com,
+but not sure if there was a limit on the number of tokens we can generate.
+Today Resend is not active on any other tenant, so no urgency."
+
+**Verified from Resend's own documentation, 2026-12-06.**
+
+- **API keys: no stated maximum.** Nothing in the dashboard docs, the API
+  reference or the pricing page caps the count; the docs only advise
+  deleting a key "that hasn't been used in the last 30 days". So mint one
+  per domain per deployment freely.
+- **Domains are capped, and the cap binds.** Free allows **3 verified
+  domains**; Pro 10, Scale 1,000, with a $20/month add-on for 100 more on
+  Pro and Scale only. Free has no add-on.
+- **A sending key can be restricted to one domain**, but only when its
+  permission is `sending_access` rather than `full_access`. Permission and
+  domain restriction are **dashboard-only** — the API can change a key's
+  name and nothing else.
+
+**One domain for both deployments** (Rob, 2026-12-06: "I would only setup 1
+domain for both prod/stage, not 2"). So `dinnerbears.com` plus
+`communityeventsproject.com` is **2 of 3**, with one slot spare — better
+headroom than a separate stage host would have left. The account's usage
+page confirms **Domains 1 / 3** today.
+
+**What that costs, stated plainly.** Stage and prod then share the sending
+domain as well as the account, so a domain-restricted key no longer
+separates them — restriction buys nothing where the domain is common.
+Separate keys still buy per-key attribution in the dashboard and
+independent revocation, which is most of the value. And stage's test sends
+land on the same domain reputation prod depends on; at two sends a month
+that is noise, and it is worth knowing it is the trade rather than
+discovering it later.
+
+**The third slot is still the pressure point.** The next community wanting
+to send from its own domain through *our* Resend account takes it, and the
+one after that forces Pro.
+
+**And it is already past that, measured.** Stage alone has five tenants
+with sender addresses on **four distinct mail domains** —
+`communityeventsproject.com`, `rtippenhauer.com`, `tippenhauerworks.com`,
+`magickmusings.com` and `dinnerbears.com`. Prod has two. Resend covers one
+of them, and only works today because DinnerBears is the sole tenant using
+it. Three domains does not cover what exists, let alone what is coming.
+
+**Resend's own subdomain guidance sharpens this rather than softening it**
+(Rob, 2026-12-06, quoting their docs). They recommend sending from
+subdomains such as `updates.example.com` to isolate reputation and signal
+intent, and warn that lookalikes (`example-alerts.com` rather than
+`alerts.example.com`) read as phishing. But: *"You must add each subdomain
+individually, and they will be displayed in the Domains Dashboard page as
+separate entries."* **A subdomain is a domain for billing.** So the
+recommended practice costs more slots, not fewer.
+
+**For a multi-tenant platform that is the whole question.** Communities
+sharing one sending domain share one reputation, so one community's spam
+complaints degrade delivery for every other. Isolating them is exactly what
+subdomains are for, and it costs a domain slot per community — Pro's ten,
+then the $20/month hundred. That is the real price of reputation isolation
+here, and it is worth deciding deliberately rather than discovering at the
+third community.
+
+**DinnerBears should not move to a subdomain**, and Resend says so: *"If
+you're moving email from another provider that already sends from an
+address with an established reputation, keep that address instead."* Prod
+tenant 11 sends as `rob@dinnerbears.com` on both providers. That address
+has the history; it stays.
+
+**One benefit does apply to us later.** Tracking is per domain, so a
+marketing or announcement subdomain could enable open and click tracking
+while transactional mail keeps it off — which is also the thing that
+currently blocks Forge for any domain with tracking on. Today every domain
+has it off, which is correct for transactional-only sending.
+
+**And that is an argument for `v2-83` rather than for Pro.** A community
+bringing its own email service does not consume our domain allowance at
+all. The redesign is what keeps this from becoming a per-tenant cost.
+
+**Shape to aim for.** One `sending_access` key per domain per deployment,
+restricted to that domain, so stage cannot send as prod and a leaked key
+costs one domain rather than the account. The full-access key stays a
+short-lived administrative tool, not a stored credential.
+
+**Housekeeping, done the same day.** Rob removed the `Onboarding` key,
+unused since June. It held `sending_access`, not full access — so the risk
+it carried was smaller than this item first implied, since the key list the
+API returns does not show permissions and the worst case had to be assumed.
+Removing an unused credential is still right; the correction is to the
+severity, not the action. The `claude` key minted for this work should go
+the same way once `v2-77` is registered, and that one *is* full access.
+
+**There are only two permission levels**, confirmed by Rob and by the API
+reference: `sending_access` and `full_access`. There is no middle tier, so
+"scope it narrowly" means send-only plus a domain restriction, or nothing.
+
+**Watch `BASE_DOMAIN` for the stage host.** CLAUDE.md: a deployment below
+the apex must set `BASE_DOMAIN` to the apex, because with no MX a sender
+falls back to the A record and replies time out rather than being refused.
+`stage.communityeventsproject.com` is exactly that case.
+
+#### Stage check
+
+Send a self-test from the stage domain with its own restricted key, and
+confirm the reply leg arrives — the full round trip, per `v2-48`, not just
+an accepted send.
+
+---
+
+### v2-85 — An invitation reads "Pending" whether or not its email was sent
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, while testing v2-56 on stage: "maybe give
+the time it actually sent, show pending send. Add status queued then
+pending once sent." Deferred to the next phase in the same session.
+
+**The invite chip is derived from the invite row alone** — revoked,
+redeemed, expired, else "Pending" — on both `features/invite` (the member's
+"Your Invites") and `features/admin/invites` ("All Invites"). The
+invitation email is handed to `emailService.queue()` in
+`InvitesService.sendMemberInviteEmail` and **nothing links the two rows
+back together**, so the screen cannot tell a delivered invitation from one
+whose email is still queued, or from one that never left.
+
+**This is not hypothetical.** With both providers switched off on stage,
+Rob's invitation showed "Pending" while its `email_queue` row sat
+`blocked`. "Pending" is the same word the screen uses for a healthy
+invitation waiting to be accepted, so the failure is invisible on the one
+screen somebody would check. The admin email log knew; the invite screen,
+which is where an inviter actually looks, did not.
+
+#### Proposed states
+
+| Chip | Condition |
+| --- | --- |
+| **Queued** | the email row is `pending` or `sending` |
+| **Pending** | the email row is `sent`, shown with "Sent <time>" |
+| **Not sent** | the email row is `blocked`, `failed` or `cancelled` |
+| Joined / Revoked / Expired | unchanged |
+
+"Sent \<time\>" is Rob's "time it actually sent": `email_queue.sent_at`,
+not the invite's `created_at`, which is what both screens show today.
+
+A link invitation has no address and queues no email, so it keeps a plain
+"Pending" with no time. The chip must not imply a send that was never
+attempted.
+
+#### Linking the two rows
+
+**Add a nullable `invites.email_queue_id`**, written when the invitation is
+queued — in `sendMemberInviteEmail`, so `create` and `resend` both set it,
+the resend repointing it at the newer row. Additive nullable column plus an
+index; safe on populated data, and a new migration rather than an edit to
+one stage has already applied.
+
+**The alternative was considered and rejected.** Matching the newest
+`invite`-category `email_queue` row by address needs no migration, and
+`to_email` is not encrypted so it is expressible — but it is a correlation
+standing in for a fact. It reads correctly today only because `create`'s
+duplicate guard allows one live invitation per address, and it starts
+lying as soon as the queue's retention pass removes the row it depends on.
+An invitation would then silently fall back to "Pending", which is the
+defect this item exists to remove.
+
+#### Definition of Done
+
+- `invites.email_queue_id` exists, is written on create and on resend, and
+  the invites API returns the email's status and `sentAt` alongside it.
+- Both invite screens render the five states above, with the send time on
+  a sent invitation and no time on a link invitation.
+- An invitation queued while every provider is off reads **Not sent** on
+  both screens, and reads **Pending** with a time once a provider is turned
+  on and Retry releases it.
+- Phone width checked on both screens — `features/invite`'s row already
+  overflowed once (fixed in v2-56's branch) and this adds to it.
+
+#### Deferred alongside
+
+`features/invite/invite.component.ts` calls `HttpClient` directly, against
+CLAUDE.md's typed-services rule, and carries colour literals (`#222`,
+`#f0f0f0`) against the palette rule. Both predate this work and were left
+alone rather than widening v2-56's branch; this item touches that file
+anyway, so it is the natural place to fix them.
+
+---
+
+### v2-56 testing round, 2026-12-06 — what the stage pass turned up
+
+Recorded here rather than in the items themselves because most of it was found
+by **using** the build, not by reading it, and the pattern is worth keeping.
+
+**Confirmed working on stage** (Rob, 2026-12-06): the provider toggles and
+Retry releasing a `blocked` row; the both-off notice; a used invitation no
+longer offering Revoke; a member re-sending their own invitation; the member
+invite row at phone width; the stage banner; the credential hints; the panel
+headers; the invite cards.
+
+**v2-56 reproduced live before the fix shipped.** With Brevo off, a password
+reset went out through Resend at 9:59; with both off, the next one queued
+`pending` and the five-minute sweep moved it to `blocked` with "no provider was
+on". Both halves observed on stage, not inferred.
+
+#### Seven defects found by looking at a phone
+
+None of these came from a failing test, and all five gates were green
+throughout. They are listed because they share a shape.
+
+1. **The stage banner covered the navigation button.** It and `.app-header`
+   were both `position: sticky; top: 0`, so once the page scrolled they pinned
+   to the same corner. Measured at 390px: banner 0–23px, toolbar 0–60px, button
+   5–45px — 18 of its 40px underneath. `elementFromPoint` at the centre still
+   returned the icon, which is why it read as intermittent rather than broken.
+2. **The admin Revoke button was offered on used invitations**, and the route
+   behind it had no guards at all while `revokeOwn` had three.
+3. **A member's invite row overflowed**, the address running under the status
+   chip, because an email address is one unbroken word and nothing said to
+   wrap it.
+4. **The Brevo key hint overlapped the field below it** — `mat-form-field`
+   reserves one line for the subscript, so a two-line hint spills.
+5. **The two credential panels described the same fact differently**, because
+   `resend_api_key_set_at` did not exist.
+6. **The panel headers clipped their own text** (v2-79).
+7. **All Invites scrolled sideways on a phone**, the Status column off-screen.
+
+#### Three lessons, each paid for
+
+**A media query adds no specificity.** The card layout was written above
+`.invites-table { min-width: 700px }` and lost to it, so the table stayed 700px
+wide in a 390px viewport and mobile Safari scaled the whole page down. The
+block now sits at the end of the stylesheet, and the comment says why.
+
+**A component-scoped selector cannot reach another component's markup.**
+`thead` is declared in the CDK table's own template, so the rule meant to hide
+it never matched and did nothing. `<tr mat-header-row>` is declared locally and
+does match. This mattered rather than being tidy: a table-row sets the column
+widths, so the header held the table open even with `min-width` cleared — a
+351px box holding a 523px table whose cards came out 252px.
+
+**Check the footer commit before debugging.** One round of "still broken" was
+a container running the previous image; the footer read `38f3039` where the fix
+was `ce7edc3`.
+
+#### What made the difference
+
+The three CSS fixes verified with a browser probe first — replicating the real
+markup and rules, measuring before and after — were right the first time. The
+one shipped on reasoning alone came back twice, and its first explanation
+(a `<table>` with no table-row children shrinking to fit) was disproved by a
+probe of that exact markup. **`check-ui-in-a-browser-before-pushing` applies to
+the explanation as much as the result.**
+
+---
+
+### v2-86 — A release note has one audience, so operator detail cannot be written down
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, alongside wanting the release page easier to
+read: "I'd like to be able to Hide certain non public notes from standard
+users... maybe we just have an Admin Item and a Member Item for each release.
+Then when you view it adds them together based on what you have access to, two
+boxes in the release, admin notes, member notes."
+
+**`releases.body` is one blob with one audience.** Members and above read it
+([`releases.controller.ts`](api/src/modules/releases/releases.controller.ts)
+admits `member` upward), so anything an operator needs recorded about a
+release — a migration that must be run by hand, a provider that has to be
+re-enabled, why a version was skipped — either goes into member-facing copy or
+goes nowhere. In practice it goes nowhere, and the knowledge lives in a commit
+message nobody reads at upgrade time.
+
+#### The design: two bodies, two audiences
+
+`releases.body` **stays as the member body.** Every note that exists today is
+member-voiced copy, so that is the correct default and the migration touches no
+data. Add `body_admin TEXT NULL`.
+
+| Reader | Sees |
+| --- | --- |
+| `member` | member body |
+| `moderator`, `admin`, `system_admin` | member body **and** admin body, as two boxes |
+
+**Moderators are lumped in with admins deliberately** (Rob, when asked: "I
+don't think we should split out into 3 sections, so maybe just let the
+moderators and admins be lumped together?"). That is `isElevatedRole` from
+`common/utils/roles.util.ts`, whose doc comment already describes exactly this
+job — "roles that see moderator/admin-only fields" — not `hasAdminRights`.
+Three bodies was considered and rejected as not worth the authoring burden.
+
+**The member read path selects `body` alone.** This is the point of the design
+and not an implementation detail: the hidden text is never in a column the
+member endpoint reads, so a future mistake in a guard cannot leak it. An
+earlier sketch filtered marked blocks out of one body on read, which is
+fail-open — and marker syntax inside the body would have had to survive both
+raw markdown in the shipped files and Quill's HTML in the composer.
+
+Three read paths need it, not one: `findPublishedList`, `findOnePublished`,
+and the what's-new payload at `community.controller.ts`'s
+`members/me/whats-new`. Gating only the changelog leaks the body through the
+unseen-release badge.
+
+#### File convention
+
+The importer derives the version from the filename
+(`file.slice(0, -'.md'.length)`), so a second body needs a convention. Use a
+second file, excluded from the version loop the way `_draft.md` already is and
+paired in by version:
+
+- `api/release-notes/<version>.md` — member body
+- `api/release-notes/<version>.admin.md` — admin body
+
+`parseNote` works unchanged on both; the admin file's `# Title` is ignored.
+Without the exclusion a file named `2.0.1.admin.md` inserts a release at
+version `2.0.1.admin`.
+
+**Two files rather than a separator inside one, deliberately.** A mistyped
+separator puts admin text into the member body — fail-open, the same failure
+the two-column split exists to prevent. A mistake with two files leaves admin
+text in a file the member path never reads.
+
+The upsert at `release-notes-importer.service.ts`
+(`ON DUPLICATE KEY UPDATE title = VALUES(title), body = VALUES(body)`) grows
+`body_admin`, and the composer grows a second Quill editor.
+
+#### Settled
+
+- **The headings are "Member Notes" and "Staff Notes"** (Rob, 2026-12-06),
+  the second subtitled *Admin/Moderator* so the audience is stated rather than
+  inferred from a role name. The column stays `body_admin`, for consistency
+  with `system_reports.admin_note`.
+- **`substituteTerms` runs on the staff body too** — "so we have a single way
+  to generate the notes." One substitution path, not two, and no surface where
+  a literal `{{points}}` is correct.
+- Hide the staff box when `body_admin` is null rather than rendering an empty
+  panel — most releases will not have one.
+
+#### "Admin Only" inside Staff Notes is a label, not a boundary
+
+Rob: "We might in the Staff notes denote things that are Admin Only." Worth
+being exact about what that can mean. The staff body is **one column, sent
+whole to every elevated reader**, so a moderator's browser holds the text
+whatever it is labelled. Marking a paragraph "Admin only" is a convention for
+the people writing and reading the notes — useful, and free — but it is not
+enforcement, and nothing should be written there that a moderator must not
+see. Enforcing it means a third column and a third audience, which Rob
+considered and rejected above.
+
+#### Companion
+
+Rob raised this while describing wanting the release page **easier to read**,
+now specified as **v2-87**. The two-box layout and that page's new shape are
+the same screen, so they want building together rather than the boxes being
+bolted onto the current layout.
+
+---
+
+### v2-87 — The changelog shows everything at once, and the popup makes you scroll
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, in the same conversation as v2-86: "For the
+Popup, limit it to 200? characters so you don't have to scroll down, but give
+you an expand or more info that takes you to the release page. On the release
+page show the last 10 releases collapsed with their titles, and a `... more`
+button at the bottom to pull in another 10."
+
+**Both surfaces render whole release bodies.** `/updates` lists every
+published release expanded, and the what's-new popup shows an unseen release
+in full. A v2 note is long -- `api/release-notes/2.0.0.md` is 178 lines -- so
+the popup is a scrolling wall on first login after an upgrade, which is the
+one moment it is guaranteed to be seen, and the changelog page has no shape at
+all once there are more than a few releases.
+
+#### The popup
+
+**The popup gets its own authored field, not a truncation** (Rob, revising
+this later the same day: "as you are building the body, could we do 3 fields,
+one for the popup that is limited and is able to break on a word, or region,
+then one for the page").
+
+That is the better design and it retires the hard part of this item.
+`releases.body` is sanitized HTML by the time it is stored, so cutting it
+means walking the DOM to avoid slicing mid-tag -- and even done perfectly a
+machine cut lands mid-sentence. An authored summary says something deliberate,
+and "break on a word or region" stops being a parsing problem.
+
+With v2-86 that makes three fields: **`body_summary`** (popup),
+**`body`** (page, member), **`body_admin`** (staff).
+
+**Keep the summary optional, falling back to truncation.** Eight published
+releases have no summary and 1.5.0-1.6.4 are v1 notes nobody is going to
+rewrite. A required column gives every one of them an empty popup. So the
+truncation path still has to exist -- but as the fallback for old releases
+rather than as the mechanism.
+
+Where the fallback applies, start at **750-1000 characters** (Rob, revising
+his own 200 -- two sentences is a teaser, not an update). Build it as one
+number in one place so it can be moved while he is looking at it, and judge it
+at phone width.
+
+#### The summary does not need a third file
+
+Two files per version, three columns:
+
+| File | Fills |
+| --- | --- |
+| `<version>.md` | lead-in before the first `##` -> `body_summary`; remainder -> `body` |
+| `<version>.admin.md` | -> `body_admin` |
+
+The fail-closed argument that earned `.admin.md` its own file does **not**
+apply here. A separator mistake in the summary spills summary text into the
+page body, which is harmless; the same mistake in staff notes puts operator
+copy in front of members. So the summary can safely be a convention inside the
+member file.
+
+It also falls out of how the notes are already written -- `2.0.1.md` opens
+with two paragraphs on re-sending invitations before its first `##`, and that
+lead-in is a serviceable popup unedited. The one real cost is a writing
+convention: a note must open with a summary rather than diving into the first
+item.
+
+Truncating **rendered HTML** is the trap here: `releases.body` is sanitized
+HTML by the time it is stored (`parseNote` runs `marked` then `sanitizeHtml`),
+so a naive `slice(0, 200)` cuts mid-tag and the sanitizer is no longer there
+to catch it. Truncate on text content and rebuild, or keep a plain-text
+summary alongside the body.
+
+#### The page
+
+Last **10 releases, collapsed, showing titles**, with a `... more` button
+pulling another 10. That makes `findPublishedList` paged, which it is not
+today -- it returns every published release in one response with full bodies
+and credit data. Paging it is most of the work in this item.
+
+Collapsed-by-default also changes what "seen" means for the what's-new
+watermark; check `whats-new-watermark.spec.ts` still describes the truth once
+a release can be on screen without being read.
+
+#### Rob wants to see it before it is fixed
+
+"I think I'll need to see what the v2.0.0 release looks like with the new
+popup, and how the new page looks with 10 releases, I might change that." So
+the 200 characters and the 10 rows are starting values to show him, not a
+specification to implement and close. Build it where he can look at the real
+2.0.0 note and a full page of releases, at phone width as well as desktop,
+before either number is settled.
+
+#### Related
+
+Builds the same screens as **v2-86** (Member Notes / Staff Notes). Doing them
+separately means laying the page out twice.
+
+---
+
+### v2-88 — Achievements name the member, and the member word is not a term
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06: "on CEP i got a devoted bear achievement, we
+might need another substitution and use those in the achievement names or when
+you update them, change the existing achievements."
+
+**"Devoted Bear" on CEP is data, not code.** The shipped catalogue says
+"Devoted Diner"; there is no "Bear" anywhere in
+`api/prisma/seed-data/achievements.json`. CEP holds DinnerBears' pre-v2-10
+global catalogue, carried across when `achievements` became tenant-scoped --
+exactly what `achievement-defaults.ts` predicted: "DinnerBears' wording becomes
+that community's data when it migrates." Those rows are editable in
+Admin -> Achievements and can be fixed today without this item.
+
+**The gap underneath it is real.** The catalogue templates the *event* word --
+16 `{{dinner_plural_lower}}`, 5 `{{dinner_singular_lower}}` across 50 rows --
+and does not template the *member* word. "Diner" is hardcoded in three rows,
+in both `name` and `title`: `Devoted Diner`, `Mystery Diner`, `Phantom Diner`.
+There is no member term to substitute even if they were templated:
+`common/config/term-defaults.ts` carries Location, Event and Points only.
+
+So a brand-new community that calls its people members still gets "Devoted
+Diner", for the same reason DinnerBears' copy used to reach everyone.
+
+#### What it needs
+
+1. `DEFAULT_TERM_MEMBER_SINGULAR` / `_PLURAL` in `term-defaults.ts`, defaulting
+   to Member/Members, with the admin terminology screen exposing them beside
+   the existing three.
+2. `{{member_singular}}` / `{{member_plural}}` (and the `_lower` forms the
+   catalogue already uses) honoured by `fill` in `achievement-defaults.ts`, and
+   the three hardcoded names templated.
+3. The existing-row rewrite, which is the careful part.
+
+#### The rewrite is the hazard
+
+Scoping made these rows **editable data by design**, which is the whole point
+of v2-10. A migration that rewrites every achievement name would clobber
+wording a community has already fixed by hand -- and DinnerBears' rows are
+precisely the ones most likely to have been edited.
+
+It may only rewrite a row whose text still matches the seeded default for that
+`key`. Anything else is a community's own copy and must be left alone. That
+means the migration needs the old default text to compare against, not just
+the new one.
+
+`key` stays untemplated -- code joins on it (`founding_member`,
+`patriotic_2026`), so it is an identifier, not copy.
+
+---
+
+### v2-89 — Unpublishing and republishing a release stamps it with today's date
+
+**Status:** Not started
+**Raised:** by Rob, 2026-12-06, while testing the what's-new popup on CEP: "I
+unpublished, then published an older release to see its pop up, did a second
+one and just now I got two release pop ups back to back."
+
+**`publish()` sets `publishedAt = new Date()` unconditionally** and
+`unpublish()` sets it to null, so the original date is not held anywhere and a
+republish cannot restore it. The changelog and the popup both order by
+`publishedAt desc, id desc`, so a republished old release sorts to the **top**,
+dated today, ahead of releases that genuinely came after it.
+
+Rob's testing did this twice on CEP, so that deployment's `releases` order is
+now wrong and the real dates are gone. Repairing it means an `UPDATE` with
+dates recovered from elsewhere -- which is the point: nothing in the app can
+recover them.
+
+#### What it should do
+
+Keep the original date. Either hold it through the unpublish (a nullable
+`first_published_at`, or simply not clearing `published_at` and carrying a
+separate `is_published` flag), or have `publish()` only stamp a release that
+has never been published. Unpublish/republish is for *fixing* a release, and a
+fix does not change when it shipped.
+
+Note the importer already depends on this being stable: its upsert
+deliberately refreshes only `title` and `body` so a redeploy does not rewrite
+the publish date. The admin path undoes by hand what the importer is careful
+not to do.
+
+#### Also found: the popup queue can stack releases
+
+`SplashService.startPolling` calls `checkNow()` every 60 seconds and `enqueue`
+appends without clearing. The API returns at most one release per call, but
+two releases published inside one session arrive under different `queueKey`s
+and both sit in the queue -- which is the "two pop ups back to back" Rob saw,
+and why a new DinnerBears user saw only one.
+
+Only reachable while testing, since releases do not normally publish a minute
+apart. Worth folding into **v2-87**, which rebuilds this popup anyway, rather
+than fixing separately.
+
+---
+
+### v2-90 — "All cities" shows only the member's cities
+
+**Status:** Not started
+**Found:** by Rob, 2026-12-06, on stage DinnerBears: "someone from Cincinnati
+who goes to the events site, it shows under cities, All Cities but only shows
+Cincinnati... I feel like it should show Cincinnati as filtered and moving to
+all cities should show all the events."
+
+**The control says one thing and the screen does another.** The city select
+opens on the sentinel `0`, which sends no `cityId`, and the events endpoint
+then applies the member's standing `user_city_preferences`
+(`events.service.ts:179-186`). So a member in Cincinnati reads "All cities"
+above a list holding only Cincinnati, and has no way to reach the Dayton
+event except by selecting Dayton -- which looks like narrowing when it is
+actually widening.
+
+`events-list.component.ts` documents the behaviour as deliberate, and its
+reasoning is sound for exactly one case:
+
+> Leaving the control at 0 is therefore not "no filter", it is "whatever this
+> member asked for" ... Which is also why the option reads "All cities" rather
+> than something narrower: it is literally every city for a member who has set
+> no preferences.
+
+True for a member with no preferences. False for every member who has set one,
+which is the common case once `feature_cities` is on.
+
+**The calendar has the same defect one layer up.** `calendar.component.ts`
+filters client-side out of `monthEvents`, so its `0` means "every city in what
+I was given" -- and what it was given was already narrowed by the same server
+rule.
+
+#### The API is already fine; the frontend never uses it
+
+**`cityId=all` exists** and means genuinely every city
+(`events.controller.ts:74-78`), for precisely this reason:
+
+> "no cities named" already means "all" in storage, so without this there
+> would be no way to say it in a query
+
+The events list never sends it. `cityId: this.cityCtrl.value || undefined`
+turns the `0` sentinel into `undefined`, and `undefined` is the one value that
+means "apply preferences". So the "All cities" option sends the opposite of
+what it says, and fixing that is two lines in `events-list.component.ts`.
+
+(An earlier draft of this entry claimed the API had no way to express "all".
+It does.)
+
+#### The label still needs work
+
+`user_city_preferences` is many-to-many -- `setCityIds` takes an array and
+replaces the whole set, and selecting every city is stored as **zero rows**,
+not one per city. So a single-value select cannot always display the standing
+preference as a city name.
+
+Where the member follows exactly one city, show that city's name -- Rob's "it
+should show Cincinnati as filtered". Where they follow several or none, a
+distinct **My cities** option, with **All cities** beside it now meaning what
+it says.
+
+Note `events.service.ts:186` also admits `cityId: null` rows alongside the
+preferred ones, so "my cities" already means "my cities plus the events that
+belong to no city". Whatever the label becomes should not promise otherwise.
+
+---
+
+### v2-91 — Every boot rewrites permissions on every upload
+
+**Status:** Complete (2026-12-06, shipped with `v2-74` and `v2-75` in the
+build that holds 2.0.1; live on production 2026-12-07 as 6c3805f).
+**Found:** while deploying 2.0.1, when stage served 502 and read `(unhealthy)`
+for eleven minutes and Rob said "I think its crashing". It was not: zero
+restarts, exit 0, running throughout.
+
+**Three full passes over the uploads tree on every start**, on Unraid's FUSE
+share at roughly five files a second:
+
+1. `chmod -R 777 /app/uploads` -- a write to all 1,281 files, about five
+   minutes
+2. `find /app/appdata ! -user nestjs` -- `/app/uploads` is also reachable at
+   `/app/appdata/upload` (two bind mounts, one onto the host directory and one
+   onto its parent), so this walked the same tree again
+3. `find /app/uploads ! -user nestjs` -- and again
+
+The chown already carried a `! -user` guard "so a tree that is already correct
+costs one stat pass rather than a recursive chown of every upload on every
+restart". The `chmod -R` directly above it never got the same treatment, and
+its own comment says it exists for *directories* a migration created.
+
+**Fixed:** the chmod is `-type d ! -perm 0777`, so it touches directories and
+only ones that are not already open; and the appdata walk prunes
+`/app/appdata/upload`, which is why uploads stays listed separately rather
+than being left to its parent.
+
+**How much this actually saves, honestly.** Not much on a normal boot. Rob:
+"It isn't taking 11 min to start a container, recently its been about 30-45
+sec" -- and he is right. The eleven minutes was a *cold* shfs cache: the same
+image an hour later was past the chmod in 18 seconds. The passes are near-free
+warm and pathological cold, so this removes a cliff and some pure waste, and
+will not make a 40-second boot meaningfully faster.
+
+**The reason it is worth doing anyway is `v2-74`.** When a boot does go long,
+the one signal that would tell you it is fine reads `(unhealthy)`, so there is
+nothing to tell slow from dead -- which is why an evening went on confirming
+by hand that a healthy container was healthy. Fixing the probe is the fix;
+this is the tidy-up riding along with it.
+
+---
+
+### v2-92 — An event invite created past the RSVP cutoff is born expired
+
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f).
+**Found:** by Rob, 2026-12-06, through Muse: "I did confirm that Muse can't
+add an invite after the rsvp lockout."
+
+**It was not refusing -- it was succeeding uselessly.** `createEventInvite`
+sets `expiresAt` to the RSVP cutoff itself, so past that moment the row is
+written already expired and the caller gets a 201, a token and a URL for it.
+Muse posts that URL to a Facebook event and the failure surfaces to a member
+clicking a dead link, which is the one person who cannot do anything about it.
+
+The end state was always right -- nobody joins past the cutoff. The only thing
+wrong was reporting success for work that produced nothing usable, and leaving
+a dead row behind.
+
+**Fixed:** a `400` naming the reason, in `createEventInvite` and so on both
+paths that reach it -- the admin `/events/:id/invite-links` route as well as
+Muse's. Refusing on both is right: the invitation cannot be made to work from
+either, because the expiry is the cutoff and not a window measured from now.
+
+---
+
+### v2-93 — After 7pm Eastern, tonight's dinner is treated as yesterday's
+
+**Status:** Complete (2026-12-06, shipped in the build that holds 2.0.1; live
+on production 2026-12-07 as 6c3805f).
+**Found:** by Glitch (Muse AI) through the Facebook sync, relayed by Rob
+2026-12-06: "the sync refused it: 'Event is in the past.' Your dinner's
+tonight at 9:03 and it's only about 7:10 now, so that's wrong -- it looks like
+the server is comparing the time in UTC, where 9:03 PM tonight already
+passed." Right about the cause, and it was not only the sync.
+
+**`toDateString(new Date())` reads UTC parts.** That is correct for a Prisma
+DATE column -- those come back as midnight UTC, so the UTC parts *are* the
+stored date -- and wrong for an instant. From 19:00 Eastern (20:00 under EDT)
+the UTC date has already rolled over, so "today" was tomorrow and every event
+happening that evening compared as past.
+
+**Dinners are an evening activity.** The bug was invisible all day and certain
+every night, in the window where each of these is the only thing that matters.
+
+| Site | What it did after 19:00 Eastern |
+| --- | --- |
+| `muse.service.ts` `events()` | The default `fromDate` started tomorrow, so **tonight's dinner was absent from the list Muse works off** |
+| `facebook-sync.service.ts` `isPast` | Refused the sync: "Event is in the past" |
+| `events.service.ts` `addToGoing` | **An admin could not add anyone to tonight's dinner**: "Cannot add someone to a past event" |
+
+The third is the one that contradicted shipped copy. 2.0.1's note, published
+hours earlier, told members "Admins and moderators are unaffected and can
+still adjust anybody's RSVP after the deadline" -- true by role, false by
+clock, and only in the evening.
+
+**Fixed:** `easternDateString()` in `rsvp-cutoff.util.ts`, the file that
+already owns Eastern wall-clock arithmetic, used at all three sites. Specs
+pin the EST rollover at 05:00Z, the EDT rollover an hour earlier in UTC
+terms, and Glitch's exact 19:10 case.
+
+**Worth remembering as a shape.** `toDateString` is right for a column and
+wrong for `new Date()`, and nothing in the name says which. Every caller that
+passed it an instant was wrong, and all three were written separately.
+
+---
+
+### v2-94 — The Facebook sync moves the headcount after the RSVP cutoff
+
+**Status:** Complete (2026-12-06). Built the same evening it was found; live
+on production 2026-12-07 as 6c3805f, confirmed on stage by Glitch first.
+**Decided:** by Rob, 2026-12-06, watching it happen on the 2026-12-06 evening build: "I didn't want
+people to mark going After the rsvp cut off on either facebook or
+dinnerbears. But I can't stop people marking going on facebook, but i didn't
+want our totals changing."
+
+**This reverses Rule 7, deliberately.** `facebook-sync.service.ts` marks a
+linked member Going "with the cutoff and membership gates skipped -- they have
+already said yes in public, so refusing them here would leave the mirror
+disagreeing with Facebook with nothing a member could do about it." That
+reasoning is sound and Rob has weighed it: a host books a table on the
+headcount, so a stable number is worth more than a matching mirror.
+
+**It was never visible before `v2-93`.** The sync refused every event after
+19:00 Eastern with "Event is in the past", so in practice nothing reached
+Rule 7 in the evening and the lockout looked like it was holding. Fixing the
+date comparison let the designed behaviour through, and the first thing it did
+was add somebody fourteen minutes before a 21:30 start -- `totalGoing` 1 to 2,
+well inside the 2.5-hour lockout.
+
+Glitch (Muse AI) reported it as a regression between the two builds. It is not
+-- the only change to that file between what prod runs and the evening
+build is the date
+comparison, and there has never been a cutoff gate in the sync. But the
+outcome Glitch expected is the one Rob wants, which is what matters here.
+
+#### What it should do
+
+**Past the cutoff the headcount is frozen, in both directions.** "Our totals
+changing" covers a late Going arriving *and* a late un-Going shrinking the
+number -- the sync writes RSVPs at three sites besides the create (guest-count
+changes and two removal paths), and all of them move a number a host has
+already committed to.
+
+**No new state, and the held-back bucket turned out to be unnecessary.** The
+entry first proposed one beside `added`/`guestsChanged`/`removed`, so nothing
+was lost. Refusing the whole entry makes it redundant: the caller is the one
+that proposed the changes, so it already knows what it tried, and the error
+tells it why none of them happened. The decision then belongs to a person --
+an admin can still add someone by hand, which is what the deadline leaves
+admins for, and the message says so.
+
+#### Two refusals, two messages
+
+Rob, 2026-12-06: "I did want to block glitch from updating the event during
+the rsvp lock out but an error saying it was during the lock out and if its in
+the past, it is in the past."
+
+| Condition | Message |
+| --- | --- |
+| Event date is before today, Eastern | `Event is in the past` -- unchanged |
+| Event is upcoming but past its RSVP cutoff | a **distinct** message naming the lockout and, ideally, the cutoff time |
+
+**Do not reuse "Event is in the past" for the lockout.** That conflation is
+precisely what cost an evening here: the UTC bug made a lockout-era event
+report "in the past", Glitch reasoned correctly from a message that was lying,
+and concluded the lockout had regressed between two builds. An integration can
+only act on what the error says. One of these means "nothing will ever change
+again"; the other means "the headcount is final, talk to an admin" -- and an
+admin *can* still add the person, so they are not the same instruction.
+
+#### Also
+
+**There is no 2.0.2.** The version was bumped to it and stage ran it for about
+ten minutes before Rob held it back: "It needs to stay 2.01 in all spots on
+stage." All three `package.json` files are 2.0.1 again. The lockfiles were left
+alone, having sat at 1.5.1 long enough to track nothing.
+
+The version string is the one thing a member sees change in a release that was
+agreed as non-customer-facing -- a health probe, a boot-time chmod, a promote
+script message. Advancing it announces a release with nothing to announce, and
+leaves a number no release page entry ever explains. `gitCommit` in `/health`
+already tells two builds apart, which is what it is for, so the version has no
+work to do here. Prod runs 2.0.1 and keeps reporting 2.0.1 across this
+promotion.
+
+**A release note briefly existed and said the opposite of this item:** "if you
+mark yourself Going on the Facebook event after the RSVP deadline has passed,
+that still reaches the site and you are counted." It should not have been
+written -- when `v2-93` turned out to be member-visible I added one on an
+inferred yes rather than an actual one (Rob: "This whole release was supposed
+to be non customer facing"). The file is deleted.
+
+**The lesson is the pair, not either half.** The release was stated as
+non-customer-facing before any of it was built, and both the note and the
+version bump contradicted that without anyone re-deciding it. Rob had to ask
+for each separately ("I should not have to tell you this"). A release declared
+silent stays silent in every channel a member can observe, and the version
+string is one of them.
+
+Two consequences that outlive the deletion:
+
+- **The image must be rebuilt before anything is promoted.** The note ships
+  inside it, so the build that was on stage would have published it on prod.
+- **Stage had a `2.0.2` row.** The importer only inserts and updates, so
+  deleting the file does not remove what a previous boot created. Rob deleted
+  it on stage directly, and the rebuilt image no longer carries the note, so it
+  does not return.
+
+**Verifiable only in the evening** against a real dinner, like `v2-93`. The
+spec is not: an event today at 00:30 has a cutoff of 22:00 yesterday, so it is
+locked out at every hour the suite could run while still being today -- which
+is what keeps the two refusals distinguishable in a test. The spec builds its
+own Eastern "today" rather than the file's UTC `dateOffset(0)`, which would
+have reintroduced `v2-93` inside the test for it.
+
+**Rule 7's comment was corrected, not left.** It said the cutoff and
+membership gates were both skipped; only membership is now, and the cutoff
+never reaches it because the entry is refused above.
+
+---
+
+### v2-95 — Every boot stats the whole uploads tree twice to find nothing
+
+**Status:** Complete. Live on production 2026-12-10 as `324379a`, promoted
+from the digest stage tested (`sha256:4ca6194e`).
+
+**Measured after the deploy, on both hosts: ~2s from container start to
+`Nest application successfully started`**, against the ~60s that prompted the
+item. Every boot since prints `Volume ownership already asserted for uid
+10001`, so neither walk runs at all. The chmod pass went 32.6s -> 0.41s with
+`-maxdepth 1`; the chown walk's 37.9s is skipped outright by the marker.
+
+**Neither host paid for its own migration**, because Rob asked the right
+question before the deploy: "Can we convert the files while the old pod is up
+before reboot so it doesn't delay the boot?" Running `chown` on the host's
+**cache** path rather than through the container's `/mnt/user` bind mount took
+**0.144s on stage and 0.100s on production** -- the same work the entrypoint
+would have done over shfs in ~38s -- and it ran while the old container was
+still serving. The only file deliberately left behind was
+`secret-encryption.key`, mode 600 and the one thing a running app would miss on
+a re-read; it was converted during the stop/start window, with the marker
+written only after a straggler check came back empty. On both hosts the sole
+straggler was that key, so nothing had been written under the old uid in the
+meantime.
+
+**Worth repeating for any future volume migration:** `/mnt/cache/...` is the
+same bytes as `/mnt/user/...` without shfs in the way, and that difference is
+two orders of magnitude.
+
+A config diff was taken either side of each container recreate -- 42 variables
+on stage, 57 on production, with `GIT_COMMIT` the only value to change on
+either, and `TZ` and the host port preserved. That check exists because
+recreating a container from a console has emptied `TZ` and reverted the port to
+the template default before.
+**Found:** by Rob, 2026-12-07, watching a deploy: "Why is it taking a minute,
+it used to be less than 5 sec."
+
+Measured on the running stage container rather than guessed. `/app/uploads`
+holds 1,290 files in 9 directories, and the entrypoint walks all of it twice
+before Nest binds its port:
+
+| Pass | Measured |
+| --- | --- |
+| `find -type d ! -perm 0777` (chmod) | 32.6s |
+| `find ! -user nestjs` (chown) | 37.9s |
+
+User and sys time are 0.00s on both -- pure I/O wait on Unraid's shfs, about
+40 stats a second, finding nothing to change either time. The two gaps are
+almost exactly 30 seconds each in the log, which reads like a timeout and is
+not: two identical walks of one tree cost the same.
+
+**It is not new, and it is not what `v2-91` fixed.** `v2-91` removed the
+*write* storm -- `chmod -R 777` rewrote every file on every boot, five minutes
+over FUSE. The *stat* walks survived it, and the cost scales with the file
+count, which is why a boot that used to be seconds is now a minute.
+
+#### Why the chown walk existed
+
+`adduser -S nestjs` without `-u` takes the next free system uid, which makes
+the uid a property of the base image rather than of this project.
+`node:20-alpine` moved a user in ahead of it and nestjs shifted from 101 to
+102, at which point a `secret-encryption.key` written mode 600 by the old uid
+became unreadable by the process that wrote it -- and the app exits rather than
+start on a database whose secrets it cannot decrypt. Stage and production both
+crash-looped, from a commit that changed nothing but an import script
+(2026-12-01, `2a9630a`).
+
+That commit rejected pinning the uid, on the grounds that a pinned uid would
+still disagree with files already written on every host that has run the image.
+**Rob overruled it and was right:** "There are only 2 deployments. I think
+pinning doing a single chown works better than every deployment." The original
+reasoning was arguing against a fleet that does not exist.
+
+The deeper cause is that the base image is not pinned at all --
+`FROM node:20-alpine`, a floating tag that moves on every Node 20.x patch and
+every Alpine refresh. Digest-pinning it would stop the uid moving by accident;
+it is deliberately **not** part of this item, because it also stops security
+patches arriving on their own and that is a separate decision. The build
+assertion below is what makes a bump loud either way.
+
+#### What it does
+
+- **uid and gid pinned to 10001**, well clear of Alpine's system range, with
+  explicit `-u`/`-g` so `adduser` fails rather than quietly picking something
+  else if it is ever taken.
+- **The build asserts it.** `[ "$(id -u nestjs)" != "10001" ] && exit 1`. This
+  is where the check belongs: the uid was never an input to our code, it was an
+  input to our *build*, read out of the base image's user table, so no spec
+  file can observe it. On 2026-12-01 this would have failed on a laptop instead
+  of producing an image that crash-looped two deployments.
+- **The chown is gated on a marker** holding the uid it was last done for.
+  Steady state is one `cat`.
+- **`-maxdepth 1` on the chmod pass.** Every upload directory is a direct
+  child of `/app/uploads`; without it `-type d` stats all 1,290 files to learn
+  they are not directories. 32.6s to 0.41s.
+
+Clean boot: ~62 seconds to about one.
+
+**The marker holds the uid, not a timestamp, so it is its own migration.** The
+102-owned trees on both hosts convert on the first boot after this ships, with
+no manual step on either. It is written only after a successful chown, which is
+the point of a marker over stat'ing the key file directly: an interrupted chown
+leaves no marker and is retried, where a probe file that happened to be
+converted already would report success over a half-converted tree.
+
+**The protection survives.** A uid change still triggers the full walk -- on
+the one boot that needs it, instead of every boot.
+
+#### Verified against real Docker volumes seeded as uid 102
+
+Build asserts 10001; first boot converts nested files and the mode-600 key;
+marker written as `10001`; second boot skips with "already asserted"; a marker
+hand-set to `102` re-runs the chown and rewrites it.
+
+**Untested:** the chown failure path (no marker, retry next boot), and shfs
+timing -- Docker Desktop's filesystem is fast, so the local test says nothing
+about FUSE.
+
+**Expect the first stage boot to be slow and to serve 502 for minutes** while
+it converts 1,290 files over FUSE. That is the boot that looks exactly like the
+crash loop this prevents, which is worth knowing before watching it.
+
+#### Not in this item
+
+**No deployment test in the suite.** The scenario needs Docker, a tolerant
+database path and minutes to run, to guard an event that happens when someone
+deliberately bumps a base image -- a poor trade against every suite run. A
+hand-run script tied to base-image bumps is the right shape, the same
+discipline as data-moving migrations, which the suite also never sees.
+
+**One thing that is worth adding, because it is free:** `sh -n
+docker/entrypoint.sh` plus an LF check on `*.sh` as a lint step. CLAUDE.md
+already warns that a CRLF checkout of that file restart-loops the container
+with a misleading "not found"; it is caught in milliseconds and has nothing to
+do with Docker.
+
+---
+
+### v2-96 — Nothing in the suite can say "pretend it is 9pm"
+
+**Status:** Not started.
+**Found:** by Rob, 2026-12-07, asking the right question about `v2-93`:
+"Should unit test have caught this?"
+
+Yes -- and `rsvp-cutoff.util.spec.ts` is not a thin spec. It covers EDT and
+EST, `HH:MM:SS` against `HH:MM`, cutoffs rolling back across a month boundary
+and across a year boundary, and both daylight-saving transitions. It passed
+with `v2-93` in place.
+
+**It missed it because the bug was not in the function under test.**
+`computeRsvpCutoffAt` and `isPastRsvpCutoff` were both correct. Three call
+sites each did `toDateString(new Date())` to mean "today", and `toDateString`
+reads UTC components -- right for a Prisma DATE column, which comes back as
+midnight UTC, and wrong for `new Date()`. Two correct functions composed
+wrongly, with no unit owning the composition: "what is today in Eastern" had no
+name until `v2-93` created `easternDateString`.
+
+So the spec tested the hard thing, timezone arithmetic, and missed the easy
+thing, because the easy thing was not a function.
+
+**The gap that let it reach production:** one spec in the whole API controls
+the clock. `useFakeTimers|setSystemTime` matches a single file,
+`tenant-resolution.service.spec.ts`. Every other date-dependent behaviour is
+tested at whatever o'clock the suite happens to run, so a bug that only appears
+after 19:00 Eastern passes all 1,338 tests every morning. It did.
+
+It also shaped the test written for `v2-94`: the facebook-sync spec's
+`dateOffset(0)` is UTC-based, so using it would have reintroduced `v2-93`
+inside the test proving `v2-93` fixed. The workaround was an event at 00:30,
+locked out at any hour the suite could run. A workaround, not a fix.
+
+#### Definition of done
+
+- A clock the suites can set, usable from both the unit and e2e configs.
+- Call-site tests at the three sites `v2-93` touched, each asserting an event
+  later today is not past when the frozen clock reads 21:00 Eastern and the UTC
+  date has already rolled over.
+- The facebook-sync spec's `dateOffset` helpers made Eastern-based, so a test
+  cannot silently re-acquire the bug it is guarding.
+
+**The general shape, worth keeping:** both `v2-93` and the uid crash in
+`v2-95` were bugs in things the code *consumed* rather than things it *did* --
+the system clock's timezone, the base image's user table. Unit tests cover what
+the code does. These need a pinned input or an assertion at the boundary where
+they enter.
+
+---
+
+### v2-97 — The next-day attendance pass cannot add the person who showed up
+
+**Status:** Not started. Small, and independent of `v2-98`.
+**Decided:** by Rob, 2026-12-07: "If I forgot to do attendance and realize it
+the next day, I should be able to do that."
+
+**Marking attendance already has no limit.** `markAttendance` carries no date
+or cutoff gate at all -- tomorrow, next week, next year all work. Worth
+recording, because the requirement reads like it needs work and does not.
+
+**Attendance is a column on a Going RSVP, which is what ties these together.**
+Rob, 2026-12-07: "They have to work together because you can Add a Walk-in, if
+I can't add a going person, I can't add the attendance. Which is why you let
+admin/moderator change attendance after the rsvp block."
+
+`markAttendance` is an `updateMany` filtered on `status: GOING` -- the criteria
+are a guard as much as a selector. No Going row means there is nothing to mark,
+so a route that refuses to create one does not merely inconvenience the
+attendance pass, it removes a person from it entirely.
+
+**`addToGoing` is gated on the past Eastern day and `addWalkin` is not, and
+both create the same row.** `addWalkin` writes `status: GOING, attended: true`
+with no date check; `addToGoing` writes a Going row and refuses once the day
+has rolled over (the gate `v2-93` corrected). Two routes for one effect, one
+door open and one shut.
+
+**So the gate's practical effect is to record the wrong thing.** The open door
+is the one that stamps `isWalkin: true`, so an admin doing attendance the next
+morning either loses the member or files a regular attendee as a walk-in. And
+because `markAttendance` is where `awardAttendance`, the coordinator award and
+`checkEventAchievement` fire, a member who cannot get a Going row silently
+loses attendance points and achievement progress for a dinner they ate.
+
+#### Definition of done
+
+- `addToGoing` loses the past-day gate, or keeps one generous enough for a
+  next-day pass. Rob considered "2.5 hours after the event" and rejected it:
+  "to be honest, I think there should not be a limit."
+- `addWalkin` and `addToGoing` agree. They create the same row and exist for
+  the same reason, so one cannot be gated while the other is not.
+- `isWalkin` keeps meaning what it says. Today the only ungated route sets it,
+  so the gate quietly turns next-day corrections into walk-ins.
+- The RSVP cutoff is untouched. This is about an admin recording what happened,
+  not about a member joining late -- `addToGoing` already skips the cutoff
+  deliberately, and that is the privilege the dialog exists for.
+
+---
+
+### v2-98 — Events store wall-clock in two columns with the timezone implicit
+
+**Status:** Not started. Foundational for `v2-99`.
+**Decided:** by Rob, 2026-12-07: "I think we should use UTC everywhere, and
+display and accept data based on your browser settings."
+
+`events.event_date` is `@db.Date` and `events.event_time` is `@db.Time(0)` --
+two columns holding a wall-clock with **no timezone stored anywhere**. There is
+no timezone column on `tenants`, on `cities` or on `events`, and
+`America/New_York` is hardcoded in **12 places across 8 files**: the cutoff
+util, ICS generation, the calendar feed's `X-WR-TIMEZONE`, admin reporting, the
+event list's "today", the Facebook sync.
+
+A community in Denver would get Eastern cutoffs, Eastern calendar files and an
+Eastern notion of "today". Latent rather than live -- every tenant is Eastern
+today -- but it is a correctness problem for a platform whose premise is that a
+community is a row.
+
+**This did not cause `v2-93`.** `computeRsvpCutoffAt` already converts the
+wall-clock to a real UTC instant through `America/New_York`, DST-aware by
+measuring the offset rather than assuming it, and `isPastRsvpCutoff` compares
+instants. That code was never wrong. `v2-93` was three callers computing
+"today" from UTC components. Storing an instant would not have prevented it.
+
+**What a stored instant does buy** is `v2-99`: "two hours after the start"
+cannot be expressed as a Prisma `where` across two columns, needs raw SQL over
+a computed expression, and cannot use the `(city_id, event_date)` index. With a
+`starts_at` column it is `{ gte: twoHoursAgo }`.
+
+#### Rendered in the community's zone, not the browser's
+
+**Decided:** by Rob, 2026-12-07: "I'm fine with setting a timezone for the
+community." He had asked for browser-local display and input; the concern
+raised against it was that a member checking the app from London would see a
+6:30 dinner as 11:30 PM, and an admin creating an event while travelling would
+have their own zone taken for the community's. These dinners are in
+restaurants, so the event's local time is the truth and the browser's zone is
+the wrong input.
+
+**This makes the frontend half free.** The form already sends what the admin
+typed -- a datepicker and `<input type="time">` straight through, converting
+nothing -- which is exactly right once the zone is the community's rather than
+the viewer's. No form change, no conversion on input. The work is the stored
+zone, the stored instant and the 12 hardcoded sites.
+
+A community spanning zones is deliberately out of scope: `feature_cities` makes
+it possible, and a zone per city is the natural extension if a community ever
+needs it. Tenant-level first, because every tenant today is one zone and a
+nullable city override can be added later without moving the tenant column.
+
+#### Definition of done
+
+- A timezone on the tenant. Not on the city: deferred, per above.
+- A `starts_at` UTC instant on `events`, with a migration computing it from
+  `event_date` + `event_time` through **each tenant's** new zone -- which means
+  the zone column has to be populated before the backfill reads it, in that
+  order, and `America/New_York` is the right default for every tenant that
+  exists today. **A data-moving migration, so hand-tested against a populated
+  scratch database** -- the e2e harness only ever builds an empty one.
+- A decision on whether the two old columns stay. Keeping them means two
+  sources of truth for one fact; dropping them means touching every read.
+- One function answering "what is now, in this community's zone", replacing
+  the 12 hardcoded sites. `easternDateString` is that function with the zone
+  baked in, created ad hoc by `v2-93`.
+- The frontend is unchanged, and a test proves it: an admin in a non-Eastern
+  browser creating a 6:30 event gets 6:30 in the community's zone. That is the
+  behaviour today by accident, and it should be held deliberately.
+- Every rendered time says which zone it is in. A labelled time is what makes
+  the community's zone defensible to a member who is somewhere else.
+
+---
+
+### v2-99 — An event stays in Upcoming until midnight
+
+**Status:** Not started. Wants `v2-98` first.
+**Decided:** by Rob, 2026-12-07: an event stays in Upcoming for **two hours**
+past its start time, and is Past from then on. He first said an hour, then
+settled on two: "it only stays upcoming for an 2 hours past the start time. At
+that point it should be past." The reason for any grace window at all is his:
+"I don't think we want to do it right at the event time because someone running
+late might want to see it."
+
+`getAll` filters Upcoming as `event_date >= today`, Eastern, so a 6:30 dinner
+sits in Upcoming until midnight. Two hours is the window a dinner actually
+occupies -- somebody arriving at 7:15, or still at the table at 8, is looking at
+a live event, not a historical one.
+
+**Note this is not the RSVP cutoff.** The cutoff is 150 minutes *before* the
+start; this is 120 minutes *after* it. They are unrelated boundaries that happen
+to be similar magnitudes, which is exactly how one gets reused for the other.
+
+**Cheap after `v2-98`, awkward before it.** Against a `starts_at` instant it is
+`{ gte: new Date(Date.now() - 2 * 3600_000) }`, indexable. Against split DATE
+and TIME columns it needs raw SQL over a computed expression and cannot use
+`(city_id, event_date)`.
+
+#### Definition of done
+
+- Upcoming excludes an event more than two hours past its start.
+- Past includes it from that moment, so an event belongs to exactly one list and
+  does not vanish from both for two hours.
+- The grace window is one named constant, next to `RSVP_CUTOFF_MINUTES_BEFORE`
+  rather than inline, and named for the direction it runs in -- the cutoff is
+  150 minutes before the start and this is 120 minutes after it, and a reader
+  needs to see that they are different boundaries on purpose.
+- A test at 1h59m and 2h01m past the start. **Move the event, not the clock**
+  (Rob, 2026-12-07): seed one event starting `now - 119 minutes` and one at
+  `now - 121 minutes`, then assert which list each lands in. No test clock
+  needed, so this does not wait on `v2-96`. It does want `v2-98`, because
+  writing "119 minutes ago" into split DATE and TIME columns means converting
+  back through the community's zone in the test itself -- the thing `v2-98`
+  removes.
+

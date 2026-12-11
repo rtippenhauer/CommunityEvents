@@ -74,6 +74,7 @@ export const SITE_SETTING_KEYS = [
   'brand_icon_url',
   'brand_story_url',
   'brand_hero_url',
+  'brand_email_footer_url',
   // Contact identity, per community (REQ-TENANT-01.4). Empty means "inherit the
   // deployment default", which is the matching env var or, failing that, a
   // derivation from the mail domain -- so an existing install behaves exactly
@@ -253,6 +254,13 @@ export const SITE_SETTING_DEFAULTS: Record<SiteSettingKey, string> = {
   // gradient from this community's own brand colours, which is why there is
   // no compiled-in default image here the way there was before.
   brand_error_url: '',
+  // The graphic at the bottom of every transactional email (v2-55). Empty is
+  // the normal case and means no graphic -- the footer is then the brand line
+  // alone, exactly as it rendered before this key existed. There is no
+  // compiled-in fallback on purpose: a default would mail one community's
+  // artwork from every other community that had not replaced it, which is the
+  // defect brand_logo_url's DinnerBears fallback already caused once.
+  brand_email_footer_url: '',
   brand_icon_url: '',
   // Home-page "Our Story" image. Unlike logo/splash/icon there is NO
   // compiled-in fallback — empty means the story image is simply hidden. A
@@ -506,6 +514,24 @@ export class AppConfigService {
       this.tenantResolution.baseUrlFor(),
     ]);
     return `${appUrl}${uploaded || PLATFORM_LOGO_PATH}`;
+  }
+
+  /**
+   * This community's email footer graphic as an absolute URL, or `''` for none
+   * (v2-55).
+   *
+   * Absolute for the same reason `absoluteLogoUrl` is: a mail client has no
+   * page to resolve `/api/uploads/...` against. Unlike the logo there is no
+   * platform fallback -- empty means the footer renders without a graphic, so
+   * this returns an empty string rather than a URL to nothing. Callers pass the
+   * result straight to `emailFooterRows`, which treats empty as "no graphic".
+   */
+  async absoluteEmailFooterUrl(): Promise<string> {
+    const [uploaded, appUrl] = await Promise.all([
+      this.getSiteSetting('brand_email_footer_url'),
+      this.tenantResolution.baseUrlFor(),
+    ]);
+    return uploaded ? `${appUrl}${uploaded}` : '';
   }
 
   private async foundingAchievementLabel(): Promise<string> {

@@ -1,0 +1,1 @@
+20 */3 * * * /usr/local/emhttp/plugins/user.scripts/startCustom.php /boot/config/plugins/user.scripts/scripts/media-share-usage/script > /dev/null 2>&1

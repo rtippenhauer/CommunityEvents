@@ -155,6 +155,21 @@ interface EmailConfig {
    * an empty key field means "cannot send at all" rather than "inheriting".
    */
   mayUseDeploymentCredentials: boolean;
+  /**
+   * Whether credentials are stored for a provider that is switched off, so
+   * nothing will ever be sent through them (v2-65).
+   *
+   * Derived by the API rather than here, so the screen and the endpoint agree
+   * on what "configured but off" means. Saving a key deliberately does not
+   * flip the toggle — enabling a provider stays a decision — and until this
+   * existed nothing said so, which is how an imported community's natural
+   * sequence (paste the key, run the setup check, send an invitation) ended
+   * with the invitation blocked and no explanation.
+   */
+  brevoConfiguredButOff: boolean;
+  resendConfiguredButOff: boolean;
+  /** Whether anything is carrying mail at all -- see the API-side comment. */
+  brevoWillSend: boolean;
   // Deliverability callbacks. The token itself never reaches the browser --
   // it is minted server-side, handed to Brevo through their API and stored
   // encrypted, so the screen only ever learns whether one is registered.
@@ -164,6 +179,7 @@ interface EmailConfig {
   // Brevo deactivates a key after 90 days of inactivity, so a community that
   // has gone quiet is heading for a broken key with nothing here changing.
   brevoApiKeySetAt: string | null;
+  resendApiKeySetAt: string | null;
   lastSuccessfulSendAt: string | null;
   brevoFromEmail: string | null;
   brevoFromName: string | null;
@@ -242,14 +258,15 @@ interface EmailConfig {
           <mat-card-header>
             <mat-card-title>Today's Send Counts</mat-card-title>
             <div class="header-actions">
-              @if (failedCount() > 0) {
+              @if (retryableCount() > 0) {
                 <button
                   mat-stroked-button
                   color="warn"
                   (click)="retryFailed()"
                   [disabled]="retrying()"
+                  [matTooltip]="retryTooltip()"
                 >
-                  <mat-icon>replay</mat-icon> Retry {{ failedCount() }} Failed
+                  <mat-icon>replay</mat-icon> Retry {{ retryableCount() }}
                 </button>
               }
               <button
@@ -275,6 +292,22 @@ interface EmailConfig {
                     (change)="patchConfig({ brevoEnabled: $event.checked })"
                   />
                 </div>
+                @if (cfg.brevoConfiguredButOff) {
+                  <p class="provider-off-warning">
+                    <mat-icon inline>warning</mat-icon>
+                    <!-- One span, not loose text and <strong>s. The row is a
+                         flex container so the icon can sit beside the message,
+                         and every direct child of a flex container becomes a
+                         flex item -- which turned each emphasised word into its
+                         own column and shredded the sentence at phone width. -->
+                    <span>
+                      Brevo has credentials but is switched off, so nothing will send
+                      through it. Mail that is queued meanwhile is held as
+                      <strong>blocked</strong> — turn the toggle on and use
+                      <strong>Retry</strong> below to release it.
+                    </span>
+                  </p>
+                }
                 <div class="provider-stat">
                   <span>This community sent</span>
                   <strong>{{ cfg.brevoSentToday }} / {{ cfg.brevoDailyLimit }}</strong>
@@ -300,6 +333,31 @@ interface EmailConfig {
                     (change)="patchConfig({ resendOverflowEnabled: $event.checked })"
                   />
                 </div>
+                @if (cfg.resendConfiguredButOff) {
+                  <p class="provider-off-warning">
+                    <mat-icon inline>warning</mat-icon>
+                    <!-- Two wordings, because the same setting means two
+                         different things. With Brevo carrying mail, overflow
+                         that never runs is the ordinary case and nothing is
+                         wrong. With Brevo off as well, this toggle is equally
+                         the reason the queue is filling with blocked mail, and
+                         the mild wording described a healthy system. -->
+                    @if (cfg.brevoWillSend) {
+                      <span>
+                        Resend has an API key but overflow is switched off, so it will
+                        never be used.
+                      </span>
+                    } @else {
+                      <span>
+                        Resend has an API key but overflow is switched off, and Brevo
+                        is not sending either — so nothing will send at all. Mail that
+                        is queued meanwhile is held as <strong>blocked</strong> — turn
+                        a provider on and use <strong>Retry</strong> below to release
+                        it.
+                      </span>
+                    }
+                  </p>
+                }
                 <div class="provider-stat">
                   <span>Sent today</span>
                   <strong>{{ cfg.resendSentToday }} / {{ cfg.resendDailyLimit }}</strong>
@@ -326,7 +384,7 @@ interface EmailConfig {
         </mat-card>
 
         <!-- Credentials & Templates (expansion panel) -->
-        <mat-accordion>
+        <mat-accordion class="creds-accordion">
           <mat-expansion-panel>
             <mat-expansion-panel-header>
               <mat-panel-title>Brevo Credentials</mat-panel-title>
@@ -343,7 +401,11 @@ interface EmailConfig {
                   community or get back into it.
                 </p>
               }
-              <mat-form-field appearance="outline" class="full-width">
+              <!-- subscriptSizing="dynamic": the default reserves one line for
+                   the hint, so "A key is stored ... Set Dec 4, 2026" wrapped to
+                   two and the second line sat on top of the From Email label
+                   below it. -->
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width">
                 <mat-label>API Key</mat-label>
                 <input matInput formControlName="brevoApiKey" type="password" autocomplete="off" />
                 <mat-hint>
@@ -446,12 +508,19 @@ interface EmailConfig {
               <mat-panel-description>API key and sender address for overflow</mat-panel-description>
             </mat-expansion-panel-header>
             <form [formGroup]="resendForm" (ngSubmit)="saveResend()" class="creds-form">
-              <mat-form-field appearance="outline" class="full-width">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width">
                 <mat-label>API Key</mat-label>
                 <input matInput formControlName="resendApiKey" type="password" autocomplete="off" />
+                <!-- Word for word what the Brevo panel says, including the date
+                     the key was set. They describe the same fact about the same
+                     kind of credential, and saying it two different ways reads
+                     as one panel knowing less than the other. -->
                 <mat-hint>
                   @if (config()?.resendApiKeySet) {
                     A key is stored — leave blank to keep it.
+                    @if (config()?.resendApiKeySetAt) {
+                      Set {{ config()!.resendApiKeySetAt | date: 'MMM d, y' }}.
+                    }
                   } @else {
                     Not set; falls back to the RESEND_API_KEY env var.
                   }
@@ -629,7 +698,9 @@ interface EmailConfig {
             <mat-card-title>Email Log</mat-card-title>
             <mat-card-subtitle>
               Everything this community has sent. {{ pendingCount() }} waiting,
-              {{ failedCount() }} failed.
+              {{ failedCount() }} failed@if (blockedCount() > 0) {<span
+                >, {{ blockedCount() }} blocked because no provider was on</span
+              >}.
             </mat-card-subtitle>
           </mat-card-header>
           <mat-card-content>
@@ -925,6 +996,33 @@ interface EmailConfig {
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
+      /* A caution tint, which CLAUDE.md permits alongside success and error:
+         the same amber this file already uses for the in-flight self-test
+         states, rather than a fourth colour meaning nearly the same thing. */
+      .provider-off-warning {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+
+        /* The icon keeps its size; the sentence takes the rest and wraps as
+           one block. Without the shrink guard a long message squeezes the
+           icon to a sliver instead of wrapping. */
+        mat-icon {
+          flex: 0 0 auto;
+        }
+
+        span {
+          flex: 1 1 auto;
+          min-width: 0;
+        }
+        margin: 8px 0 10px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: rgba(138, 109, 59, 0.1);
+        color: #8a6d3b;
+        font-size: 0.8rem;
+        line-height: 1.45;
+      }
       .counter-note {
         margin: 10px 0 0;
         color: #777;
@@ -1274,6 +1372,49 @@ interface EmailConfig {
       .chip-blocked {
         background: #e0e0e0 !important;
       }
+
+      /* Panel headers at phone width (v2-79).
+         .....................................................................
+         Material gives the header a fixed height -- 48px collapsed, 64px
+         expanded -- and lays the title and description out in a row. On a
+         phone neither fits: "Brevo Template IDs" and "Numeric IDs from your
+         Brevo template library" each wrap to two lines inside a 48px box, so
+         they overflowed it and ran into the panel below.
+
+         The height comes from Material's own custom properties, so it is set
+         here rather than overridden -- no specificity fight, and no risk of
+         the value drifting from whatever Material does next. The rest needs
+         ::ng-deep because .mat-content belongs to the child component and
+         this component's styles are scoped; three other admin screens do the
+         same thing for the same reason. */
+      @media (max-width: 700px) {
+        .creds-accordion {
+          --mat-expansion-header-collapsed-state-height: auto;
+          --mat-expansion-header-expanded-state-height: auto;
+        }
+        .creds-accordion ::ng-deep .mat-expansion-panel-header {
+          /* Material's padding is horizontal only, which with an automatic
+             height would leave the text touching both edges. */
+          padding-top: 12px;
+          padding-bottom: 12px;
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+        .creds-accordion ::ng-deep .mat-content {
+          /* Title above description rather than beside it: side by side, each
+             gets about half of 340px and both wrap. */
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 2px;
+          /* Material hides the overflow, which is what clipped "Brevo
+             Template IDs" mid-word rather than letting it wrap. */
+          overflow: visible;
+        }
+        .creds-accordion ::ng-deep .mat-expansion-panel-header-description {
+          margin-right: 0;
+        }
+      }
+
     `,
   ],
 })
@@ -1348,6 +1489,17 @@ export class AdminEmailComponent implements OnInit {
    * vanish with work still outstanding.
    */
   readonly failedCount = computed(() => this.counts()['failed'] ?? 0);
+  /**
+   * Messages the dispatcher refused to send because no provider was permitted
+   * (v2-63).
+   *
+   * Beside `failedCount` rather than folded into it, because the button acts on
+   * both and the sentence it shows has to name them separately — an operator
+   * who has just switched a provider on is looking for this number, and a
+   * combined total would hide it behind whatever happened to have failed.
+   */
+  readonly blockedCount = computed(() => this.counts()['blocked'] ?? 0);
+  readonly retryableCount = computed(() => this.failedCount() + this.blockedCount());
   readonly pendingCount = computed(() => this.counts()['pending'] ?? 0);
 
   readonly expandedRowId = signal<number | null>(null);
@@ -1965,11 +2117,32 @@ export class AdminEmailComponent implements OnInit {
     });
   }
 
+  /** What the button will do, spelled out, because it does two things (v2-63). */
+  readonly retryTooltip = computed(() => {
+    const failed = this.failedCount();
+    const blocked = this.blockedCount();
+    const parts: string[] = [];
+    if (failed > 0) parts.push(`retry ${failed} that failed`);
+    if (blocked > 0) parts.push(`release ${blocked} held because no provider was on`);
+    return parts.join(' and ');
+  });
+
   retryFailed(): void {
     this.retrying.set(true);
-    this.http.post<{ retried: number }>('/api/v1/admin/email/retry-failed', {}).subscribe({
+    this.http
+      .post<{ retried: number; released: number }>('/api/v1/admin/email/retry-failed', {})
+      .subscribe({
       next: (res) => {
-        this.snackBar.open(`${res.retried} email(s) queued for retry`, 'OK', { duration: 3000 });
+        // Both numbers, because they are different claims and the operator
+        // pressed one button meaning one of them. A blocked message being
+        // released is "the provider is fixed now"; a failure being retried is
+        // "try that again".
+        const parts: string[] = [];
+        if (res.retried > 0) parts.push(`${res.retried} failed email(s) queued for retry`);
+        if (res.released > 0) parts.push(`${res.released} blocked email(s) released`);
+        this.snackBar.open(parts.length > 0 ? parts.join(', ') : 'Nothing to retry', 'OK', {
+          duration: 4000,
+        });
         this.retrying.set(false);
         this.loadLog();
       },

@@ -7,7 +7,8 @@ import { FacebookHeadcountService, sourcesToPlusOnes } from './facebook-headcoun
 import { mergePlusOnes, toSource, withoutWebsiteGuests } from './plus-ones.util';
 import type { FacebookSyncDto, FacebookSyncEventDto } from './dto/facebook-sync.dto';
 import { EventStatus, RsvpSource, RsvpStatus, UserStatus } from '../../database/enums';
-import { toDateString } from '../../common/utils/prisma-date.util';
+import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
+import { computeRsvpCutoffAt, easternDateString, isPastRsvpCutoff } from '../../common/utils/rsvp-cutoff.util';
 
 /**
  * The Facebook Going-list sync (v2-29). v1's Phase 39 rules, re-implemented.
@@ -190,7 +191,7 @@ export class FacebookSyncService {
 
     const event = await this.prisma.events.findFirst({
       where: { id: entry.dinnerbears_event_id },
-      select: { id: true, status: true, eventDate: true },
+      select: { id: true, status: true, eventDate: true, eventTime: true },
     });
 
     if (event === null) {
@@ -206,6 +207,36 @@ export class FacebookSyncService {
     }
     if (isPast(event.eventDate)) {
       return { result: { ...base, status: 'error', error: 'Event is in the past' }, applied: null };
+    }
+
+    // The RSVP lockout applies to the sync too (v2-94, Rob 2026-12-06). Rule 7
+    // below used to skip it on the grounds that a member who said yes in public
+    // should not be refused here -- but the headcount is what a host books a
+    // table against, and Rob weighed a stable number above a matching mirror:
+    // "I can't stop people marking going on facebook, but i didn't want our
+    // totals changing." Refused for the whole entry, so a late un-Going cannot
+    // shrink the count either; "our totals changing" is not a direction.
+    //
+    // **Its own message, deliberately.** Reusing "Event is in the past" is what
+    // cost an evening: a UTC bug made a lockout-era event report that, Glitch
+    // reasoned correctly from it, and concluded the lockout had regressed
+    // between two builds. The two mean different things to an integration --
+    // one says nothing will ever change again, this one says the headcount is
+    // final and a person can still act -- so they must not share wording.
+    const eventDateStr = toDateString(event.eventDate);
+    const eventTimeStr = toTimeString(event.eventTime);
+    if (isPastRsvpCutoff(eventDateStr, eventTimeStr)) {
+      return {
+        result: {
+          ...base,
+          status: 'error',
+          error:
+            `RSVPs closed at ${formatEastern(computeRsvpCutoffAt(eventDateStr, eventTimeStr))}, ` +
+            'so the headcount is final and the sync changed nothing. ' +
+            'An admin can still add someone by hand.',
+        },
+        applied: null,
+      };
     }
 
     // Rule 2: link on first sight; one Facebook event mirrors one dinner.
@@ -479,9 +510,15 @@ export class FacebookSyncService {
 
       if (rsvp === null) {
         // Rule 7: a linked member not Going on the site is marked Going, with
-        // the cutoff and membership gates skipped -- they have already said yes
-        // in public, so refusing them here would leave the mirror disagreeing
-        // with Facebook with nothing a member could do about it.
+        // the membership gate skipped -- they have already said yes in public,
+        // so refusing them here would leave the mirror disagreeing with
+        // Facebook with nothing a member could do about it.
+        //
+        // The cutoff gate is NOT skipped any more (v2-94) and never reaches
+        // here: the whole entry is refused above. Rule 7's reasoning still
+        // holds for membership, and was overruled for the cutoff -- a host
+        // books a table against the headcount, so it is worth more settled
+        // than mirrored.
         await this.prisma.event_rsvps.create({
           data: {
             eventId,
@@ -803,7 +840,18 @@ function isBannedOrDeleted(user: {
 }
 
 /** Eastern-day comparison, matching how every other date in this codebase works. */
+/** An instant as Eastern wall-clock, for an error a person has to act on. */
+function formatEastern(instant: Date): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(instant);
+}
+
 function isPast(eventDate: Date): boolean {
-  const today = toDateString(new Date());
-  return toDateString(eventDate) < today;
+  // Eastern, not UTC: after 19:00 Eastern the UTC date has rolled over and
+  // tonight's dinner compared as yesterday's, so the sync refused every event
+  // during exactly the hours dinners happen. See `easternDateString`.
+  return toDateString(eventDate) < easternDateString();
 }

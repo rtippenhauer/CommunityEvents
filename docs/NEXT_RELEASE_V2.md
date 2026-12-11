@@ -1217,3 +1217,96 @@ mentioned it.
   community name had to be legible at 160 pixels wide; it is drawn at about 96.
   Asking for the right size produces a mark that reads in the navigation bar
   rather than one tuned for space that was never there.
+
+## A graphic at the bottom of your emails
+
+**Site Settings → Images** has a new slot, **Email Footer**. Upload a wide
+banner and it is drawn across the bottom of every email your community sends —
+invitations, RSVP confirmations, reminders, password resets, the lot — just
+above the line carrying your name and tagline.
+
+Leave it empty and nothing changes: your emails keep exactly the footer they
+have now. There is no stock image behind it, on purpose. A default would mean
+every community that had not replaced it mailed out somebody else's artwork.
+
+**A wide banner works best, around 1200 pixels across.** It is sent at 600
+pixels wide and scales down on a phone. Mail clients will not load it until the
+reader allows images, so keep anything that has to be read out of the graphic —
+the text above it is what always arrives.
+
+## Where your community runs
+
+The footer now carries a line crediting the platform: **your community's name,
+powered by www.communityeventsproject.com**, with a link. It sits just above the
+version number, in your own branding.
+
+Communities hosted on communityeventsproject.com itself do not see it — there is
+nothing to tell them.
+
+## Held for 2.0.1's Staff Notes
+
+**Not released. This is operator copy with nowhere to put it yet.**
+
+The work below shipped in **2.0.1**, but every word of it is about screens
+only an admin sees, and a release note today has one body that every member
+reads. Rather than put Email Admin's provider toggles in front of people who
+cannot open Email Admin, 2.0.1's note carries the member-facing half and this
+half waits (Rob, 2026-12-06: "cut out of the release notes the admin/member
+only stuff and we can release the Notes (not the code) with the next
+version"). Nobody is missing anything in the meantime -- this deployment has
+no other admins today.
+
+**When v2-86 lands, this becomes `api/release-notes/2.0.1.admin.md`** and is
+dropped in against the release it actually describes. The importer upserts by
+version with `ON DUPLICATE KEY UPDATE`, so a redeploy fills 2.0.1's Staff
+Notes box without republishing it or moving its date -- which is why this is
+held for 2.0.1 and not folded into whatever ships next.
+
+### Email that goes out when you say it should
+
+**Switching your email provider on and off now decides every message, not
+most of them.** Password resets, address verifications and invitations took a
+different path from the rest of your mail, and that path ignored the
+switches -- so a community that had turned a provider off could still have mail
+go out through it, and a community relying on the overflow provider found
+those messages never sent at all. Both now follow the same rules as everything
+else.
+
+**Mail that could not be sent is held, not lost.** When no provider is
+available a message is marked **blocked** and waits. Turn a provider back on,
+press **Retry**, and it goes. Blocked mail used to be skipped by Retry, so it
+sat there permanently with nothing on the screen suggesting otherwise.
+
+**Retry tells you what it actually did** -- how many held messages it released
+and how many previously failed ones it tried again -- rather than one combined
+number covering two different situations.
+
+**Email Admin warns you when a provider is configured but switched off.**
+Saving an API key deliberately does not switch the provider on, which is
+sensible but used to be silent: the natural sequence of pasting a key, running
+the setup check and sending an invitation ended with the invitation blocked
+and nothing explaining why. The warning now sits beside the toggle, and when
+*both* providers are off it says plainly that nothing will send at all.
+
+**Both credential panels now tell you the same things**, including the date
+each key was last set.
+
+### Invitations
+
+**You can re-send anyone's invitation** from the admin invite list. It is the
+same invitation -- the link does not change and the expiry does not move.
+Members can re-send their own; admins can re-send anybody's.
+
+**Accepted invitations no longer offer a Revoke button.** Revoking one did
+nothing useful -- the member had already joined -- but it relabelled the entry
+"Revoked", which read as though their access had been withdrawn. Removing a
+member is a separate action. A multi-use invitation link that has only been
+partly used can still be revoked, which stops the remaining uses.
+
+### On a phone
+
+- **The invitations list** no longer scrolls sideways. Each invitation is a
+  card with its details on their own lines, so nothing is hidden off the edge
+  of the screen.
+- **Email Admin's credential sections** no longer overlap each other, and a
+  hint no longer prints on top of the field below it.

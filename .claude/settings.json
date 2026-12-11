@@ -16,13 +16,9 @@
       "Bash(echo *)",
       "Bash(node *)",
       "Bash(curl *)",
-      "Bash(tsc *)"
+      "Bash(tsc *)",
+      "Bash(gh pr merge:*)"
     ],
-    "deny": [
-      "Read(./secrets/**)",
-      "Bash(rm -rf /)",
-
-      "Bash(wget *)"
-    ]
+    "deny": ["Read(./secrets/**)", "Bash(rm -rf /)", "Bash(wget *)"]
   }
 }

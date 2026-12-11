@@ -103,10 +103,30 @@ export class MailSelfTestService {
     // precisely the invisible failure this whole item exists to end, so it is
     // asked before anything is written. `isConfigured` checks the From address
     // as well as the key, because a community on its own domain brings both.
-    if (!(await this.brevo.isConfigured())) {
-      const message =
-        'No sending credentials resolve for this community, so nothing was sent. ' +
-        'Set a Brevo API key and a From address before running the check.';
+    //
+    // **It asks for a permitted provider, not a configured one** (v2-56). The
+    // check used to ask `brevo.isConfigured()`, which reads the key and the
+    // From address and never reads `brevoEnabled` -- so on
+    // `stage.dinnerbears.com` it reported "Passed — mail works both ways" at
+    // the same moment an invitation to a new member sat in the email log at
+    // `blocked`. Both were true. The one feature built to answer "can this
+    // community send mail?" answered yes when the answer was no, because the
+    // immediate path it sends on did not honour the toggle that stops the
+    // queue. The toggle is honoured now, and this asks the same question the
+    // send will.
+    const provider = await this.emailService.resolveImmediateProvider();
+    if (provider === null) {
+      // Which half is wrong decides what the operator is told. A missing
+      // credential and a disabled provider are both "cannot send", and sending
+      // somebody to check the key when the key is fine is how this defect wasted
+      // an evening in the first place.
+      const credentialsResolve = await this.brevo.isConfigured();
+      const message = credentialsResolve
+        ? 'Brevo has an API key and a From address, but the provider is switched off ' +
+          'for this community, so nothing was sent. Turn Brevo on under Admin → Email ' +
+          'and run the check again.'
+        : 'No sending credentials resolve for this community, so nothing was sent. ' +
+          'Set a Brevo API key and a From address before running the check.';
       await this.fail(tenantId, actor.email, message);
       throw new BadRequestException(message);
     }
@@ -169,7 +189,7 @@ export class MailSelfTestService {
       appUrl,
     });
 
-    await this.markSent({ tenantId, nonce, email: actor.email, sentAt: now });
+    await this.markSent({ tenantId, nonce, email: actor.email, sentAt: now, provider });
 
     try {
       const { messageId } = await this.emailService.sendNowOrThrow({
@@ -338,12 +358,17 @@ export class MailSelfTestService {
     nonce: string;
     email: string;
     sentAt: Date;
+    provider: string;
   }): Promise<void> {
     const state = {
       selftestState: MailSelfTestState.SENT,
       selftestNonce: input.nonce,
       selftestEmail: input.email,
-      selftestProvider: 'brevo',
+      // Whichever provider the send will actually use (v2-56). Hardcoded
+      // `'brevo'` was accurate only while the immediate path could not use
+      // anything else; a run that overflowed to Resend and was filed as Brevo
+      // would misreport the one leg this column exists to name.
+      selftestProvider: input.provider,
       selftestSentAt: input.sentAt,
       // Cleared, not kept: these describe the run that is being replaced.
       selftestMessageId: null,

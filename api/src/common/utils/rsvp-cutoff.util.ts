@@ -44,3 +44,28 @@ export function computeRsvpCutoffAt(eventDate: string, eventTime: string): Date 
 export function isPastRsvpCutoff(eventDate: string, eventTime: string, now: Date = new Date()): boolean {
   return now >= computeRsvpCutoffAt(eventDate, eventTime);
 }
+
+/**
+ * Today's date in Eastern time, as `YYYY-MM-DD`.
+ *
+ * **Not `toDateString(new Date())`.** That reads UTC components, which is
+ * correct for a Prisma DATE column -- those come back as midnight UTC and the
+ * UTC parts *are* the stored date -- and wrong for an instant, which is what
+ * `new Date()` is. From 19:00 Eastern (20:00 in summer) the UTC date has
+ * already rolled over, so every event happening that evening compared as
+ * yesterday's.
+ *
+ * Three callers had it, and dinners are an evening activity, so all three
+ * failed only in the window they were needed (Glitch, through Muse,
+ * 2026-12-06: "it looks like the server is comparing the time in UTC, where
+ * 9:03 PM tonight already passed" -- right about the cause, and it was not
+ * only the sync).
+ */
+export function easternDateString(instant: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(instant);
+  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '00';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
