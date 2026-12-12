@@ -135,6 +135,11 @@ function unconfigured(tenantId: number, timeZone: string): EmailProviderConfig {
     // The window it would be counting in, not the instant it was asked. A
     // community with no row has sent nothing all window, not since now.
     lastResetDate: quotaDayStart(new Date(), timeZone),
+    // Both are `new Date()` because this row does not exist yet (`id: 0`) --
+    // there is no moment it was created and none when it changed. Anything
+    // reading them is reading a placeholder, and they are equal for the same
+    // reason an unedited row's are.
+    createdAt: new Date(),
     updatedAt: new Date(),
     webhookSecret: null,
     webhookSecretPrevious: null,

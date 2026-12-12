@@ -4687,7 +4687,7 @@ item predates the cutover or came out of it.
 
 ### v2-50 — Move and cancel the calendar entry an invite already created
 
-**Status:** Not started
+**Status:** Complete
 **Reported:** from v1 DinnerBears prod, 2026-11-25. Not being fixed in v1.
 
 A published dinner was moved from Tue Dec 1 to Wed Dec 2. The website moved.
@@ -7926,6 +7926,129 @@ never reaches it because the entry is refused above.
 
 ---
 
+### v2-100 — `updated_at` stopped moving at the cutover
+
+**Status:** Complete.
+**Found:** by Rob, 2026-12-10, pasting production `events` rows while scoping
+the UTC work -- "Updated at is Muse.AI syncing Facebook."
+
+**v1 maintained `updated_at`; v2 does not.** TypeORM's `@UpdateDateColumn`
+stamped it on every write, so Muse's Facebook syncs -- which land about two
+hours before each dinner -- moved it, and so did everything else. The Prisma
+rewrite carried the column across and dropped the behaviour. Nothing replaced
+it.
+
+**Proved on production, event id 91.** Created `2026-12-09 01:36:03`, cancelled
+`01:44:56`, published `01:45:03` -- and `updated_at` still reads `01:36:03`.
+Pre-cutover rows show the opposite: id 90 was created `2026-12-02 19:05:48` and
+updated `2026-12-03 20:58:28`, and a run of older rows carry Muse's stamp at
+exactly two hours before their `event_time`.
+
+**16 of 17 models with the column are frozen.** The one that is not is
+`event_calendar_invites`, which `v2-50` adds. `facebook_accounts` and
+`facebook_event_attendees` *do* move, but through a database-level `ON UPDATE
+CURRENT_TIMESTAMP` rather than Prisma -- and MySQL's session clock on this
+server is Eastern (`NOW()` 21:31 against `UTC_TIMESTAMP()` 02:31), so those two
+are being stamped five hours wrong every time they move. A database-level
+default is the wrong instrument here for exactly that reason.
+
+**Why it is worth its own item rather than a line in `v2-62`.** It is a
+regression, not a redesign, and it breaks a feature on its own with no
+timezone involved: the calendar feed derives `SEQUENCE` from
+`icsSequence(new Date(event.updatedAt))`, so a frozen column means a moved
+dinner republishes at the *same* sequence and every client is specified to
+ignore it. That is very likely the original v1-era report behind `v2-50` --
+"the website moved; nothing else did" -- reappearing for a different reason.
+**`v2-50` depends on this**, since its whole purpose is making clients accept a
+change.
+
+#### Definition of done
+
+- `@updatedAt` on every model that carries the column, so Prisma stamps it in
+  UTC through the same path as every other write.
+- **The two `ON UPDATE CURRENT_TIMESTAMP` defaults removed**, not kept as a
+  belt-and-braces backstop: they write MySQL's Eastern wall-clock into a column
+  the application reads as UTC, so leaving them in place keeps a five-hour
+  error alive in the two tables that currently look correct.
+- A spec that updates a row, re-reads it, and asserts `updated_at` moved --
+  per model, or one parameterised over the list, because the failure is silent
+  and per-model.
+- **No data is moved.** Existing frozen values stay as they are; this only
+  changes who writes the column from here on. That is what makes it safe to
+  ship ahead of the UTC conversion, and it needs no backup gate.
+
+---
+
+### v2-101 — Half the tables record when a row began, or when it changed, never both
+
+**Status:** Complete. Built on `v2-100`.
+**Decided:** by Rob, 2026-12-10, after asking whether `audit_log` was the right
+instrument: "anything created or edited by a user should be recorded, anything
+automatically created, we don't need... I think we need to have them on the
+tables themselves."
+
+**`audit_log` answers a different question and cannot answer this one.** It
+records who did what, from which IP, and survives the row -- genuinely useful,
+and 40 call sites use it. But it is indexed on `action`, `created_at`,
+`user_id` and `tenant_id` and **not** on `entity_type`/`entity_id`, so "what
+happened to this row" is a scan. It is opt-in, so its coverage is whatever each
+feature remembered to log. And it cannot serve the case that broke in
+`v2-100`: the calendar feed needs the row's last-changed time *in the same
+query that loads the row*. The two are complementary, not alternatives.
+
+**Of 50 models: 38 carried `created_at`, 16 carried `updated_at`, 8
+`created_by`, 3 `updated_by`.** No convention -- it grew per table.
+
+**Twenty-one tables were short one half of the pair.** Sixteen recorded the
+beginning and never the change (`tenants` the worst, since a community's
+branding, domain and config change constantly); five recorded the change and
+never the beginning.
+
+**What is deliberately excluded**, and why the exclusion is a decision rather
+than an omission: fifteen automatic tables no person touches, and five join or
+append-only tables where a row is inserted and deleted but never edited. On
+both, `updated_at` would always equal `created_at`, and a column that only
+repeats another is not a record -- it is a second thing to keep consistent.
+`notifications` was Rob's own example.
+
+**`created_by`/`updated_by` were NOT added broadly.** `content_flags` already
+shows the better pattern: it names `reported_by` and `reviewed_by`, which say
+what the person did rather than that someone touched the row. A generic
+`updated_by` across sixteen tables carries an id and no meaning, and `audit_log`
+answers "who" with more context than a column can.
+
+#### The backfill is the point
+
+A new `updated_at` left at its DEFAULT reads `CURRENT_TIMESTAMP` -- the moment
+of the deploy -- so every row in the database would claim it was edited the day
+this shipped. Rob: "If you have a create but no update, default to update to
+the create." That is the only honest value, and the rule runs backwards for the
+five tables gaining `created_at`.
+
+**Hand-tested against production data, not an empty harness.** The production
+dump was restored into a scratch database, the migration applied to it, and
+every row checked rather than sampled: `tenants` 9/9, `invites` 90/90,
+`achievements` 453/453, `event_comments` 27/27, `app_config` 189/189 with
+`created_at = updated_at`. The values span June to December rather than
+clustering at the deploy minute, which is what proves the backfill ran instead
+of the default firing.
+
+#### Definition of done
+
+- The pair on all 21 tables, each matching its own existing precision --
+  `DateTime(6)` for `api_tokens` and `avatar`, `DateTime(0)` elsewhere.
+- Backfilled from the column that already exists, in the same migration.
+- `@updatedAt` maintains them from here, client-side and in UTC. **No
+  `ON UPDATE CURRENT_TIMESTAMP`**, for the reason `v2-100` removed the two that
+  existed: MySQL evaluates it against its session zone, Eastern on this server,
+  while the application reads these columns as UTC.
+- **A spec that holds the rule rather than a document holding it**: every table
+  with one half must have the other, unless it is named in the automatic or
+  append-only list. A table added later then has to choose, and either way
+  somebody decided.
+
+---
+
 ### v2-95 — Every boot stats the whole uploads tree twice to find nothing
 
 **Status:** Complete. Live on production 2026-12-10 as `324379a`, promoted
@@ -8096,6 +8219,34 @@ It also shaped the test written for `v2-94`: the facebook-sync spec's
 inside the test proving `v2-93` fixed. The workaround was an event at 00:30,
 locked out at any hour the suite could run. A workaround, not a fix.
 
+#### How a cutoff test is built, which needs no clock
+
+**Decided by Rob, 2026-12-10.** Position the event relative to `new Date()` and
+assert either side of the real boundary, rather than freezing time:
+
+- start at `now + 150min + delta` -- the cutoff has not arrived, RSVP allowed
+- start at `now + 150min - delta` -- the cutoff has passed, RSVP refused
+
+Both events are in the **future**: the cutoff is 150 minutes *before* the
+start, so the boundary is crossed by moving the start toward now, not by
+putting the event in the past.
+
+**`delta` must exceed how long the run takes**, or the event drifts across the
+boundary mid-run and the test fails for the reason it was meant to catch. Rob:
+"if a test takes 5 min to run, 10 min is a good delta, if it starts taking 30
+min to run, we might have to use 45 min." **The full e2e suite measured 838s --
+about 14 minutes -- on 2026-12-10, so the delta today is 30 minutes, not 10.**
+Compute the start inside the test rather than in a shared `beforeAll`, and the
+only window that matters is that one test's duration.
+
+This is the same principle as `v2-99`'s boundary test and the fix applied to
+`event-invite-update-cancel.e2e-spec.ts`: move the event, not the clock. It
+means the RSVP-cutoff half of this item needs no clock seam at all.
+
+**What still does** is the `v2-93` class of bug -- "it is 9pm Eastern, so which
+day is it" -- where there is no event to move, only a wall-clock reading. That
+is what this item is for.
+
 #### Definition of done
 
 - A clock the suites can set, usable from both the unit and e2e configs.
@@ -8206,14 +8357,31 @@ nothing -- which is exactly right once the zone is the community's rather than
 the viewer's. No form change, no conversion on input. The work is the stored
 zone, the stored instant and the 12 hardcoded sites.
 
-A community spanning zones is deliberately out of scope: `feature_cities` makes
-it possible, and a zone per city is the natural extension if a community ever
-needs it. Tenant-level first, because every tenant today is one zone and a
-nullable city override can be added later without moving the tenant column.
+**A zone per city is expected, not hypothetical** (Rob, 2026-12-10): "we might
+have to do it based on City if we head down cities because I could see a
+community spanning multiple states." So the tenant column is the default, not
+the answer -- build it as `tenant.timezone` with a **nullable `city.timezone`
+overriding it**, and resolve through one helper from the start. Shipping the
+tenant column alone and adding the override later would mean revisiting every
+one of the 12 hardcoded sites a second time; resolving through a helper now
+costs nothing and makes the city column a migration rather than a rewrite.
+
+Whether the city column lands in this item or the next is a scheduling call.
+The helper is not: a caller that reads `tenant.timezone` directly is the thing
+that has to be found again later.
 
 #### Definition of done
 
-- A timezone on the tenant. Not on the city: deferred, per above.
+- A timezone on the tenant, read through a single resolver -- never
+  `tenant.timezone` at a call site -- so a nullable per-city override drops in
+  without touching the callers.
+- **A database backup taken immediately before the rollout** (Rob,
+  2026-12-10: "we will need to do a backup before we roll out anything that
+  migrates dates"). The Unraid `dbbackup` container takes per-database dumps
+  and supports an on-demand `backup-now`; take one and verify it restores into
+  a scratch database *before* the deploy, because a timezone conversion applied
+  twice, or applied to a column that was already UTC, is not something the data
+  itself can tell you about afterwards.
 - A `starts_at` UTC instant on `events`, with a migration computing it from
   `event_date` + `event_time` through **each tenant's** new zone -- which means
   the zone column has to be populated before the backfill reads it, in that

@@ -222,7 +222,15 @@ export class LocationsService {
     await this.prisma.locations.update({ where: { id }, data });
     const updated = await this.findOne(id);
     // Upcoming dinners here pick up the new name/address; past ones keep theirs.
-    await refreshUpcomingEventLocations(this.prisma, updated);
+    // The term is only read when the name actually changed, since it is only
+    // needed to recognise a title this app generated.
+    await refreshUpcomingEventLocations(this.prisma, updated, {
+      previousName: location.name,
+      dinnerTerm:
+        updated.name === location.name
+          ? null
+          : await this.appConfigService.getSiteSetting('term_dinner_singular'),
+    });
     return updated;
   }
 

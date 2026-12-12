@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { cities as City, locations as Location, users as User } from '@prisma/client';
 import { createTestApp, truncateAllTables, resetThrottler } from './utils/test-app';
+import { TEST_TENANT_ID } from './setup-env';
 import { seedCity, seedLocation, seedUser, loginAs } from './utils/seed';
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import { EmailService } from '../src/modules/email/email.service';
@@ -53,14 +54,14 @@ describe('Event location details follow the location (e2e)', () => {
     return easternToday(d);
   }
 
-  async function createEvent(eventDate: string): Promise<number> {
+  async function createEvent(eventDate: string, title = 'Dinner'): Promise<number> {
     const res = await request(server)
       .post('/api/v1/events')
       .set('Cookie', adminCookie)
       .send({
         cityId: city.id,
         locationId: location.id,
-        title: 'Dinner',
+        title,
         eventDate,
         eventTime: '18:30',
         status: 'draft',
@@ -68,6 +69,13 @@ describe('Event location details follow the location (e2e)', () => {
       .expect(201);
     return res.body.id;
   }
+
+  const setDinnerTerm = (configValue: string) =>
+    prisma.app_config.upsert({
+      where: { tenantId_configKey: { tenantId: TEST_TENANT_ID, configKey: 'term_dinner_singular' } },
+      update: { configValue },
+      create: { tenantId: TEST_TENANT_ID, configKey: 'term_dinner_singular', configValue },
+    });
 
   const saved = (id: number) => prisma.events.findFirstOrThrow({ where: { id } });
   const moveTo = (id: number, eventDate: string) =>
@@ -106,6 +114,47 @@ describe('Event location details follow the location (e2e)', () => {
     expect(list.body.find((e: { id: number }) => e.id === upcoming).locationName).toBe(
       "Izzy's - Forest Park in Cincinnati",
     );
+  });
+
+  // The reported bug: an admin renamed a home to take the street address out
+  // of the title, the list card picked it up and the detail page did not --
+  // because the card renders locationName and the page renders title.
+  it('a rename carries into the titles the event form generated, and no others', async () => {
+    // The term is written here rather than left to the default: it is a
+    // per-community setting, and the title prefix is built from it. Asserting
+    // against the default made this spec depend on no other spec having
+    // changed the row, which app-config-bulk-update does -- and the suites
+    // share one database.
+    await setDinnerTerm('Supper');
+    const generated = await createEvent(date(7), `Supper at ${location.name}`);
+    const legacy = await createEvent(date(7), `Bear Dinner at ${location.name}`);
+    const typed = await createEvent(date(7), `Terry birthday at ${location.name}, bring a dish`);
+    const past = await createEvent(date(10), `Supper at ${location.name}`);
+    await moveTo(past, date(-7));
+
+    await request(server)
+      .patch(`/api/v1/locations/${location.id}`)
+      .set('Cookie', adminCookie)
+      .send({ name: "Izzy's - Forest Park" })
+      .expect(200);
+
+    expect((await saved(generated)).title).toBe("Supper at Izzy's - Forest Park");
+    expect((await saved(legacy)).title).toBe("Bear Dinner at Izzy's - Forest Park");
+    expect((await saved(typed)).title).toBe(`Terry birthday at ${location.name}, bring a dish`);
+    expect((await saved(past)).title).toBe(`Supper at ${location.name}`);
+  });
+
+  it('editing a location without renaming it leaves every title alone', async () => {
+    await setDinnerTerm('Supper');
+    const generated = await createEvent(date(7), `Supper at ${location.name}`);
+
+    await request(server)
+      .patch(`/api/v1/locations/${location.id}`)
+      .set('Cookie', adminCookie)
+      .send({ phone: '513-555-0101' })
+      .expect(200);
+
+    expect((await saved(generated)).title).toBe(`Supper at ${location.name}`);
   });
 
   it('enrichment renaming or re-addressing a location updates upcoming events through the same helper', async () => {
