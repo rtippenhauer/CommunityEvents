@@ -11,6 +11,8 @@ import { AuditService } from '../audit/audit.service';
 import { EmailService } from '../email/email.service';
 import { EmailCategory, EmailTemplate } from '../email/email.constants';
 import { AvatarsService } from '../avatars/avatars.service';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
+import { startOfTodayIn } from '../../common/utils/event-location-snapshot.util';
 import { stripUserSecrets } from '../../common/utils/public-user.util';
 import { coerceRawRows } from '../../common/utils/prisma-raw.util';
 import { hasAdminRights, isElevatedRole } from '../../common/utils/roles.util';
@@ -50,6 +52,7 @@ export class UsersService {
     private readonly emailService: EmailService,
     private readonly avatarsService: AvatarsService,
     private readonly cities: CitiesService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   async findById(id: number) {
@@ -336,7 +339,10 @@ export class UsersService {
       }
     }
 
-    const tenantId = requireTenantId('account deletion');
+    // No longer needed as a bind parameter -- nothing in the transaction is
+    // raw any more -- but kept as an assertion: deleting an account with no
+    // tenant in context should fail here, loudly, rather than inside a query.
+    requireTenantId('account deletion');
 
     await this.prisma.$transaction(async (tx) => {
       await tx.users.update({
@@ -354,26 +360,46 @@ export class UsersService {
       await tx.oauth_accounts.deleteMany({ where: { userId: user.id } });
       await tx.login_sessions.deleteMany({ where: { userId: user.id } });
       await tx.push_subscriptions.deleteMany({ where: { userId: user.id } });
-      // Cancel RSVPs on upcoming events. Kept as raw SQL: CURDATE() is
-      // evaluated by the database, and expressing this as a nested relation
-      // filter would need the cutoff computed in Node, which reintroduces the
-      // server-vs-database clock difference the original avoided.
-      // The tx.* calls above are scoped by the extension; these two are raw and
-      // are not, so event_rsvps, invites and the events subquery each take an
-      // explicit tenant_id.
-      await tx.$executeRawUnsafe(
-        `DELETE FROM event_rsvps WHERE user_id = ? AND tenant_id = ? AND event_id IN (SELECT id FROM events WHERE event_date >= CURDATE() AND tenant_id = ?)`,
-        user.id,
-        tenantId,
-        tenantId,
-      );
-      // Revoke event invite links they created for upcoming events
-      await tx.$executeRawUnsafe(
-        `UPDATE invites SET is_revoked = 1 WHERE created_by = ? AND tenant_id = ? AND type = 'event_invite' AND event_id IN (SELECT id FROM events WHERE event_date >= CURDATE() AND tenant_id = ?)`,
-        user.id,
-        tenantId,
-        tenantId,
-      );
+      // Cancel RSVPs on upcoming events, and revoke the event invite links
+      // they created for those events.
+      //
+      // Both of these were raw SQL comparing `event_date >= CURDATE()`, and
+      // the comment justifying that said letting the database evaluate the
+      // cutoff avoided a server-vs-database clock difference. That reasoning
+      // was backwards, which is what v2-98 exists to fix: `CURDATE()` is the
+      // database container's idea of today, and the only correct answer is the
+      // community's -- which is knowable in Node and nowhere else. The bound
+      // is start-of-today where the community is, so a dinner tonight still
+      // counts as upcoming for a member deleting their account at 1am.
+      //
+      // Expressed through Prisma, which also retires the three hand-written
+      // `tenant_id` predicates the raw versions had to carry.
+      const upcomingFrom = startOfTodayIn(await this.communityTime.zoneFor());
+
+      await tx.event_rsvps.deleteMany({
+        where: { userId: user.id, event: { startsAt: { gte: upcomingFrom } } },
+      });
+
+      // `invites` has no relation to `events` in the schema -- only a bare
+      // `event_id` -- so this is two steps rather than a nested filter. Both
+      // are scoped by the extension.
+      const upcomingEventIds = (
+        await tx.events.findMany({
+          where: { startsAt: { gte: upcomingFrom } },
+          select: { id: true },
+        })
+      ).map((e) => e.id);
+
+      if (upcomingEventIds.length > 0) {
+        await tx.invites.updateMany({
+          where: {
+            createdBy: user.id,
+            type: 'event_invite',
+            eventId: { in: upcomingEventIds },
+          },
+          data: { isRevoked: true },
+        });
+      }
     });
 
     await this.auditService.log({

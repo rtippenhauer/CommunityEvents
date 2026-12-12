@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { dayOffset, startsAt } from './event-time';
 import request from 'supertest';
 import type { cities as City, locations as Location, users as User } from '@prisma/client';
 import { createTestApp, truncateAllTables, resetThrottler } from './utils/test-app';
@@ -8,8 +9,6 @@ import { PrismaService } from '../src/database/prisma/prisma.service';
 import { EmailService } from '../src/modules/email/email.service';
 import { EnrichmentService } from '../src/modules/locations/enrichment.service';
 import { EventStatus, UserRole } from '../src/database/enums';
-import { toDateColumn } from '../src/common/utils/prisma-date.util';
-import { easternToday } from '../src/common/utils/event-location-snapshot.util';
 
 // Port of v1's event-location-snapshot.e2e-spec.ts (PR #41, v1.6.1). An event
 // keeps its own copy of its location's name and address. Upcoming events must
@@ -48,11 +47,9 @@ describe('Event location details follow the location (e2e)', () => {
     memberCookie = await loginAs(app, member);
   });
 
-  function date(offsetDays: number): string {
-    const d = new Date();
-    d.setDate(d.getDate() + offsetDays);
-    return easternToday(d);
-  }
+  // The community's own day, which is what decides whether a renamed location
+  // propagates to a dinner happening tonight (v2-98).
+  const date = (offsetDays: number): string => dayOffset(offsetDays);
 
   async function createEvent(eventDate: string, title = 'Dinner'): Promise<number> {
     const res = await request(server)
@@ -79,7 +76,7 @@ describe('Event location details follow the location (e2e)', () => {
 
   const saved = (id: number) => prisma.events.findFirstOrThrow({ where: { id } });
   const moveTo = (id: number, eventDate: string) =>
-    prisma.events.update({ where: { id }, data: { eventDate: toDateColumn(eventDate) } });
+    prisma.events.update({ where: { id }, data: { startsAt: startsAt(eventDate) } });
 
   it('editing a location updates its upcoming events, not its past or cancelled ones', async () => {
     const upcoming = await createEvent(date(7));

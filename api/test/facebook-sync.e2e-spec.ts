@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import {
   createTestApp,
@@ -10,7 +11,6 @@ import { seedCity, seedLocation, seedUser, loginAs } from './utils/seed';
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import { runWithTenant } from '../src/common/tenant/tenant-store';
 import { EventStatus, RsvpSource, RsvpStatus, UserRole, UserStatus } from '../src/database/enums';
-import { toDateColumn, toTimeColumn } from '../src/common/utils/prisma-date.util';
 import { TEST_TENANT_ID } from './setup-env';
 import type { cities as City, locations as LocationRow, users as User } from '@prisma/client';
 
@@ -21,21 +21,6 @@ const dateOffset = (days: number): string => {
   const date = new Date();
   date.setDate(date.getDate() + days);
   return date.toISOString().slice(0, 10);
-};
-
-/**
- * Today in Eastern, which is NOT `dateOffset(0)` -- that is the UTC date, and
- * after 19:00 Eastern the two disagree. Using it here would make the lockout
- * test below pass or fail depending on what time the suite runs, which is the
- * shape of the bug `v2-93` fixed.
- */
-const easternToday = (): string => {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date());
-  const get = (t: string): string => parts.find((p) => p.type === t)?.value ?? '00';
-  return `${get('year')}-${get('month')}-${get('day')}`;
 };
 
 /**
@@ -104,7 +89,14 @@ describe('Facebook sync (e2e)', () => {
     museToken = issued.body.token;
   });
 
-  const seedEvent = (overrides: Record<string, unknown> = {}) =>
+  // See calendar.e2e-spec for why the two wall-clock keys are destructured out
+  // instead of being left in the rest: they are not columns any more, and
+  // `Record<string, unknown>` hides that from the compiler (v2-98).
+  const seedEvent = ({
+    eventDate,
+    eventTime,
+    ...overrides
+  }: Record<string, unknown> & { eventDate?: string; eventTime?: string } = {}) =>
     inTenant(() =>
       prisma.events.create({
         data: {
@@ -115,9 +107,8 @@ describe('Facebook sync (e2e)', () => {
           createdById: admin.id,
           title: 'Sync Test Dinner',
           status: EventStatus.PUBLISHED,
+          startsAt: startsAt(eventDate ?? dateOffset(14), eventTime ?? '18:30'),
           ...overrides,
-          eventDate: toDateColumn((overrides.eventDate as string) ?? dateOffset(14)),
-          eventTime: toTimeColumn((overrides.eventTime as string) ?? '18:30'),
         },
       }),
     );
@@ -201,14 +192,24 @@ describe('Facebook sync (e2e)', () => {
     });
 
     /**
-     * v2-94. An event today at 00:30 has a cutoff of 22:00 yesterday, so it is
-     * locked out at every hour the suite could run, while still being today --
-     * which keeps the two refusals distinguishable. That is the whole point of
-     * the test: before this, the only way the sync refused a locked-out event
-     * was the UTC date bug telling it the event was in the past.
+     * v2-94. The sync must refuse a locked-out event in its own words, not by
+     * borrowing the past-event wording -- before v2-94 the only way it refused
+     * one was the UTC date bug telling it the event was already past.
+     *
+     * The fixture was a wall-clock "today at 00:30", which worked only while
+     * "past" was a comparison between DATE columns: today's date is never
+     * past, whatever the time. Against a stored instant (v2-98) 00:30 today is
+     * twenty-three hours ago by late evening, so the suite refused it as past
+     * and the test failed on a run at 23:52 -- correctly.
+     *
+     * Stated as an offset instead, it holds at every hour. RSVPs close 150
+     * minutes before the start and Upcoming holds an event until 120 minutes
+     * after it, so a start one hour from now is inside the cutoff (it closed 90
+     * minutes ago) and nowhere near past. That is the only window where the two
+     * refusals are distinguishable, and it is what the test is about.
      */
     it('refuses a locked-out dinner with its own message, not the past one', async () => {
-      const locked = await seedEvent({ eventDate: easternToday(), eventTime: '00:30' });
+      const locked = await seedEvent({ startsAt: new Date(Date.now() + 60 * 60 * 1000) });
 
       const res = await sync({
         events: [{ dinnerbears_event_id: locked.id, facebook_event_id: FB_CINCY, guests: [] }],

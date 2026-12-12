@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import type {
   cities as City,
@@ -10,7 +11,6 @@ import { createTestApp, truncateAllTables, resetThrottler } from './utils/test-a
 import { seedCity, seedLocation, seedUser, loginAs } from './utils/seed';
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import { EventStatus, UserRole } from '../src/database/enums';
-import { toDateColumn, toTimeColumn } from '../src/common/utils/prisma-date.util';
 
 // Port of v1's reservation-self-confirm.e2e-spec.ts (PR #47, v1.6.3). The
 // member assigned to book the table sees "I Made the Reservation", which called
@@ -65,8 +65,7 @@ describe('Assignee confirms their own reservation (e2e)', () => {
         locationAddress: location.address,
         createdById: admin.id,
         title: 'Reservation Dinner',
-        eventDate: toDateColumn(d.toISOString().slice(0, 10)),
-        eventTime: toTimeColumn('18:30'),
+        startsAt: startsAt(d.toISOString().slice(0, 10), '18:30'),
         status: EventStatus.PUBLISHED,
         reservationAssigneeId: assignee.id,
         ...overrides,

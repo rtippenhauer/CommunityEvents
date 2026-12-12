@@ -1,5 +1,4 @@
 import {
-  eventTimeToUtc,
   eventUid,
   foldIcsLine,
   icsEscape,
@@ -38,29 +37,6 @@ describe('icsEscape', () => {
     expect(icsEscape('123 Test St, Cincinnati, OH 45202')).toBe(
       '123 Test St\\, Cincinnati\\, OH 45202',
     );
-  });
-});
-
-describe('eventTimeToUtc', () => {
-  // Event times are stored as Eastern wall-clock; DTSTART must be UTC.
-  it('converts an EDT evening to UTC', () => {
-    expect(eventTimeToUtc('2026-07-14', '18:30').toISOString()).toBe('2026-07-14T22:30:00.000Z');
-  });
-
-  it('converts an EST evening to UTC', () => {
-    // Same wall clock, different offset — a hard-coded -4 would be an hour out
-    // for half the year.
-    expect(eventTimeToUtc('2027-01-05', '18:30').toISOString()).toBe('2027-01-05T23:30:00.000Z');
-  });
-
-  it('accepts the HH:MM:SS form the TIME column reads back as', () => {
-    expect(eventTimeToUtc('2026-07-14', '18:30:00').toISOString()).toBe(
-      eventTimeToUtc('2026-07-14', '18:30').toISOString(),
-    );
-  });
-
-  it('handles an evening event that crosses into the next UTC day', () => {
-    expect(eventTimeToUtc('2026-07-14', '21:00').toISOString()).toBe('2026-07-15T01:00:00.000Z');
   });
 });
 

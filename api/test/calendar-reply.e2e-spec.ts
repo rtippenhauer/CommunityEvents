@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import type { cities as City, events as Event, users as User } from '@prisma/client';
 import { createTestApp, truncateAllTables, resetThrottler } from './utils/test-app';
@@ -8,7 +9,6 @@ import { PrismaService } from '../src/database/prisma/prisma.service';
 import { TenantResolutionService } from '../src/common/tenant/tenant-resolution.service';
 import { runUnscoped, runWithTenant } from '../src/common/tenant/tenant-store';
 import { EventStatus, InboundEmailOutcome, RsvpStatus, UserRole } from '../src/database/enums';
-import { toDateColumn, toTimeColumn } from '../src/common/utils/prisma-date.util';
 
 const CLOUDFLARE_SECRET = 'test-cloudflare-email-secret-not-for-real-use';
 
@@ -95,8 +95,7 @@ describe('Calendar email replies (e2e)', () => {
           locationAddress: location.address,
           createdById: admin.id,
           title: 'Reply Test Dinner',
-          eventDate: toDateColumn(d.toISOString().slice(0, 10)),
-          eventTime: toTimeColumn('18:30'),
+          startsAt: startsAt(d.toISOString().slice(0, 10), '18:30'),
           status: EventStatus.PUBLISHED,
         },
       });

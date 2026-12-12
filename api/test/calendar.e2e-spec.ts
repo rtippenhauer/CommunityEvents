@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import { createTestApp, truncateAllTables, resetThrottler } from './utils/test-app';
 import { seedCity, seedLocation, seedUser, loginAs, enableCities } from './utils/seed';
@@ -7,7 +8,6 @@ import { TEST_TENANT_ID } from './setup-env';
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import type { cities as City, event_rsvps as EventRsvp, events as Event, locations as Location, users as User } from '@prisma/client';
 import { EventStatus, RsvpStatus, UserRole } from '../src/database/enums';
-import { toDateColumn, toTimeColumn } from '../src/common/utils/prisma-date.util';
 
 const CLOUDFLARE_SECRET = 'test-cloudflare-email-secret-not-for-real-use';
 
@@ -55,7 +55,19 @@ describe('Calendar / ICS Feed (e2e)', () => {
     memberCookie = await loginAs(app, member);
   });
 
-  async function seedEvent(overrides: Record<string, unknown> = {}): Promise<Event> {
+  // One instant now (v2-98). Callers still express the fixture as 'YYYY-MM-DD'
+  // and 'HH:MM' -- the shape the API accepts -- and this converts it through
+  // the seeded community's zone.
+  //
+  // `eventDate` and `eventTime` are destructured OUT rather than left in the
+  // rest: the columns no longer exist, so spreading them into `data` is a
+  // Prisma validation error at runtime that `tsc` cannot see through
+  // `Record<string, unknown>`.
+  async function seedEvent({
+    eventDate,
+    eventTime,
+    ...overrides
+  }: Record<string, unknown> & { eventDate?: string; eventTime?: string } = {}): Promise<Event> {
     return prisma.events.create({ data: {
         cityId: city.id,
         locationId: location.id,
@@ -64,13 +76,8 @@ describe('Calendar / ICS Feed (e2e)', () => {
         createdById: admin.id,
         title: 'Calendar Test Dinner',
         status: EventStatus.PUBLISHED,
+        startsAt: startsAt(eventDate ?? dateOffset(14), eventTime ?? '18:30'),
         ...overrides,
-        // DATE and TIME columns are Date objects under Prisma, where the entities
-        // typed them as strings. Specs still express them as 'YYYY-MM-DD' /
-        // 'HH:MM' (the same shape the API accepts), so convert on the way in and
-        // apply after the overrides spread so an override string converts too.
-        eventDate: toDateColumn((overrides.eventDate as string) ?? dateOffset(14)),
-        eventTime: toTimeColumn((overrides.eventTime as string) ?? '18:30'),
       }, });
   }
 
@@ -159,8 +166,7 @@ describe('Calendar / ICS Feed (e2e)', () => {
           locationAddress: otherLocation.address,
           createdById: admin.id,
           title: 'Other City Dinner',
-          eventDate: toDateColumn(dateOffset(14)),
-          eventTime: toTimeColumn('18:30'),
+          startsAt: startsAt(dateOffset(14), '18:30'),
           status: EventStatus.PUBLISHED,
         }, });
       await seedEvent({ title: 'My City Dinner' });
@@ -374,8 +380,9 @@ describe('Calendar / ICS Feed (e2e)', () => {
         status: EventStatus.PUBLISHED,
         locationName: 'Test Place',
         locationAddress: '123 Main St',
-        eventDate: dateOffset(14),
-        eventTime: '18:30',
+        startsAt: startsAt(dateOffset(14), '18:30'),
+        tenantId: TEST_TENANT_ID,
+        cityId: null,
         updatedAt: new Date(),
       };
 
@@ -408,8 +415,9 @@ describe('Calendar / ICS Feed (e2e)', () => {
         status: EventStatus.PUBLISHED,
         locationName: 'Test Place',
         locationAddress: '123 Main St',
-        eventDate: dateOffset(14),
-        eventTime: '18:30',
+        startsAt: startsAt(dateOffset(14), '18:30'),
+        tenantId: TEST_TENANT_ID,
+        cityId: null,
         updatedAt: new Date(),
       };
       const recipient = { name: 'Guest Name', email: 'guest@example.test' };

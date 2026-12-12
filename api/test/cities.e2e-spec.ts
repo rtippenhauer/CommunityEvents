@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import {
   createTestApp,
@@ -10,7 +11,6 @@ import { PrismaService } from '../src/database/prisma/prisma.service';
 import { TenantResolutionService } from '../src/common/tenant/tenant-resolution.service';
 import { runWithTenant } from '../src/common/tenant/tenant-store';
 import { EventStatus, UserRole } from '../src/database/enums';
-import { toDateColumn, toTimeColumn } from '../src/common/utils/prisma-date.util';
 import { TEST_TENANT_ID } from './setup-env';
 
 const TENANT_B_ID = 9024;
@@ -258,14 +258,13 @@ describe('Cities (e2e)', () => {
         locationName: location.name,
         locationAddress: location.address,
         createdById: member.id,
-        eventTime: toTimeColumn('18:30'),
         status: EventStatus.PUBLISHED,
       };
       const past = await prisma.events.create({
-        data: { ...base, title: 'Past Dayton dinner', eventDate: toDateColumn(dateOffset(-30)) },
+        data: { ...base, title: 'Past Dayton dinner', startsAt: startsAt(dateOffset(-30)) },
       });
       const future = await prisma.events.create({
-        data: { ...base, title: 'Future Dayton dinner', eventDate: toDateColumn(dateOffset(30)) },
+        data: { ...base, title: 'Future Dayton dinner', startsAt: startsAt(dateOffset(30)) },
       });
       pastEventId = past.id;
       futureEventId = future.id;
@@ -370,8 +369,7 @@ describe('Cities (e2e)', () => {
           locationAddress: location.address,
           createdById: member.id,
           title: 'Past dinner',
-          eventDate: toDateColumn(dateOffset(-14)),
-          eventTime: toTimeColumn('18:30'),
+          startsAt: startsAt(dateOffset(-14)),
           status: EventStatus.PUBLISHED,
         },
       });
@@ -384,8 +382,7 @@ describe('Cities (e2e)', () => {
           locationAddress: location.address,
           createdById: member.id,
           title: 'Future dinner',
-          eventDate: toDateColumn(dateOffset(14)),
-          eventTime: toTimeColumn('18:30'),
+          startsAt: startsAt(dateOffset(14)),
           status: EventStatus.PUBLISHED,
         },
       });
@@ -494,8 +491,7 @@ describe('Cities (e2e)', () => {
             locationAddress: theirLocation.address,
             createdById: theirMember.id,
             title: 'Their future dinner',
-            eventDate: toDateColumn(dateOffset(21)),
-            eventTime: toTimeColumn('18:30'),
+            startsAt: startsAt(dateOffset(21)),
             status: EventStatus.PUBLISHED,
           },
         }),
@@ -754,8 +750,7 @@ describe('Cities (e2e)', () => {
           locationAddress: location.address,
           createdById: member.id,
           title: 'Dayton dinner',
-          eventDate: toDateColumn(dateOffset(7)),
-          eventTime: toTimeColumn('18:30'),
+          startsAt: startsAt(dateOffset(7)),
           status: EventStatus.PUBLISHED,
         },
       });

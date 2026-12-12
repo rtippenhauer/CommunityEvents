@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import { TenantResolutionService } from '../src/common/tenant/tenant-resolution.service';
@@ -108,8 +109,7 @@ describe('Tenant isolation (e2e)', () => {
           locationName: 'A location',
           locationAddress: '1 A St',
           title: 'Tenant A dinner',
-          eventDate: new Date('2026-09-01'),
-          eventTime: new Date('1970-01-01T18:30:00Z'),
+          startsAt: startsAt('2026-09-01', '18:30'),
           status: EventStatus.PUBLISHED,
           publishedAt: new Date(),
           createdById: memberA.id,
@@ -125,8 +125,7 @@ describe('Tenant isolation (e2e)', () => {
           locationName: 'B location',
           locationAddress: '1 B St',
           title: 'Tenant B dinner',
-          eventDate: new Date('2026-09-02'),
-          eventTime: new Date('1970-01-01T18:30:00Z'),
+          startsAt: startsAt('2026-09-02', '18:30'),
           status: EventStatus.PUBLISHED,
           publishedAt: new Date(),
           createdById: memberB.id,

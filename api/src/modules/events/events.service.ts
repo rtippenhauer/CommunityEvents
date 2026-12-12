@@ -2644,44 +2644,35 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
   }
 
   private async runReservationSeatsReminders(): Promise<void> {
-    // Get current Eastern time
-    const fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/New_York',
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    });
-    const parts = fmt.formatToParts(new Date());
-    const g = (t: string) => parts.find((p) => p.type === t)?.value ?? '0';
-    const pad2 = (n: string) => n.padStart(2, '0');
-    const easternNow = `${g('year')}-${pad2(g('month'))}-${pad2(g('day'))} ${pad2(g('hour'))}:${pad2(g('minute'))}:00`;
-
-    const twoHrsLater = new Date(Date.now() + 2 * 60 * 60 * 1000);
-    const parts2 = fmt.formatToParts(twoHrsLater);
-    const g2 = (t: string) => parts2.find((p) => p.type === t)?.value ?? '0';
-    const easternPlus2 = `${g2('year')}-${pad2(g2('month'))}-${pad2(g2('day'))} ${pad2(g2('hour'))}:${pad2(g2('minute'))}:00`;
-
-    // TIMESTAMP(event_date, event_time) combines two columns into one instant,
-    // which Prisma has no expression for, so the window filter stays SQL. Only
-    // the ids are fetched here; the rows themselves come back through the
-    // client so the location relation is loaded the usual way.
+    // Events starting in the next two hours, as one indexable comparison
+    // against `starts_at` (v2-98).
     //
-    // Deliberately carries no tenant_id predicate. This runs inside the
-    // runUnscoped wrapper above, so it is meant to see every tenant's events —
-    // the reminder has to go out for all of them from one scheduled pass.
-    const dueRows = await this.prisma.$queryRaw<{ id: number }[]>`
-      SELECT e.id
-      FROM events e
-      WHERE e.status = ${EventStatus.PUBLISHED}
-        AND e.reservation_seats_email_sent = 0
-        AND (e.reservation_assignee_id IS NOT NULL OR e.reservation_contact_email IS NOT NULL)
-        AND TIMESTAMP(e.event_date, e.event_time) BETWEEN ${easternNow} AND ${easternPlus2}`;
-
-    const events = dueRows.length
-      ? await this.prisma.events.findMany({
-          where: { id: { in: coerceRawRows(dueRows).map((r) => r.id) } },
-          include: { location: { include: { photos: { orderBy: { id: 'asc' } } } } },
-        })
-      : [];
+    // **This was raw SQL and no longer needs to be.** The window filter was
+    // `TIMESTAMP(e.event_date, e.event_time) BETWEEN ... AND ...` -- Prisma has
+    // no expression that combines two columns, so the query had to drop to SQL,
+    // and the bounds had to be rendered as Eastern wall-clock strings to match
+    // what that expression produced. Both halves disappear with a stored
+    // instant, which also retires a raw query that carried no `tenant_id`
+    // predicate: the kind CLAUDE.md warns about, because it produces no compile
+    // error when a model becomes scoped.
+    //
+    // Still deliberately deployment-wide. It runs inside the `runUnscoped`
+    // wrapper above, so the extension injects no tenant filter and the sweep
+    // sees every community's events -- the reminder has to go out for all of
+    // them from one scheduled pass.
+    const now = new Date();
+    const events = await this.prisma.events.findMany({
+      where: {
+        status: EventStatus.PUBLISHED,
+        reservationSeatsEmailSent: false,
+        OR: [
+          { reservationAssigneeId: { not: null } },
+          { reservationContactEmail: { not: null } },
+        ],
+        startsAt: { gte: now, lte: new Date(now.getTime() + 2 * 60 * 60 * 1000) },
+      },
+      include: { location: { include: { photos: { orderBy: { id: 'asc' } } } } },
+    });
 
     // Re-enter each event's own tenant for the send. The sweep finds events
     // across every tenant on purpose, but composing the message is per-tenant
