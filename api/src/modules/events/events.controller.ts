@@ -38,6 +38,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { EventStatus, UserRole } from '../../database/enums';
 import type { users as User } from '@prisma/client';
 import { toEventDateStrings } from '../../common/utils/prisma-date.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import { isElevatedRole } from '../../common/utils/roles.util';
 
 @Controller('events')
@@ -46,6 +47,7 @@ export class EventsController {
     private readonly eventsService: EventsService,
     private readonly invitesService: InvitesService,
     private readonly cityPreferences: CityPreferencesService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   @Get()
@@ -92,7 +94,10 @@ export class EventsController {
     // parses. Prisma hands them back as Date objects; returning those raw
     // serialises full ISO timestamps and shifts every event to the previous
     // day in any negative-offset timezone. See toEventDateStrings.
-    return events.map(toEventDateStrings);
+    // One zone for the whole list: every event in it belongs to this
+    // community, and resolving per row would query twice an event.
+    const zone = await this.communityTime.zoneFor();
+    return events.map((e) => toEventDateStrings(e, zone));
   }
 
   @Get(':id/ics')
@@ -148,7 +153,10 @@ export class EventsController {
   @UseGuards(OptionalJwtAuthGuard)
   @Header('Cache-Control', 'no-store')
   async findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user?: User) {
-    return toEventDateStrings(await this.eventsService.findOne(id, user?.role, user?.id));
+    return toEventDateStrings(
+      await this.eventsService.findOne(id, user?.role, user?.id),
+      await this.communityTime.zoneFor(),
+    );
   }
 
   @Post()
@@ -158,7 +166,10 @@ export class EventsController {
     // Same conversion the GETs apply. Without it this ships event_date and
     // event_time as full ISO timestamps -- "1970-01-01T18:30:00.000Z" for a
     // 6:30pm event -- and the client stores whatever it is handed.
-    return toEventDateStrings(await this.eventsService.create(dto, user.id));
+    return toEventDateStrings(
+      await this.eventsService.create(dto, user.id),
+      await this.communityTime.zoneFor(),
+    );
   }
 
   @Patch(':id')
@@ -175,7 +186,10 @@ export class EventsController {
     // 12:30. `secretDinnerResync` is not part of the row, so it is spread back
     // on after the conversion rather than being dropped.
     const { secretDinnerResync, ...event } = await this.eventsService.update(id, dto, user.role);
-    return { ...toEventDateStrings(event), secretDinnerResync };
+    return {
+      ...toEventDateStrings(event, await this.communityTime.zoneFor()),
+      secretDinnerResync,
+    };
   }
 
   @Delete(':id')
@@ -332,7 +346,10 @@ export class EventsController {
   ) {
     // Converted like create/update: the event page sets this response into its
     // signal, and an ISO eventTime redraws a 6:30pm dinner as 12:30 (v2-11).
-    return toEventDateStrings(await this.eventsService.setReservation(id, dto, user));
+    return toEventDateStrings(
+      await this.eventsService.setReservation(id, dto, user),
+      await this.communityTime.zoneFor(),
+    );
   }
 
   // The member assigned to make the reservation marks it made (v1 PR #47). Any
@@ -342,7 +359,10 @@ export class EventsController {
   @Post(':id/reservation/confirm')
   @UseGuards(JwtAuthGuard)
   async confirmOwnReservation(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: User) {
-    return toEventDateStrings(await this.eventsService.confirmOwnReservation(id, user));
+    return toEventDateStrings(
+      await this.eventsService.confirmOwnReservation(id, user),
+      await this.communityTime.zoneFor(),
+    );
   }
 
   @Post('reservation-confirm/:token')

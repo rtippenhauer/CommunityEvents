@@ -55,7 +55,7 @@ export interface CityReference {
  * appear exactly once, and nothing else may.
  */
 export const CITY_REFERENCES: Readonly<Record<string, CityReference>> = {
-  events: { policy: 'move-future', label: 'upcoming events', dateField: 'eventDate' },
+  events: { policy: 'move-future', label: 'upcoming events', dateField: 'startsAt' },
   locations: { policy: 'move-all', label: 'locations' },
   users: { policy: 'move-all', label: 'members' },
   /**

@@ -12,8 +12,8 @@ import { AuditService } from '../audit/audit.service';
 import { TenantResolutionService } from '../../common/tenant/tenant-resolution.service';
 import { EXCLUDE_SERVICE_ACCOUNTS } from '../../common/utils/service-account.util';
 import { EventStatus, InviteFlavor, UserRole, UserStatus } from '../../database/enums';
-import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
-import { easternDateString } from '../../common/utils/rsvp-cutoff.util';
+import { instantToWallClock, wallClockToInstant } from '../../common/utils/timezone.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import type { FacebookSyncDto } from '../facebook/dto/facebook-sync.dto';
 import { APP_VERSION, GIT_COMMIT } from '../../common/utils/build-info';
 
@@ -74,6 +74,7 @@ export class MuseService {
     private readonly invites: InvitesService,
     private readonly audit: AuditService,
     private readonly tenants: TenantResolutionService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   // ---- token -----------------------------------------------------------
@@ -167,15 +168,17 @@ export class MuseService {
     // Eastern, not UTC (see `easternDateString`). From 19:00 Eastern the UTC
     // date has rolled over, so the default window started tomorrow and
     // tonight's dinner was simply absent from the list Muse works off.
-    const from = query.fromDate ?? easternDateString();
+    const zone = await this.communityTime.zoneFor({ cityId: query.cityId ?? null });
+    const from = query.fromDate ?? (await this.communityTime.today({ cityId: query.cityId ?? null }));
 
     const events = await this.prisma.events.findMany({
       where: {
-        eventDate: { gte: new Date(`${from}T00:00:00.000Z`) },
+        // The start of `from` where the community is, not midnight UTC.
+        startsAt: { gte: wallClockToInstant(from, '00:00:00', zone) },
         ...(query.cityId !== undefined ? { cityId: query.cityId } : {}),
         status: { not: EventStatus.CANCELLED },
       },
-      orderBy: [{ eventDate: 'asc' }, { eventTime: 'asc' }, { id: 'asc' }],
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
       select: {
         id: true,
         cityId: true,
@@ -185,8 +188,8 @@ export class MuseService {
         locationLat: true,
         locationLng: true,
         title: true,
-        eventDate: true,
-        eventTime: true,
+        startsAt: true,
+        tenantId: true,
         status: true,
         location: {
           select: {
@@ -218,9 +221,10 @@ export class MuseService {
       ...this.redactPrivateVenue(event, sharePrivate),
       // Date strings, never ISO timestamps. The trap `v2-11` found: the write
       // endpoints returned ISO where the reads returned date strings, and
-      // publishing an event redrew 6:30pm as 12:30.
-      eventDate: toDateString(event.eventDate),
-      eventTime: toTimeString(event.eventTime),
+      // publishing an event redrew 6:30pm as 12:30. Rendered from the stored
+      // instant in the community's zone since `v2-98`.
+      eventDate: instantToWallClock(event.startsAt, zone).date,
+      eventTime: instantToWallClock(event.startsAt, zone).time,
       goingCount: counts.get(event.id) ?? 0,
       facebookEvents: links.get(event.id) ?? [],
     }));
@@ -242,11 +246,15 @@ export class MuseService {
       this.attendees(id),
       this.mayPublishPrivateVenues(),
     ]);
+    const wall = await this.communityTime.toWallClock(event.startsAt, {
+      tenantId: event.tenantId,
+      cityId: event.cityId,
+    });
 
     return {
       ...this.redactPrivateVenue(event, sharePrivate),
-      eventDate: toDateString(event.eventDate),
-      eventTime: toTimeString(event.eventTime),
+      eventDate: wall.date,
+      eventTime: wall.time,
       facebookEvents: links.get(id) ?? [],
       rsvps: attendees.members,
       publicRsvps: attendees.publicGuests,

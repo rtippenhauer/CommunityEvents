@@ -1,6 +1,5 @@
 import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { toDateString, toTimeString } from '../common/utils/prisma-date.util';
 import { IdMap, IdMapSequencingError } from './id-map';
 import { BACKFILL_PASSES, TABLE_PLANS } from './plan';
 import { copy, custom, fk, type TablePlan } from './plan-types';
@@ -23,6 +22,8 @@ function contextWith(maps: Record<string, Record<number, number>>) {
       slug: 'dinnerbears',
       domain: 'dinnerbears.com',
       dryRun: false,
+      // v1's wall-clock columns are read in this zone (v2-98).
+      timeZone: 'America/New_York',
       withEmailCredentials: false,
       preserveEventIds: false,
       tenantId: 9,
@@ -672,20 +673,18 @@ describe('the content report plans', () => {
 
 describe('the events plan', () => {
   it('anchors the date and time to UTC so they round-trip unchanged', () => {
-    // A bare DATE has no timezone. Parsing '2026-03-14' without the explicit Z
-    // applies the host's offset, which moves the dinner to the previous day in
-    // any negative-offset timezone — the same bug toEventDateStrings exists to
-    // stop on the read side, and this machine is one of those timezones.
+    // v1's two columns were a wall-clock with the zone implicit. They become
+    // one instant, converted through the community's zone -- 19:00 on
+    // 2026-03-14 in New York is 23:00Z, because that date is inside DST.
+    // Parsing '2026-03-14T19:00' with no suffix instead would apply the
+    // *host's* offset, which is the bug this test has always guarded.
     const plan = TABLE_PLANS.find((p) => p.source === 'events');
     const { ctx } = contextWith({});
 
     const outcome = plan?.transform?.({ event_date: '2026-03-14', event_time: '19:00:00' }, ctx);
-    const data = (outcome as unknown as { data: { eventDate: Date; eventTime: Date } }).data;
+    const data = (outcome as unknown as { data: { startsAt: Date } }).data;
 
-    expect(toDateString(data.eventDate)).toBe('2026-03-14');
-    expect(toTimeString(data.eventTime)).toBe('19:00:00');
-    // A TIME is stored on 1970-01-01, which is how the driver hands it back.
-    expect(data.eventTime.toISOString()).toBe('1970-01-01T19:00:00.000Z');
+    expect(data.startsAt.toISOString()).toBe('2026-03-14T23:00:00.000Z');
   });
 
   describe('--preserve-event-ids', () => {
@@ -715,12 +714,11 @@ describe('the events plan', () => {
       expect('id' in data).toBe(false);
     });
 
-    it('does not disturb the date and time either way', () => {
+    it('does not disturb the start instant either way', () => {
       for (const preserve of [true, false]) {
-        const data = dataWith(preserve) as { eventDate: Date; eventTime: Date };
+        const data = dataWith(preserve) as { startsAt: Date };
 
-        expect(toDateString(data.eventDate)).toBe('2026-03-14');
-        expect(toTimeString(data.eventTime)).toBe('19:00:00');
+        expect(data.startsAt.toISOString()).toBe('2026-03-14T23:00:00.000Z');
       }
     });
   });

@@ -4,8 +4,9 @@ import { randomUUID } from 'crypto';
 import type { Prisma, users as User } from '@prisma/client';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { EventStatus, InboundEmailOutcome, RsvpStatus } from '../../database/enums';
-import { asDateString, asTimeString } from '../../common/utils/prisma-date.util';
-import { icsEscape, eventTimeToUtc, toIcsUtcString, foldIcsLine, icsSequence, EVENT_DURATION_MS, eventUid, parseEventUid, parseSelftestUid, unfoldIcs } from '../../common/utils/ics.util';
+import { instantToWallClock, wallClockToInstant, zoneAbbreviation } from '../../common/utils/timezone.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
+import { icsEscape, toIcsUtcString, foldIcsLine, icsSequence, EVENT_DURATION_MS, eventUid, parseEventUid, parseSelftestUid, unfoldIcs } from '../../common/utils/ics.util';
 import { LocationVisibilityService } from '../../common/services/location-visibility.service';
 import { AppConfigService } from '../app-config/app-config.service';
 import { CitiesService } from '../cities/cities.service';
@@ -56,17 +57,25 @@ export interface RsvpReplyOutcome {
 /**
  * The minimum an event needs to expose to be rendered into an .ics entry.
  *
- * Deliberately structural rather than a Prisma or TypeORM type: calendar is
- * fed both by its own Prisma queries and by EventsService, which is still on
- * TypeORM until v2-2. Those disagree on eventDate/eventTime -- Date versus
- * string -- so the union is what lets one implementation serve both. It
- * narrows to Date once the last caller is converted.
+ * Deliberately structural rather than a Prisma type: calendar is fed both by
+ * its own queries and by EventsService, and neither should have to hand over a
+ * whole row to get an entry rendered.
+ *
+ * `eventDate: Date | string` and `eventTime: Date | string` stood here until
+ * `v2-98` -- a union left over from the TypeORM transition, when the two
+ * implementations disagreed about whether a DATE column came back as a Date or
+ * a string. Both columns are gone and the start is one instant, so the
+ * ambiguity it existed to absorb cannot arise.
+ *
+ * `tenantId` and `cityId` are here because rendering a time needs the zone,
+ * and the zone belongs to the community (and possibly to the city).
  */
 export interface IcsEventLike {
   id: number;
   title: string;
-  eventDate: Date | string;
-  eventTime: Date | string;
+  startsAt: Date;
+  tenantId: number;
+  cityId: number | null;
   updatedAt: Date;
   status: string;
   // Both are NOT NULL in the schema; an event always carries its location
@@ -124,6 +133,7 @@ export class CalendarService {
     private readonly cities: CitiesService,
     private readonly cityPreferences: CityPreferencesService,
     private readonly selfTest: MailSelfTestService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   // Per-instance branding for generated calendar files (Phase 32/33). Same
@@ -284,18 +294,26 @@ export class CalendarService {
     // Published events from today on, plus cancelled ones for a week after --
     // a cancelled event has to keep appearing briefly so subscribed calendars
     // receive the cancellation rather than silently dropping the entry.
-    // The date bounds are strings; Prisma compares DATE columns against Dates,
-    // so they are parsed back to midnight UTC to match how the column is read.
+    // Bounds are instants now (v2-98). `today` and `cutoffDate` are already
+    // the community's own days, so each is anchored to the start of that day
+    // where the community is rather than to midnight UTC.
+    const feedZone = await this.communityTime.zoneFor();
     let events = await this.prisma.events.findMany({
       where: {
         OR: [
-          { status: EventStatus.PUBLISHED, eventDate: { gte: new Date(`${today}T00:00:00Z`) } },
-          { status: EventStatus.CANCELLED, eventDate: { gte: new Date(`${cutoffDate}T00:00:00Z`) } },
+          {
+            status: EventStatus.PUBLISHED,
+            startsAt: { gte: wallClockToInstant(today, '00:00:00', feedZone) },
+          },
+          {
+            status: EventStatus.CANCELLED,
+            startsAt: { gte: wallClockToInstant(cutoffDate, '00:00:00', feedZone) },
+          },
         ],
         ...cityFilter,
       },
       include: { location: true },
-      orderBy: [{ eventDate: 'asc' }, { eventTime: 'asc' }],
+      orderBy: [{ startsAt: 'asc' }],
     });
 
     if (rsvpOnly) {
@@ -308,7 +326,7 @@ export class CalendarService {
     // a feed is fetched by token, so there is no session to inherit from.
     const contacts = await this.contactsFor(user.tenantId);
     const vevents = events.map((e) =>
-      this.buildVEvent(e, rsvpMap.get(e.id) ?? null, appUrl, brand, contacts),
+      this.buildVEvent(e, rsvpMap.get(e.id) ?? null, appUrl, brand, contacts, feedZone),
     );
 
     const lines = [
@@ -321,7 +339,7 @@ export class CalendarService {
       `X-WR-CALDESC:Your upcoming ${brand.brandName} ${brand.eventPlural.toLowerCase()}`,
       'REFRESH-INTERVAL;VALUE=DURATION:PT15M',
       'X-PUBLISHED-TTL:PT15M',
-      'X-WR-TIMEZONE:America/New_York',
+      `X-WR-TIMEZONE:${feedZone}`,
       ...vevents.flat(),
       'END:VCALENDAR',
     ];
@@ -335,10 +353,18 @@ export class CalendarService {
     appUrl: string,
     brand: { brandName: string; eventSingular: string; eventPlural: string },
     contacts: FeedContacts,
+    /**
+     * The community's zone. Passed in rather than resolved here because this
+     * method is synchronous and a feed renders many events at once -- the
+     * caller resolves it once for the whole feed.
+     */
+    zone: string,
   ): string[] {
     const { brandName, eventSingular } = brand;
 
-    const startUtc = eventTimeToUtc(asDateString(event.eventDate), asTimeString(event.eventTime));
+    // The stored column already *is* the UTC instant RFC 5545 asks for, so
+    // there is no conversion left here to get backwards (v2-62).
+    const startUtc = event.startsAt;
     const endUtc = new Date(startUtc.getTime() + EVENT_DURATION_MS);
     const dtStart = toIcsUtcString(startUtc);
     const dtEnd = toIcsUtcString(endUtc);
@@ -348,16 +374,16 @@ export class CalendarService {
 
     const isCancelled = event.status === EventStatus.CANCELLED;
 
-    // eventDate/eventTime are DATE/TIME columns. The entity typed them as
-    // strings; Prisma returns Dates. Calling .split on a Date throws, so both
-    // are normalised to their string form first.
-    const [y, m, d] = asDateString(event.eventDate).split('-').map(Number);
-    const [h, min] = asTimeString(event.eventTime).split(':').map(Number);
+    // The readable body is the instant rendered in the community's zone.
+    const wall = instantToWallClock(startUtc, zone);
+    const [y, m, d] = wall.date.split('-').map(Number);
+    const [h, min] = wall.time.split(':').map(Number);
     const dayName = new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long' });
     const monthName = new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'long' });
     const hour12 = h % 12 || 12;
     const ampm = h >= 12 ? 'PM' : 'AM';
-    const timeStr = `${hour12}:${String(min).padStart(2, '0')} ${ampm} ET`;
+    // The label was a hardcoded `ET`, true only for a community in Eastern.
+    const timeStr = `${hour12}:${String(min).padStart(2, '0')} ${ampm} ${zoneAbbreviation(startUtc, zone)}`;
 
     const rsvpLine = rsvpStatus
       ? `🤝 Your RSVP: ${{ going: 'GOING', maybe: 'MAYBE', not_going: 'NOT GOING' }[rsvpStatus] ?? rsvpStatus.toUpperCase()}`
@@ -466,7 +492,11 @@ export class CalendarService {
     // request or from a sweep that has already re-entered runWithTenant, and
     // resolves the appUrl it passes in the same way.
     const contacts = await this.contactsFor();
-    const startUtc = eventTimeToUtc(asDateString(event.eventDate), asTimeString(event.eventTime));
+    const zone = await this.communityTime.zoneFor({
+      tenantId: event.tenantId,
+      cityId: event.cityId,
+    });
+    const startUtc = event.startsAt;
     const endUtc = new Date(startUtc.getTime() + EVENT_DURATION_MS);
     const dtStart = toIcsUtcString(startUtc);
     const dtEnd = toIcsUtcString(endUtc);
@@ -487,16 +517,16 @@ export class CalendarService {
     // the recorded value knows and the clock does not.
     const sequence = sequenceOverride ?? icsSequence(now);
 
-    // eventDate/eventTime are DATE/TIME columns. The entity typed them as
-    // strings; Prisma returns Dates. Calling .split on a Date throws, so both
-    // are normalised to their string form first.
-    const [y, m, d] = asDateString(event.eventDate).split('-').map(Number);
-    const [h, min] = asTimeString(event.eventTime).split(':').map(Number);
+    // The readable body is the instant rendered in the community's zone.
+    const wall = instantToWallClock(startUtc, zone);
+    const [y, m, d] = wall.date.split('-').map(Number);
+    const [h, min] = wall.time.split(':').map(Number);
     const dayName = new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long' });
     const monthName = new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'long' });
     const hour12 = h % 12 || 12;
     const ampm = h >= 12 ? 'PM' : 'AM';
-    const timeStr = `${hour12}:${String(min).padStart(2, '0')} ${ampm} ET`;
+    // The label was a hardcoded `ET`, true only for a community in Eastern.
+    const timeStr = `${hour12}:${String(min).padStart(2, '0')} ${ampm} ${zoneAbbreviation(startUtc, zone)}`;
 
     const description = [
       `${brandName} ${eventSingular}`,
@@ -576,7 +606,9 @@ export class CalendarService {
   ): Promise<string> {
     const { brandName, eventSingular } = await this.getBrand();
     const contacts = await this.contactsFor();
-    const startUtc = eventTimeToUtc(asDateString(event.eventDate), asTimeString(event.eventTime));
+    // The stored column already *is* the UTC instant RFC 5545 asks for, so
+    // there is no conversion left here to get backwards (v2-62).
+    const startUtc = event.startsAt;
     const endUtc = new Date(startUtc.getTime() + EVENT_DURATION_MS);
 
     // Same clock-derived sequence as the invite, for the same reason: it has to

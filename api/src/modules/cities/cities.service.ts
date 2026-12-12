@@ -7,6 +7,8 @@ import {
 import type { cities as City } from '@prisma/client';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { AppConfigService } from '../app-config/app-config.service';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
+import { wallClockToInstant } from '../../common/utils/timezone.util';
 import { CreateCityDto } from './dto/create-city.dto';
 import { UpdateCityDto } from './dto/update-city.dto';
 import { CITY_REFERENCES, CITY_RETIREMENT_MODELS } from './city-relations';
@@ -36,6 +38,7 @@ export class CitiesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly appConfig: AppConfigService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   /** Is this community using cities at all? */
@@ -244,7 +247,7 @@ export class CitiesService {
 
     for (const model of CITY_RETIREMENT_MODELS) {
       const ref = CITY_REFERENCES[model];
-      const where = this.retirementWhere(model, id);
+      const where = await this.retirementWhere(model, id);
       const count = await this.delegate(model).count({ where });
       const action =
         ref.policy === 'drop' ? ('remove' as const) : enabled ? ('move' as const) : ('clear' as const);
@@ -314,7 +317,7 @@ export class CitiesService {
     await this.prisma.$transaction(async (tx) => {
       for (const model of CITY_RETIREMENT_MODELS) {
         const ref = CITY_REFERENCES[model];
-        const where = this.retirementWhere(model, id);
+        const where = await this.retirementWhere(model, id);
         const delegate = (tx as unknown as Record<string, CityDelegate>)[model];
         if (ref.policy === 'drop') {
           await delegate.deleteMany({ where });
@@ -345,15 +348,24 @@ export class CitiesService {
    * Which rows of `model` a retirement claims.
    *
    * `move-future` is the only policy that looks at a date, and it is why this
-   * is a method rather than a constant: "future" is `>= today`, read at the
-   * moment of the retirement.
+   * is a method rather than a constant: "future" is "from the start of today
+   * onward", read at the moment of the retirement.
+   *
+   * **The start of today where the community is** (v2-98). This was
+   * `new Date().setHours(0, 0, 0, 0)` -- local midnight in whatever zone the
+   * *container* happens to run in, which silently decided which of a retiring
+   * city's events were moved and which were left behind.
    */
-  private retirementWhere(model: string, cityId: number): Record<string, unknown> {
+  private async retirementWhere(model: string, cityId: number): Promise<Record<string, unknown>> {
     const ref = CITY_REFERENCES[model];
     if (ref.policy === 'move-future' && ref.dateField) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      return { cityId, [ref.dateField]: { gte: today } };
+      const zone = await this.communityTime.zoneFor({ cityId });
+      const startOfToday = wallClockToInstant(
+        await this.communityTime.today({ cityId }),
+        '00:00:00',
+        zone,
+      );
+      return { cityId, [ref.dateField]: { gte: startOfToday } };
     }
     return { cityId };
   }

@@ -174,3 +174,28 @@ export function instantToWallClock(
 export function todayInZone(zone: string, instant: Date = new Date()): string {
   return instantToWallClock(instant, zone).date;
 }
+
+/**
+ * The short name a zone goes by at a given instant — `EST`, `EDT`, `MDT`.
+ *
+ * **Measured at the instant, not looked up for the zone**, because the answer
+ * changes with DST: the same community is `EST` in January and `EDT` in July,
+ * and an invite for a July dinner that says `EST` is telling the reader
+ * something false about an hour.
+ *
+ * `v2-98`'s definition of done asks that every rendered time say which zone it
+ * is in — "a labelled time is what makes the community's zone defensible to a
+ * member who is somewhere else". The ICS feed and the invite emails carried a
+ * hardcoded `ET` before this, which was correct only for communities in
+ * Eastern and silently wrong for the rest.
+ *
+ * Falls back to the offset form (`GMT-5`) when the runtime has no short name
+ * for the zone, which is what `Intl` gives for most of the world anyway.
+ */
+export function zoneAbbreviation(instant: Date, zone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    timeZoneName: 'short',
+  }).formatToParts(instant);
+  return parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+}

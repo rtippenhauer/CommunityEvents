@@ -94,6 +94,18 @@ export type RowOutcome =
 export interface TransformContext {
   /** The tenant every imported row belongs to. */
   readonly tenantId: number;
+  /**
+   * The zone v1's wall-clock dates and times are in (v2-98).
+   *
+   * v1 stored `event_date` and `event_time` as a wall-clock with the zone
+   * implicit, and `events.starts_at` is an instant, so the import has to say
+   * which zone it is converting *from*. It is the community's own zone, which
+   * the run has already written to the tenant row by the time events are read.
+   *
+   * Passed explicitly rather than resolved per row: a transform is synchronous,
+   * and an import is one community, so the answer cannot change mid-run.
+   */
+  readonly timeZone: string;
   /** The id maps built so far. */
   readonly ids: IdMap;
   /**

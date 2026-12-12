@@ -29,12 +29,6 @@ import {
   UserRole,
   UserStatus,
 } from '../../database/enums';
-import {
-  toDateColumn,
-  toDateString,
-  toTimeColumn,
-  toTimeString,
-} from '../../common/utils/prisma-date.util';
 import { CreateEventDto } from './dto/create-event.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import { SetReservationDto } from './dto/set-reservation.dto';
@@ -44,12 +38,13 @@ import { CalendarService } from '../calendar/calendar.service';
 import { PointsService, SecretDinnerResync } from '../community/points.service';
 import { AchievementsService } from '../community/achievements.service';
 import { ConfigService } from '@nestjs/config';
-import { isPastRsvpCutoff, easternDateString } from '../../common/utils/rsvp-cutoff.util';
-import { easternToday } from '../../common/utils/event-location-snapshot.util';
+import { isPastRsvpCutoff, upcomingCutoffInstant } from '../../common/utils/rsvp-cutoff.util';
+import { instantToWallClock, wallClockToInstant } from '../../common/utils/timezone.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import { toPublicUser } from '../../common/utils/public-user.util';
 import { emailPalette, type EmailPalette } from '../../common/utils/color.util';
 import { emailFooterRows } from '../../common/utils/email-footer.util';
-import { icsEscape, eventTimeToUtc, toIcsUtcString, foldIcsLine, icsSequence, EVENT_DURATION_MS, eventUid } from '../../common/utils/ics.util';
+import { icsEscape, toIcsUtcString, foldIcsLine, icsSequence, EVENT_DURATION_MS, eventUid } from '../../common/utils/ics.util';
 import { LocationVisibilityService } from '../../common/services/location-visibility.service';
 
 /** An event with its location (and that location's photos) loaded. */
@@ -119,6 +114,7 @@ export class EventsService {
     private readonly auditService: AuditService,
     private readonly cities: CitiesService,
     private readonly cityPreferences: CityPreferencesService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   // Per-instance branding for transactional emails / calendar files. Reads the
@@ -191,27 +187,33 @@ export class EventsService {
       where.status = { not: EventStatus.DRAFT };
     }
 
-    // Date bounds are 'YYYY-MM-DD' strings; the column is a DATE that Prisma
-    // compares against Dates, so they are parsed to midnight UTC to match how
-    // the value is read back.
+    // One comparison against a stored instant, indexable against
+    // `idx_city_starts_at` (v2-98/v2-99). This was a date-string comparison
+    // against a DATE column, with "today" computed through a hardcoded
+    // America/New_York -- so a community anywhere else got Eastern's idea of
+    // which day it was.
+    const zone = await this.communityTime.zoneFor({ cityId: filters.cityId ?? null });
     let orderBy: Prisma.eventsOrderByWithRelationInput[];
     if (filters.fromDate) {
-      where.eventDate = { gte: toDateColumn(filters.fromDate) };
-      orderBy = [{ eventDate: 'asc' }, { eventTime: 'asc' }];
+      // A 'YYYY-MM-DD' bound means "from the start of that day where the
+      // community is", not from midnight UTC.
+      where.startsAt = { gte: wallClockToInstant(filters.fromDate, '00:00:00', zone) };
+      orderBy = [{ startsAt: 'asc' }];
     } else {
-      const todayParts = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
-      }).formatToParts(new Date());
-      const get = (t: string) => todayParts.find((p) => p.type === t)?.value ?? '0';
-      const today = `${get('year')}-${get('month')}-${get('day')}`;
+      // Upcoming holds an event until two hours past its start, so a dinner in
+      // progress is still live rather than history (v2-99). The two branches
+      // are deliberately exact complements -- `gt` here and `lte` there around
+      // the same instant -- because an event must belong to exactly one list
+      // and never fall out of both.
+      const bound = upcomingCutoffInstant();
       if (filters.upcoming === true) {
-        where.eventDate = { gte: toDateColumn(today) };
-        orderBy = [{ eventDate: 'asc' }, { eventTime: 'asc' }];
+        where.startsAt = { gt: bound };
+        orderBy = [{ startsAt: 'asc' }];
       } else if (filters.upcoming === false) {
-        where.eventDate = { lt: toDateColumn(today) };
-        orderBy = [{ eventDate: 'desc' }, { eventTime: 'desc' }];
+        where.startsAt = { lte: bound };
+        orderBy = [{ startsAt: 'desc' }];
       } else {
-        orderBy = [{ eventDate: 'desc' }, { eventTime: 'desc' }];
+        orderBy = [{ startsAt: 'desc' }];
       }
     }
 
@@ -448,10 +450,12 @@ export class EventsService {
       title: dto.title,
       description: dto.description ?? null,
       additionalInfo: dto.additionalInfo ?? null,
-      // DATE/TIME columns: the DTO carries 'YYYY-MM-DD' and 'HH:MM' strings,
-      // Prisma wants Date objects anchored to UTC.
-      eventDate: toDateColumn(dto.eventDate),
-      eventTime: toTimeColumn(dto.eventTime),
+      // The DTO still carries 'YYYY-MM-DD' and 'HH:MM' -- the admin form sends
+      // what was typed and converts nothing, which is exactly right once the
+      // zone is the community's rather than the browser's (v2-98). The
+      // conversion to an instant happens here, on the way in, through the city
+      // the event is being filed under.
+      startsAt: await this.communityTime.toInstant(dto.eventDate, dto.eventTime, { cityId }),
       status: dto.status ?? EventStatus.DRAFT,
       isSecret: dto.isSecret ?? false,
       createdById: userId,
@@ -487,18 +491,22 @@ export class EventsService {
     const wasPublished = event.status === EventStatus.PUBLISHED;
     const wasSecret = event.isSecret;
 
-    // Track meaningful changes for update-notification email
-    // Both sides compared as strings: the stored values are Dates under
-    // Prisma, and the DTO sends 'YYYY-MM-DD' / 'HH:MM'.
-    const changedDate =
-      dto.eventDate !== undefined && dto.eventDate !== toDateString(event.eventDate);
+    // Track meaningful changes for update-notification email.
+    //
+    // The stored value is an instant now, so it is rendered back into the
+    // community's wall-clock before being compared with what the DTO sent --
+    // the admin form still speaks 'YYYY-MM-DD' and 'HH:MM' (v2-98).
+    const before = await this.eventDisplay(event);
+    const changedDate = dto.eventDate !== undefined && dto.eventDate !== before.date;
     const changedTime =
-      dto.eventTime !== undefined && dto.eventTime !== toTimeString(event.eventTime).substring(0, 5);
+      dto.eventTime !== undefined && dto.eventTime !== before.time.substring(0, 5);
     const changedLocation = dto.locationId !== undefined && dto.locationId !== event.locationId;
 
+    const cityBefore = event.cityId;
     if (dto.cityId !== undefined) {
       event.cityId = await this.cities.resolveRequiredCityId(dto.cityId);
     }
+    const changedCity = event.cityId !== cityBefore;
 
     if (dto.locationId && dto.locationId !== event.locationId) {
       const location = await this.prisma.locations.findUnique({
@@ -513,7 +521,10 @@ export class EventsService {
       event.locationAddress = location.address;
       event.locationLat = location.lat;
       event.locationLng = location.lng;
-    } else if (event.locationId && (dto.eventDate ?? toDateString(event.eventDate)) >= easternToday()) {
+    } else if (
+      event.locationId &&
+      (dto.eventDate ?? before.date) >= (await this.communityTime.today({ cityId: event.cityId }))
+    ) {
       // Same location: still re-copy its current name/address, so a location
       // fixed after the event was created is picked up by saving the event.
       // Past events keep the details they had at the time. Not a location
@@ -532,8 +543,17 @@ export class EventsService {
     if ('additionalInfo' in dto) event.additionalInfo = dto.additionalInfo ?? null;
     if ('facebookShareText' in dto) event.facebookShareText = dto.facebookShareText ?? null;
     if (dto.isSecret !== undefined) event.isSecret = dto.isSecret;
-    if (dto.eventDate !== undefined) event.eventDate = toDateColumn(dto.eventDate);
-    if (dto.eventTime !== undefined) event.eventTime = toTimeColumn(dto.eventTime);
+    // Recomputed when the date, the time *or the city* moves. The city matters
+    // because a city may carry its own zone: moving an event to another city
+    // keeps the wall-clock the restaurant expects and therefore changes the
+    // instant. Omitted halves fall back to what the event already said.
+    if (dto.eventDate !== undefined || dto.eventTime !== undefined || changedCity) {
+      event.startsAt = await this.communityTime.toInstant(
+        dto.eventDate ?? before.date,
+        dto.eventTime ?? before.time,
+        { cityId: event.cityId },
+      );
+    }
 
     if (dto.status !== undefined && dto.status !== event.status) {
       if (dto.status === EventStatus.PUBLISHED && !wasPublished) {
@@ -563,8 +583,7 @@ export class EventsService {
         additionalInfo: event.additionalInfo,
         facebookShareText: event.facebookShareText,
         isSecret: event.isSecret,
-        eventDate: event.eventDate,
-        eventTime: event.eventTime,
+        startsAt: event.startsAt,
         status: event.status,
         publishedAt: event.publishedAt,
         cancelledAt: event.cancelledAt,
@@ -595,12 +614,7 @@ export class EventsService {
 
   private async sendCancellationEmails(event: EventWithLocation): Promise<void> {
     const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
-    const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-    const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-    const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-    });
-    const timeDisplay = this.formatEventTimeDisplay(eh, emin);
+    const { dateDisplay, timeDisplay } = await this.eventDisplay(event);
 
     const reasonBlock = event.cancelledReason
       ? `<p style="margin:16px 0 0;padding:12px 16px;background:${colors.surfaceAlt};border-left:3px solid #e65100;border-radius:4px;font-size:0.9rem;color:#444">${event.cancelledReason}</p>`
@@ -739,12 +753,7 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
   private async sendUpdateEmails(event: EventWithLocation): Promise<void> {
     const appUrl = await this.tenantResolution.baseUrlFor();
     const { brandName, tagline, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
-    const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-    const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-    const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-    });
-    const timeDisplay = this.formatEventTimeDisplay(eh, emin);
+    const { dateDisplay, timeDisplay } = await this.eventDisplay(event);
     const eventUrl = `${appUrl}/events/${event.id}`;
 
     const buildHtml = (recipientName: string, showAddress: boolean) => `<!DOCTYPE html>
@@ -954,10 +963,12 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     if (event.status !== EventStatus.PUBLISHED) {
       throw new BadRequestException('Can only add someone to a published event');
     }
-    // Eastern, not UTC (see `easternDateString`). Comparing against the UTC
-    // date meant that from 19:00 Eastern an admin could not add anyone to
-    // tonight's dinner -- the exact thing the RSVP deadline leaves them for.
-    if (toDateString(event.eventDate) < easternDateString()) {
+    // The community's day, not UTC's and not the server's (v2-93, now asked
+    // through the community's own zone). Comparing against the UTC date meant
+    // that from 19:00 Eastern an admin could not add anyone to tonight's
+    // dinner -- the exact thing the RSVP deadline leaves them for.
+    const { date: eventDay } = await this.eventDisplay(event);
+    if (eventDay < (await this.communityTime.today({ cityId: event.cityId }))) {
       throw new BadRequestException('Cannot add someone to a past event');
     }
 
@@ -1028,20 +1039,16 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
       throw new BadRequestException('Can only RSVP to published events');
     }
 
-    // Block RSVPs to events that have already passed
-    const nowParts = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/New_York',
-      year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts(new Date());
-    const getPart = (type: string) => nowParts.find((p) => p.type === type)?.value ?? '0';
-    const todayEastern = `${getPart('year')}-${getPart('month')}-${getPart('day')}`;
-    if (toDateString(event.eventDate) < todayEastern) {
+    // Block RSVPs to events that have already passed, measured in the
+    // community's own day rather than a hardcoded Eastern one (v2-98).
+    const { date: eventDay } = await this.eventDisplay(event);
+    if (eventDay < (await this.communityTime.today({ cityId: event.cityId }))) {
       throw new BadRequestException('Cannot RSVP to a past event');
     }
 
     const existing = await this.prisma.event_rsvps.findFirst({ where: { eventId, userId } });
 
-    const isPastCutoff = isPastRsvpCutoff(toDateString(event.eventDate), toTimeString(event.eventTime));
+    const isPastCutoff = isPastRsvpCutoff(event.startsAt);
     const isPrivileged = isElevatedRole(userRole);
 
     // Past the cutoff an ordinary member may not change their RSVP at all
@@ -1166,12 +1173,7 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     const existingRsvps = await this.prisma.event_rsvps.findMany({ where: { eventId: event.id }, select: { userId: true } });
     const rsvpedIds = new Set(existingRsvps.map((r) => r.userId));
 
-    const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-    const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-    const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric',
-    });
-    const timeDisplay = this.formatEventTimeDisplay(eh, emin);
+    const { dateDisplayNoYear: dateDisplay, timeDisplay } = await this.eventDisplay(event);
     const eventUrl = `${appUrl}/events/${event.id}`;
 
     for (const member of members) {
@@ -1364,12 +1366,7 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
 
     const appUrl = await this.tenantResolution.baseUrlFor();
     const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
-    const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-    const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-    const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric',
-    });
-    const timeDisplay = this.formatEventTimeDisplay(eh, emin);
+    const { dateDisplayNoYear: dateDisplay, timeDisplay } = await this.eventDisplay(event);
     const eventUrl = `${appUrl}/events/${event.id}`;
 
     const html = `<!DOCTYPE html>
@@ -1448,7 +1445,7 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
       if (
         event &&
         !isElevatedRole(userRole) &&
-        isPastRsvpCutoff(toDateString(event.eventDate), toTimeString(event.eventTime))
+        isPastRsvpCutoff(event.startsAt)
       ) {
         throw new ForbiddenException('RSVP is closed — the deadline has passed');
       }
@@ -1481,13 +1478,15 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
       false,
       false,
     );
+    const wallClock = await this.eventDisplay(event);
 
     return {
       eventTitle: event.title,
-      // Kept as the 'YYYY-MM-DD' / 'HH:MM:SS' strings the API has always
-      // returned; the raw Dates would serialise as full ISO timestamps.
-      eventDate: toDateString(event.eventDate),
-      eventTime: toTimeString(event.eventTime),
+      // Still the 'YYYY-MM-DD' / 'HH:MM:SS' strings the API has always
+      // returned -- rendered from the stored instant in the community's zone
+      // now that the two wall-clock columns are gone (v2-98).
+      eventDate: wallClock.date,
+      eventTime: wallClock.time,
       eventStatus: event.status,
       locationName: event.locationName,
       locationAddress: addressVisible ? event.locationAddress : null,
@@ -1577,6 +1576,58 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour >= 12 ? 'PM' : 'AM'}`;
   }
 
+  /**
+   * An event's date and time as a member reads them, in the community's own
+   * zone (v2-98).
+   *
+   * Eleven callers built these two strings by hand from the `event_date` and
+   * `event_time` columns, each re-splitting the wall-clock and each assuming
+   * Eastern. They are built once here now, which is also the only way the
+   * zone stays a single question: a caller that wants to render a time no
+   * longer has to know where the community is.
+   *
+   * `toLocaleDateString` is given the *parts* rather than the instant on
+   * purpose -- constructing `new Date(y, m - 1, d)` makes a local-midnight date
+   * whose weekday and month names are then read without a zone, so the name
+   * cannot drift off by a day the way formatting the raw instant in the
+   * server's zone would.
+   */
+  private async eventDisplay(event: {
+    startsAt: Date;
+    tenantId: number;
+    cityId: number | null;
+  }): Promise<{
+    date: string;
+    time: string;
+    dateDisplay: string;
+    /** Without the year — what the reminder and publish emails use. */
+    dateDisplayNoYear: string;
+    timeDisplay: string;
+    hour: number;
+    minute: number;
+  }> {
+    const zone = await this.communityTime.zoneFor({
+      tenantId: event.tenantId,
+      cityId: event.cityId,
+    });
+    const { date, time } = instantToWallClock(event.startsAt, zone);
+    const [y, m, d] = date.split('-').map(Number);
+    const [hour, minute] = time.split(':').map(Number);
+    return {
+      date,
+      time,
+      dateDisplay: new Date(y, m - 1, d).toLocaleDateString('en-US', {
+        weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+      }),
+      dateDisplayNoYear: new Date(y, m - 1, d).toLocaleDateString('en-US', {
+        weekday: 'long', month: 'long', day: 'numeric',
+      }),
+      timeDisplay: this.formatEventTimeDisplay(hour, minute),
+      hour,
+      minute,
+    };
+  }
+
   // locationAddress override lets callers pass '' when the viewer/recipient
   // hasn't earned visibility into a private location's address — otherwise
   // this "Add to Calendar" link would leak it even when the email body itself
@@ -1589,11 +1640,16 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     appUrl: string,
     locationAddress = event.locationAddress,
   ): string {
-    const [y, m, d] = toDateString(event.eventDate).split('-').map(Number);
-    const [h, min] = toTimeString(event.eventTime).split(':').map(Number);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const start = `${y}${pad(m)}${pad(d)}T${pad(h)}${pad(min)}00`;
-    const end = `${y}${pad(m)}${pad(d)}T${pad(h + 2)}${pad(min)}00`;
+    // UTC with the trailing `Z`, from the stored instant (v2-98).
+    //
+    // This used to emit a *floating* `20260714T183000` with no zone at all,
+    // which Google resolves in whoever is clicking's local time -- so a member
+    // abroad got the dinner at 6:30 PM wherever they were standing. It also
+    // wrote the end hour as `pad(h + 2)`, which renders as "24" or "25" for a
+    // late event rather than rolling into the next day. Both go away by
+    // formatting an instant instead of arithmetic on a wall-clock.
+    const start = toIcsUtcString(event.startsAt);
+    const end = toIcsUtcString(new Date(event.startsAt.getTime() + EVENT_DURATION_MS));
     const details: string[] = [`🍽️ ${event.locationName}`];
     if (event.description) details.push(event.description);
     if (event.additionalInfo) details.push(event.additionalInfo);
@@ -1749,7 +1805,10 @@ ${emailFooterRows({
   ): string {
     const { brandName, eventSingular } = brand;
 
-    const startUtc = eventTimeToUtc(toDateString(event.eventDate), toTimeString(event.eventTime));
+    // No conversion left to get wrong: the column *is* the UTC instant
+    // RFC 5545 wants (v2-98). `eventTimeToUtc` rebuilt it from the Eastern
+    // wall-clock here.
+    const startUtc = event.startsAt;
     const endUtc = new Date(startUtc.getTime() + EVENT_DURATION_MS);
 
     const lastMod = toIcsUtcString(new Date(event.updatedAt));
@@ -1860,9 +1919,12 @@ ${emailFooterRows({
 
     const token = randomBytes(20).toString('hex');
 
-    const [y, m, d] = toDateString(event.eventDate).split('-').map(Number);
-    const [h, min] = toTimeString(event.eventTime).split(':').map(Number);
-    const expiresAt = new Date(y, m - 1, d, h, min);
+    // The link expires when the event starts. This built a Date from the
+    // wall-clock parts with `new Date(y, m - 1, d, h, min)`, which interprets
+    // them in the *server's* zone -- so the expiry was correct only while the
+    // container and the community happened to agree. The stored instant is the
+    // answer directly (v2-98).
+    const expiresAt = event.startsAt;
 
     const linkData: Prisma.event_guest_linksUncheckedCreateInput = ({
       eventId,
@@ -1884,12 +1946,8 @@ ${emailFooterRows({
       const manageUrl = `${appUrl}/rsvp-guest?token=${saved.token}`;
       const icsUrl = `${appUrl}/api/v1/events/guest-ics/${saved.token}`;
 
-      const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-      const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-      const eventDateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-        weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-      });
-      const eventTimeDisplay = this.formatEventTimeDisplay(eh, emin);
+      const { dateDisplay: eventDateDisplay, timeDisplay: eventTimeDisplay } =
+        await this.eventDisplay(event);
       const photoUrl = event.location?.photos?.[0]?.filePath ?? null;
       const inviterName = rsvp.user?.fullName ?? null;
       // The inviting member already has legitimate access (they RSVP'd Going
@@ -1952,9 +2010,11 @@ ${emailFooterRows({
     if (event.status !== EventStatus.PUBLISHED) {
       throw new BadRequestException('RSVPs are not open for this event');
     }
-    const now = new Date();
-    const eventStart = new Date(`${toDateString(event.eventDate)}T${toTimeString(event.eventTime)}`);
-    if (now >= eventStart) throw new BadRequestException('This event has already started');
+    // This parsed `'YYYY-MM-DD' + 'T' + 'HH:MM:SS'` with no zone suffix, which
+    // JavaScript resolves in the *server's* zone rather than the community's.
+    if (new Date() >= event.startsAt) {
+      throw new BadRequestException('This event has already started');
+    }
 
     const existingMember = await this.prisma.users.findFirst({
       where: { email: email.trim().toLowerCase(), status: { not: UserStatus.DELETED } },
@@ -1975,8 +2035,9 @@ ${emailFooterRows({
       recipientName: name.trim(),
       recipientEmail: email.trim().toLowerCase(),
       token,
-      expiresAt: eventStart,
-      usedAt: now,
+      // The link is good until the event starts.
+      expiresAt: event.startsAt,
+      usedAt: new Date(),
       deliveryType: 'email',
     });
     const saved = await this.prisma.event_guest_links.create({ data: linkData });
@@ -1986,12 +2047,8 @@ ${emailFooterRows({
     const manageUrl = `${appUrl}/rsvp-guest?token=${saved.token}`;
     const icsUrl = `${appUrl}/api/v1/events/guest-ics/${saved.token}`;
 
-    const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-    const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-    const eventDateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-    });
-    const eventTimeDisplay = this.formatEventTimeDisplay(eh, emin);
+    const { dateDisplay: eventDateDisplay, timeDisplay: eventTimeDisplay } =
+      await this.eventDisplay(event);
     const photoUrl = event.location?.photos?.[0]?.filePath ?? null;
 
     await this.emailService.queue({
@@ -2179,12 +2236,8 @@ ${emailFooterRows({
     const manageUrl = `${appUrl}/rsvp-guest?token=${link.token}`;
     const icsUrl = `${appUrl}/api/v1/events/guest-ics/${link.token}`;
 
-    const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-    const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-    const eventDateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-    });
-    const eventTimeDisplay = this.formatEventTimeDisplay(eh, emin);
+    const { dateDisplay: eventDateDisplay, timeDisplay: eventTimeDisplay } =
+      await this.eventDisplay(event);
     const photoUrl = event.location?.photos?.[0]?.filePath ?? null;
     const inviterName = link.memberRsvp?.user?.fullName ?? null;
     const addressVisible = this.locationVisibility.canViewAddressSync(
@@ -2268,13 +2321,15 @@ ${emailFooterRows({
       });
       if (invite) inviteToken = invite.token;
     }
+    const wallClock = await this.eventDisplay(event);
     return {
       eventTitle: event.title,
       locationName: event.locationName,
-      // Kept as the 'YYYY-MM-DD' / 'HH:MM:SS' strings the API has always
-      // returned; the raw Dates would serialise as full ISO timestamps.
-      eventDate: toDateString(event.eventDate),
-      eventTime: toTimeString(event.eventTime),
+      // Still the 'YYYY-MM-DD' / 'HH:MM:SS' strings the API has always
+      // returned -- rendered from the stored instant in the community's zone
+      // now that the two wall-clock columns are gone (v2-98).
+      eventDate: wallClock.date,
+      eventTime: wallClock.time,
       ...(inviteToken ? { inviteToken } : {}),
     };
   }
@@ -2446,12 +2501,7 @@ ${emailFooterRows({
   ): Promise<void> {
     const appUrl = await this.tenantResolution.baseUrlFor();
     const { brandName, tagline, eventSingularLower, logoUrl, footerImageUrl, colors } = await this.getEmailBrand();
-    const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-    const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-    const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-    });
-    const timeDisplay = this.formatEventTimeDisplay(eh, emin);
+    const { dateDisplay, timeDisplay } = await this.eventDisplay(event);
 
     const eventUrl = `${appUrl}/events/${event.id}`;
     const ctaUrl = confirmUrl ?? eventUrl;
@@ -2568,13 +2618,15 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
       });
       if (invite) inviteToken = invite.token;
     }
+    const wallClock = await this.eventDisplay(event);
     return {
       eventTitle: event.title,
       locationName: event.locationName,
-      // Kept as the 'YYYY-MM-DD' / 'HH:MM:SS' strings the API has always
-      // returned; the raw Dates would serialise as full ISO timestamps.
-      eventDate: toDateString(event.eventDate),
-      eventTime: toTimeString(event.eventTime),
+      // Still the 'YYYY-MM-DD' / 'HH:MM:SS' strings the API has always
+      // returned -- rendered from the stored instant in the community's zone
+      // now that the two wall-clock columns are gone (v2-98).
+      eventDate: wallClock.date,
+      eventTime: wallClock.time,
       ...(inviteToken ? { inviteToken } : {}),
     };
   }
@@ -2682,12 +2734,7 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     goingCount += publicCount;
     const suggestedCount = goingCount + 3;
 
-    const [ey, em, ed] = toDateString(event.eventDate).split('-').map(Number);
-    const [eh, emin] = toTimeString(event.eventTime).split(':').map(Number);
-    const dateDisplay = new Date(ey, em - 1, ed).toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-    });
-    const timeDisplay = this.formatEventTimeDisplay(eh, emin);
+    const { dateDisplay, timeDisplay } = await this.eventDisplay(event);
     const mapsUrl = (event.locationLat && event.locationLng)
       ? `https://www.google.com/maps?q=${event.locationLat},${event.locationLng}`
       : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.locationAddress)}`;

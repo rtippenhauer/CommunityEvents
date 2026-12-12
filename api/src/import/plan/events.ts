@@ -1,4 +1,4 @@
-import { toDateColumn, toTimeColumn } from '../../common/utils/prisma-date.util';
+import { wallClockToInstant } from '../../common/utils/timezone.util';
 import { copy, custom, fk, type TablePlan } from '../plan-types';
 
 /**
@@ -97,13 +97,14 @@ export const eventsPlan: TablePlan = {
     description: copy('description'),
     additional_info: copy('additionalInfo'),
 
-    // The one pair in this import where Prisma 7's conversion rules bite — see
-    // "Prisma 7 mechanics" in docs/DATABASE_SCHEMA.md. Both are read from the
-    // source as strings (`dateStrings: ['DATE']`, and mysql2 returns TIME as a
-    // string already) and anchored to UTC on the way in by the same two helpers
-    // the rest of the codebase writes these columns with.
-    event_date: custom('DATE: string -> UTC-anchored Date via toDateColumn.'),
-    event_time: custom('TIME: string -> 1970-01-01 Date via toTimeColumn.'),
+    // v1's two wall-clock columns become one `starts_at` instant (v2-98). Both
+    // are read from the source as strings (`dateStrings: ['DATE']`, and mysql2
+    // returns TIME as a string already) and converted together through the
+    // community's own zone, which is the zone v1 was implicitly storing them
+    // in. Keyed by the SOURCE column name, as every entry here is -- the
+    // preflight spec holds this map to v1's schema, not to v2's.
+    event_date: custom('With event_time: wall-clock -> starts_at instant via the community timezone.'),
+    event_time: custom('With event_date: wall-clock -> starts_at instant via the community timezone.'),
 
     status: copy('status'),
     is_secret: copy('isSecret'),
@@ -162,13 +163,15 @@ export const eventsPlan: TablePlan = {
       // falls through to `@default(autoincrement())` when the flag is off.
       ...(ctx.preserveEventIds ? { id: Number(row['id']) } : {}),
 
-      // Anchored to UTC rather than parsed loosely, so they round-trip through
-      // `toDateString`/`toTimeString` unchanged. Parsing '2026-03-14' without
-      // the explicit Z applies the host's offset, which moves the dinner to the
-      // previous day in any negative-offset timezone — the exact bug
-      // `toEventDateStrings` exists to stop on the read side.
-      eventDate: toDateColumn(String(row['event_date'])),
-      eventTime: toTimeColumn(String(row['event_time'])),
+      // v1's wall-clock, read in the zone v1 meant it in. Converting with the
+      // host's offset instead -- which is what parsing '2026-03-14T18:30'
+      // without a suffix does -- would move every dinner by however far the
+      // container happens to be from the community.
+      startsAt: wallClockToInstant(
+        String(row['event_date']),
+        String(row['event_time']),
+        ctx.timeZone,
+      ),
     },
   }),
   note: 'After locations and users; before every RSVP, comment and rating. Keeps v1 event ids.',
