@@ -79,7 +79,8 @@ export class WhatsNewService {
     const latestRelease = await this.prisma.releases.findFirst({
       where: { publishedAt: { not: null } },
       // published_at is DATETIME(0) and the notes importer writes every file
-      // with NOW() in one pass, so a boot importing several notes gives them
+      // with one UTC_TIMESTAMP() in one pass, so a boot importing several
+      // notes gives them
       // all the same second. Without the id tiebreaker "latest" is whatever
       // the engine returns -- v2-31's pagination tie in a new place. The
       // importer inserts in version order, so the highest id is the newest.

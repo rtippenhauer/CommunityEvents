@@ -578,7 +578,7 @@ export class AchievementsService {
     const insertResult = await this.prisma.$executeRawUnsafe(
       `
       INSERT IGNORE INTO member_points (user_id, point_type, reference_id, points, awarded_at, tenant_id)
-      SELECT ma.member_id, 'achievement', ma.achievement_id, a.points, NOW(), ?
+      SELECT ma.member_id, 'achievement', ma.achievement_id, a.points, UTC_TIMESTAMP(), ?
       FROM member_achievements ma
       JOIN achievements a ON a.id = ma.achievement_id
       WHERE a.points > 0
@@ -625,7 +625,7 @@ export class AchievementsService {
     const result = await this.prisma.$executeRawUnsafe(
       `
       INSERT INTO member_achievements (member_id, achievement_id, earned_at, tenant_id)
-      SELECT u.id, a.id, NOW(), ?
+      SELECT u.id, a.id, UTC_TIMESTAMP(), ?
       FROM users u
       JOIN achievements a ON a.\`key\` = 'founding_member' AND a.tenant_id = ?
       WHERE u.status = 'active'
@@ -689,7 +689,7 @@ export class AchievementsService {
     const insertResult = await this.prisma.$executeRawUnsafe(
       `
       INSERT INTO member_points (user_id, point_type, reference_id, points, awarded_at, tenant_id)
-      SELECT invitee.invited_by, 'invite', invitee.id, 1, NOW(), ?
+      SELECT invitee.invited_by, 'invite', invitee.id, 1, UTC_TIMESTAMP(), ?
       FROM users invitee
       WHERE invitee.invited_by IS NOT NULL
         AND invitee.tenant_id = ?

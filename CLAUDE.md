@@ -29,8 +29,9 @@ environments, each with its own database.
 ## Stack
 
 Angular 22 (standalone components, no NgModules; Angular Material MDC; SCSS) ·
-NestJS with **Prisma 7** and Passport, global prefix `/api/v1` · MySQL (stage
-runs 9.7) · JWT + email/password plus per-tenant Google and Facebook OAuth ·
+NestJS with **Prisma 7** and Passport, global prefix `/api/v1` · MySQL (the
+Unraid server behind stage and prod runs 26.10.0; local dev 9.7) · JWT +
+email/password plus per-tenant Google and Facebook OAuth ·
 Brevo email with Resend overflow · Web Push + VAPID · Docker Compose behind
 NGINX Proxy Manager, with no public ports on api or mysql.
 
