@@ -4687,7 +4687,7 @@ item predates the cutover or came out of it.
 
 ### v2-50 — Move and cancel the calendar entry an invite already created
 
-**Status:** Not started
+**Status:** Complete
 **Reported:** from v1 DinnerBears prod, 2026-11-25. Not being fixed in v1.
 
 A published dinner was moved from Tue Dec 1 to Wed Dec 2. The website moved.
@@ -7928,7 +7928,7 @@ never reaches it because the entry is refused above.
 
 ### v2-100 — `updated_at` stopped moving at the cutover
 
-**Status:** In Progress.
+**Status:** Complete.
 **Found:** by Rob, 2026-12-10, pasting production `events` rows while scoping
 the UTC work -- "Updated at is Muse.AI syncing Facebook."
 
@@ -7981,7 +7981,7 @@ change.
 
 ### v2-101 — Half the tables record when a row began, or when it changed, never both
 
-**Status:** In Progress. Built on `v2-100`.
+**Status:** Complete. Built on `v2-100`.
 **Decided:** by Rob, 2026-12-10, after asking whether `audit_log` was the right
 instrument: "anything created or edited by a user should be recorded, anything
 automatically created, we don't need... I think we need to have them on the

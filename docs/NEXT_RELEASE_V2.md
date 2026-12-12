@@ -1310,3 +1310,48 @@ partly used can still be revoked, which stops the remaining uses.
   of the screen.
 - **Email Admin's credential sections** no longer overlap each other, and a
   hint no longer prints on top of the field below it.
+
+## Calendars, cancellations and venue names
+
+### Your calendar keeps up with the event
+
+**Moving an event now moves it in everyone's calendar.** Before, a dinner that
+changed date or time changed on the site only -- the entry already sitting in
+members' calendars stayed where it was, and pressing resync did not help.
+The invitation that created the entry is now updated in place, so the event
+moves where you actually look for it.
+
+**Cancelling an event now withdraws it from members' calendars** instead of
+leaving a dinner on the calendar for a night that is not happening.
+
+### Cancelling asks before it acts
+
+**Cancelling an event now asks you to confirm.** The buttons say "Keep the
+event" and "Cancel the event", so there is no ambiguous "Cancel" to guess at,
+and backing out leaves the event exactly as it was.
+
+Previously the only prompt was for the cancellation reason, and dismissing it
+cancelled the event anyway -- there was no way to change your mind once the
+prompt appeared. The reason is now an optional field in the same box: leave it
+empty and the event is still cancelled, with no reason given.
+
+### Renaming a venue updates the events scheduled there
+
+**When you rename a venue, events already scheduled there follow it.** An
+event titled "Dinner at <old name>" becomes "Dinner at <new name>". This
+matters most for a home first entered under its street address: correcting the
+venue's name now takes the address off the events as well, instead of leaving
+it in the title of every dinner already booked.
+
+Titles written by hand are left as they were, and so are events that have
+already happened -- a past dinner still records where it actually was.
+
+## Records of when things changed
+
+**Every change now records when it happened.** Dates stopped advancing at the
+cutover, so a record edited last week still showed the date it was imported.
+Anything edited now carries the time of the edit.
+
+**Tables that recorded only one half of the story now record both** -- when a
+row was created and when it last changed. Existing rows were filled in from
+whichever date was already known, so nothing shows a blank.
