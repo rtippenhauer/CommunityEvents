@@ -8,7 +8,6 @@ import type { location_ratings as LocationRating, users as User } from '@prisma/
 import { requireTenantId } from '../../common/tenant/tenant-store';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { RsvpStatus, UserRole } from '../../database/enums';
-import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
 import { LocationsService } from './locations.service';
 import { PointsService } from '../community/points.service';
 import { AppConfigService } from '../app-config/app-config.service';
@@ -246,18 +245,11 @@ export class RatingsService {
       throw new ForbiddenException('Ratings are not available for this location');
     }
 
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const nowTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:00`;
-    // event_date/event_time are DATE/TIME columns the entity typed as strings.
-    // Prisma returns Dates, so they are formatted back before comparing --
-    // comparing a Date against a 'YYYY-MM-DD' string would coerce through the
-    // Date's full ISO form and misjudge whether the event has happened, which
-    // decides whether a member is allowed to rate it at all.
-    const eventDateStr = toDateString(event.eventDate);
-    const eventTimeStr = event.eventTime ? toTimeString(event.eventTime) : '23:59:59';
-    const eventIsPast =
-      eventDateStr < todayStr || (eventDateStr === todayStr && eventTimeStr <= nowTimeStr);
+    // One instant against another (v2-98). This was three string comparisons
+    // over DATE and TIME columns, and it read the clock with `getHours()` --
+    // the *server's* local time, which is not necessarily the community's.
+    // Whether a member may rate an event now turns on a single `<=`.
+    const eventIsPast = event.startsAt <= new Date();
     if (!eventIsPast) {
       throw new BadRequestException('Can only rate past events');
     }

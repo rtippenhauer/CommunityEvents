@@ -1,114 +1,119 @@
-import { computeRsvpCutoffAt, isPastRsvpCutoff, easternDateString } from './rsvp-cutoff.util';
+import { describe, expect, it } from 'vitest';
+import {
+  RSVP_CUTOFF_MINUTES_BEFORE,
+  UPCOMING_GRACE_MINUTES_AFTER,
+  computeRsvpCutoffAt,
+  isPastRsvpCutoff,
+  isPastUpcomingWindow,
+  upcomingCutoffInstant,
+  upcomingUntil,
+} from './rsvp-cutoff.util';
 
 /**
- * RSVP closes 150 minutes before the event's Eastern wall-clock start. Until
- * now this was only exercised through HTTP: an off-by-one here surfaced as
- * "the RSVP endpoint returned 400", several layers from the arithmetic that
- * actually got it wrong.
- *
- * Every expectation below is an absolute UTC instant, because that is the only
- * form that is unambiguous — asserting on local strings would make the suite
- * pass or fail depending on the machine's timezone.
+ * These used to be wall-clock tests: a date string, a time string, and a pinned
+ * `Z` value proving the America/New_York conversion was DST-aware. The
+ * conversion moved to `timezone.util.ts` (v2-98) and the event now stores an
+ * instant, so what is left here is arithmetic either side of that instant. The
+ * DST cases did not disappear -- see `timezone.util.spec.ts`, which is where a
+ * wall-clock is interpreted now.
  */
+
+const START = new Date('2026-07-14T22:30:00Z'); // 6:30 PM Eastern
+
+describe('the two boundaries are different boundaries', () => {
+  it('runs 150 minutes backwards and 120 minutes forwards', () => {
+    // Stated as a test because the two are similar magnitudes, which is
+    // exactly how one gets reused for the other.
+    expect(RSVP_CUTOFF_MINUTES_BEFORE).toBe(150);
+    expect(UPCOMING_GRACE_MINUTES_AFTER).toBe(120);
+    expect(computeRsvpCutoffAt(START).getTime()).toBeLessThan(START.getTime());
+    expect(upcomingUntil(START).getTime()).toBeGreaterThan(START.getTime());
+  });
+});
+
 describe('computeRsvpCutoffAt', () => {
-  it('subtracts 150 minutes from an evening event during EDT', () => {
-    // 2026-07-14 18:30 Eastern = 22:30Z (UTC-4). Cutoff 16:00 EDT = 20:00Z.
-    expect(computeRsvpCutoffAt('2026-07-14', '18:30').toISOString()).toBe('2026-07-14T20:00:00.000Z');
+  it('is 2.5 hours before the start', () => {
+    expect(computeRsvpCutoffAt(START).toISOString()).toBe('2026-07-14T20:00:00.000Z');
   });
 
-  it('subtracts 150 minutes from an evening event during EST', () => {
-    // Same wall-clock time in January is UTC-5, so the cutoff is an hour later
-    // in UTC. Hard-coding a single offset would break for half the year.
-    expect(computeRsvpCutoffAt('2027-01-05', '18:30').toISOString()).toBe('2027-01-05T21:00:00.000Z');
-  });
-
-  it('accepts an HH:MM:SS time as well as HH:MM', () => {
-    // The DB column is TIME and reads back as '18:30:00'; the event form sends
-    // '18:30'. Both reach this function.
-    expect(computeRsvpCutoffAt('2026-07-14', '18:30:00').toISOString()).toBe(
-      computeRsvpCutoffAt('2026-07-14', '18:30').toISOString(),
+  it('crosses midnight without calendar arithmetic', () => {
+    // The old implementation rolled the date back by hand when the cutoff
+    // landed on the previous day. Subtracting from an instant cannot get this
+    // wrong.
+    expect(computeRsvpCutoffAt(new Date('2026-07-14T01:00:00Z')).toISOString()).toBe(
+      '2026-07-13T22:30:00.000Z',
     );
-  });
-
-  describe('events early enough that the cutoff lands on the previous Eastern day', () => {
-    // Note the asymmetry these pin down: the cutoff rolls back to the previous
-    // *Eastern* calendar day, but because Eastern is behind UTC, the resulting
-    // UTC instant often still falls on the original date. 22:30 Eastern on the
-    // 13th is 02:30Z on the 14th. Reading the rollback as a UTC-date rollback
-    // is the easy mistake here, and it is the one these catch.
-    it('rolls back the Eastern date for a 01:00 event', () => {
-      // 01:00 minus 150 minutes is 22:30 the previous evening, not a negative
-      // time on the same day.
-      expect(computeRsvpCutoffAt('2026-07-14', '01:00').toISOString()).toBe('2026-07-14T02:30:00.000Z');
-    });
-
-    it('rolls back across a month boundary', () => {
-      // 22:00 Eastern on Jul 31 -> 02:00Z on Aug 1.
-      expect(computeRsvpCutoffAt('2026-08-01', '00:30').toISOString()).toBe('2026-08-01T02:00:00.000Z');
-    });
-
-    it('rolls back across a year boundary', () => {
-      // 23:30 Eastern on Dec 31 -> 04:30Z on Jan 1.
-      expect(computeRsvpCutoffAt('2027-01-01', '02:00').toISOString()).toBe('2027-01-01T04:30:00.000Z');
-    });
-  });
-
-  describe('daylight-saving transitions', () => {
-    // Spring forward 2026-03-08, fall back 2026-11-01. An event just after a
-    // transition has its cutoff just before it, so the two are on different
-    // UTC offsets — the case a fixed-offset implementation gets wrong.
-    it('handles an event the morning the clocks spring forward', () => {
-      expect(computeRsvpCutoffAt('2026-03-08', '05:00').toISOString()).toBe('2026-03-08T07:30:00.000Z');
-    });
-
-    it('handles an event the morning the clocks fall back', () => {
-      expect(computeRsvpCutoffAt('2026-11-01', '05:00').toISOString()).toBe('2026-11-01T06:30:00.000Z');
-    });
   });
 });
 
 describe('isPastRsvpCutoff', () => {
-  const eventDate = '2026-07-14';
-  const eventTime = '18:30';
-  // Cutoff is 2026-07-14T20:00:00Z.
-
-  it('is false a minute before the cutoff', () => {
-    expect(isPastRsvpCutoff(eventDate, eventTime, new Date('2026-07-14T19:59:00Z'))).toBe(false);
+  it('is open one minute before the cutoff', () => {
+    expect(isPastRsvpCutoff(START, new Date('2026-07-14T19:59:00Z'))).toBe(false);
   });
 
-  it('is true exactly at the cutoff', () => {
-    // The boundary is inclusive (>=) — at the cutoff instant RSVP is closed.
-    expect(isPastRsvpCutoff(eventDate, eventTime, new Date('2026-07-14T20:00:00Z'))).toBe(true);
+  it('is closed exactly at the cutoff', () => {
+    expect(isPastRsvpCutoff(START, new Date('2026-07-14T20:00:00Z'))).toBe(true);
   });
 
-  it('is true a minute after the cutoff', () => {
-    expect(isPastRsvpCutoff(eventDate, eventTime, new Date('2026-07-14T20:01:00Z'))).toBe(true);
+  it('is closed after the cutoff', () => {
+    expect(isPastRsvpCutoff(START, new Date('2026-07-14T20:01:00Z'))).toBe(true);
   });
 
-  it('is false well in advance of the event', () => {
-    expect(isPastRsvpCutoff(eventDate, eventTime, new Date('2026-07-01T12:00:00Z'))).toBe(false);
+  it('is open well before the event', () => {
+    expect(isPastRsvpCutoff(START, new Date('2026-07-01T12:00:00Z'))).toBe(false);
   });
 });
 
 /**
- * `easternDateString` exists because three callers used `toDateString(new
- * Date())`, which reads UTC parts. Dinners are an evening activity, so the
- * bug was invisible all day and certain every night.
+ * v2-99's definition of done asks for a test at 1h59m and 2h01m past the start,
+ * and says to move the event rather than the clock (Rob, 2026-12-07) -- so
+ * these build the start relative to a fixed `now` instead of faking a clock.
  */
-describe('easternDateString', () => {
-  it('still reads as today at 19:10 Eastern, when the UTC date has rolled over', () => {
-    // 2026-12-07T00:10:00Z is 2026-12-06 19:10 EST. The UTC date is already
-    // the 7th; the Eastern date is the 6th, and the dinner is the 6th.
-    expect(easternDateString(new Date('2026-12-07T00:10:00Z'))).toBe('2026-12-06');
+describe('isPastUpcomingWindow', () => {
+  const now = new Date('2026-07-14T22:30:00Z');
+  const minutesBefore = (m: number): Date => new Date(now.getTime() - m * 60_000);
+
+  it('an event that started 119 minutes ago is still Upcoming', () => {
+    expect(isPastUpcomingWindow(minutesBefore(119), now)).toBe(false);
   });
 
-  it('still reads as today at 21:03 Eastern in summer, one hour further out', () => {
-    // EDT is UTC-4, so the rollover is an hour later in wall-clock terms.
-    expect(easternDateString(new Date('2026-07-15T01:03:00Z'))).toBe('2026-07-14');
+  it('an event that started 121 minutes ago is Past', () => {
+    expect(isPastUpcomingWindow(minutesBefore(121), now)).toBe(true);
   });
 
-  it('rolls over at Eastern midnight, not UTC midnight', () => {
-    expect(easternDateString(new Date('2026-12-07T04:59:00Z'))).toBe('2026-12-06');
-    expect(easternDateString(new Date('2026-12-07T05:01:00Z'))).toBe('2026-12-07');
+  it('flips exactly at two hours', () => {
+    expect(isPastUpcomingWindow(minutesBefore(120), now)).toBe(true);
+  });
+
+  it('an event in progress is Upcoming, not Past', () => {
+    // The grace window exists for this: "someone running late might want to
+    // see it" (Rob, 2026-12-07).
+    expect(isPastUpcomingWindow(minutesBefore(30), now)).toBe(false);
+  });
+
+  it('an event that has not started is Upcoming', () => {
+    expect(isPastUpcomingWindow(new Date(now.getTime() + 3_600_000), now)).toBe(false);
+  });
+});
+
+describe('upcomingCutoffInstant', () => {
+  it('is the lower bound a Prisma where clause compares startsAt against', () => {
+    const now = new Date('2026-07-14T22:30:00Z');
+    expect(upcomingCutoffInstant(now).toISOString()).toBe('2026-07-14T20:30:00.000Z');
+  });
+
+  it('agrees with isPastUpcomingWindow, so one list cannot contradict the other', () => {
+    // An event belongs to exactly one of Upcoming and Past. If the bound used
+    // by the query and the predicate used elsewhere ever disagreed, an event
+    // would vanish from both -- which is the second clause of v2-99's
+    // definition of done.
+    const now = new Date('2026-07-14T22:30:00Z');
+    const bound = upcomingCutoffInstant(now);
+    for (const offset of [-121, -120, -119, 0, 60]) {
+      const startsAt = new Date(now.getTime() + offset * 60_000);
+      // `gt`, matching the where clause the bound is written for.
+      const inUpcomingQuery = startsAt > bound;
+      expect(inUpcomingQuery).toBe(!isPastUpcomingWindow(startsAt, now));
+    }
   });
 });

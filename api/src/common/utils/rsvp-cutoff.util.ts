@@ -1,71 +1,90 @@
 /**
- * RSVP for an event closes 150 minutes (2.5 hours) before its start time,
- * Eastern time — the point at which the reservation coordinator finalizes
- * the headcount with the location. Shared by RSVP enforcement and event
- * invite-link expiration so both agree on the exact same cutoff instant.
+ * The two boundaries either side of an event's start.
+ *
+ * **They are different boundaries on purpose**, and they are stated together
+ * here so a reader sees that rather than discovering it. One runs backwards
+ * from the start and closes RSVPs; the other runs forwards and moves the event
+ * out of Upcoming. They happen to be similar magnitudes, which is exactly how
+ * one gets reused for the other.
  */
-const RSVP_CUTOFF_MINUTES_BEFORE = 150;
 
-function easternWallClockToUtc(dateStr: string, hour: number, minute: number): Date {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  // Treat the wall-clock time as if it were UTC, then measure how far off that
-  // guess is once viewed through the America/New_York timezone (which varies
-  // with DST), and shift by that offset to land on the real UTC instant.
-  const naiveUtc = new Date(`${dateStr}T${pad(hour)}:${pad(minute)}:00Z`);
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  });
-  const parts = fmt.formatToParts(naiveUtc);
-  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '0';
-  const asIfUtc = new Date(`${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:00Z`);
-  const offsetMs = naiveUtc.getTime() - asIfUtc.getTime();
-  return new Date(naiveUtc.getTime() + offsetMs);
+/**
+ * RSVP closes 150 minutes (2.5 hours) **before** the start — the point at which
+ * the reservation coordinator finalizes the headcount with the location. Shared
+ * by RSVP enforcement and event invite-link expiration so both agree on the
+ * same instant.
+ */
+export const RSVP_CUTOFF_MINUTES_BEFORE = 150;
+
+/**
+ * An event stays in Upcoming until 120 minutes (2 hours) **after** the start,
+ * and is Past from then on (v2-99).
+ *
+ * Rob settled on two hours after first saying one (2026-12-07): "it only stays
+ * upcoming for an 2 hours past the start time. At that point it should be
+ * past." The reason for a grace window at all is his too: "I don't think we
+ * want to do it right at the event time because someone running late might
+ * want to see it." Two hours is the window a dinner actually occupies —
+ * somebody arriving at 7:15, or still at the table at 8, is looking at a live
+ * event rather than a historical one.
+ */
+export const UPCOMING_GRACE_MINUTES_AFTER = 120;
+
+/**
+ * The instant RSVP closes for an event starting at `startsAt`.
+ *
+ * **This used to need a timezone and no longer does.** It took a wall-clock
+ * date and time, rebuilt the real instant by measuring the America/New_York
+ * offset, and did calendar arithmetic to roll the date back when the cutoff
+ * crossed midnight. All of that was correct and all of it is gone: `v2-98`
+ * stores the start as an instant, so the cutoff is a subtraction. DST cannot
+ * enter into it, because there are no wall-clocks left to interpret.
+ */
+export function computeRsvpCutoffAt(startsAt: Date): Date {
+  return new Date(startsAt.getTime() - RSVP_CUTOFF_MINUTES_BEFORE * 60_000);
 }
 
-export function computeRsvpCutoffAt(eventDate: string, eventTime: string): Date {
-  const [h, min] = eventTime.split(':').map(Number);
-  let cutoffMinutes = h * 60 + min - RSVP_CUTOFF_MINUTES_BEFORE;
-  let cutoffDate = eventDate;
-
-  if (cutoffMinutes < 0) {
-    cutoffMinutes += 24 * 60;
-    const d = new Date(`${eventDate}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - 1);
-    cutoffDate = d.toISOString().slice(0, 10);
-  }
-
-  const cutoffHour = Math.floor(cutoffMinutes / 60);
-  const cutoffMin = cutoffMinutes % 60;
-  return easternWallClockToUtc(cutoffDate, cutoffHour, cutoffMin);
-}
-
-export function isPastRsvpCutoff(eventDate: string, eventTime: string, now: Date = new Date()): boolean {
-  return now >= computeRsvpCutoffAt(eventDate, eventTime);
+/** Whether RSVP has closed for an event starting at `startsAt`. */
+export function isPastRsvpCutoff(startsAt: Date, now: Date = new Date()): boolean {
+  return now >= computeRsvpCutoffAt(startsAt);
 }
 
 /**
- * Today's date in Eastern time, as `YYYY-MM-DD`.
+ * The instant an event starting at `startsAt` stops being Upcoming.
  *
- * **Not `toDateString(new Date())`.** That reads UTC components, which is
- * correct for a Prisma DATE column -- those come back as midnight UTC and the
- * UTC parts *are* the stored date -- and wrong for an instant, which is what
- * `new Date()` is. From 19:00 Eastern (20:00 in summer) the UTC date has
- * already rolled over, so every event happening that evening compared as
- * yesterday's.
- *
- * Three callers had it, and dinners are an evening activity, so all three
- * failed only in the window they were needed (Glitch, through Muse,
- * 2026-12-06: "it looks like the server is comparing the time in UTC, where
- * 9:03 PM tonight already passed" -- right about the cause, and it was not
- * only the sync).
+ * Past from this moment, so an event belongs to exactly one of the two lists
+ * and never falls out of both.
  */
-export function easternDateString(instant: Date = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(instant);
-  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '00';
-  return `${get('year')}-${get('month')}-${get('day')}`;
+export function upcomingUntil(startsAt: Date): Date {
+  return new Date(startsAt.getTime() + UPCOMING_GRACE_MINUTES_AFTER * 60_000);
+}
+
+/**
+ * Whether an event has dropped out of Upcoming.
+ *
+ * **Not "has it started".** An event in progress is still Upcoming for two
+ * hours; see `UPCOMING_GRACE_MINUTES_AFTER`.
+ */
+export function isPastUpcomingWindow(startsAt: Date, now: Date = new Date()): boolean {
+  return now >= upcomingUntil(startsAt);
+}
+
+/**
+ * The **exclusive** lower bound on `startsAt` for Upcoming at `now`.
+ *
+ * Put it in a Prisma `where` as `{ startsAt: { gt: upcomingCutoffInstant() } }`
+ * — indexable against `idx_city_starts_at`. The same question asked of the two
+ * old wall-clock columns needed raw SQL over a computed expression and could
+ * not use the index at all.
+ *
+ * **`gt`, not `gte`.** An event exactly 120 minutes past its start is Past —
+ * "it only stays upcoming for an 2 hours past the start time. At that point it
+ * should be past" (Rob, 2026-12-07) — so `isPastUpcomingWindow` returns true at
+ * the boundary and an inclusive bound would have put that one event in both
+ * lists. Caught by the spec that asserts the query bound and the predicate
+ * cannot disagree, which is the clause of v2-99's definition of done requiring
+ * an event to belong to exactly one list.
+ */
+export function upcomingCutoffInstant(now: Date = new Date()): Date {
+  return new Date(now.getTime() - UPCOMING_GRACE_MINUTES_AFTER * 60_000);
 }

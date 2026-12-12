@@ -383,9 +383,7 @@ export class InvitesService {
     // clicks it, and the failure surfaces to the one person who cannot act
     // on it. The useful end state was always "nobody joins past the cutoff";
     // the only thing wrong was saying success for work that produced nothing.
-    const eventDate = toDateString(event.eventDate);
-    const eventTime = toTimeString(event.eventTime);
-    if (isPastRsvpCutoff(eventDate, eventTime)) {
+    if (isPastRsvpCutoff(event.startsAt)) {
       throw new BadRequestException(
         'RSVPs for this event have closed, so an invitation to it would already be expired.',
       );
@@ -398,10 +396,9 @@ export class InvitesService {
         createdBy: creator.id,
         eventId,
         inviteFlavor: flavor,
-        // event_date/event_time are DATE/TIME columns the entity typed as
-        // strings; Prisma returns Dates, so they are formatted back before
-        // reaching the cutoff helper, which parses them as wall-clock strings.
-        expiresAt: computeRsvpCutoffAt(eventDate, eventTime),
+        // The cutoff is now a subtraction from a stored instant (v2-98), so
+        // there is no wall-clock to reformat and no zone to interpret.
+        expiresAt: computeRsvpCutoffAt(event.startsAt),
         maxUses: EVENT_INVITE_MAX_USES,
       },
     });
