@@ -5593,6 +5593,34 @@ of whether to sweep them to a sibling of `uploads/`, as the 2026-12-05
 production sweep did with 57, is Rob's and unanswered. Production has not been
 migrated.
 
+#### Regression found by Rob's testing, fixed 2026-12-13
+
+**A screenshot could be uploaded but the ticket could not be submitted** --
+*"images must be uploaded here first"*, on both the feedback board and the
+reports board. `CreateFeedbackDto.ATTACHMENT_PATH` and
+`CreateSystemBugDto.SCREENSHOT_PATH` matched only `/api/uploads/<dir>/`, the
+pre-item prefix, while the upload route now answered `/api/v1/uploads/<dir>/`.
+The upload succeeded and the URL came back correct, so nothing failed until
+`@Matches` rejected the value the app itself had just produced.
+
+**Why the sweep missed it, and the lesson worth keeping.** This item removed
+hand-written prefixes from `SetAvatarDto` and `toAnonSafeUser` after grepping
+for `/api/uploads`. That grep cannot match `\/api\/uploads\/`: **a regex
+literal hides from a search for the thing it contains.** The rule this item
+wrote -- never write an upload prefix as a literal -- was checked with a
+method structurally unable to see two of its violations. Search for the
+escaped form too, or better, give the shape one owner.
+
+`attachmentPathPattern(category)` in `upload-paths.ts` is now that owner, and
+accepts **both** prefixes: a ticket may cite an older screenshot, so rejecting
+the legacy shape rejects the history. The spec that fails next time asserts the
+validator against what `storedUrlFor` actually returns, for every category --
+a check a hand-written copy of either side cannot make.
+
+**The e2e suite passed with the bug present.** It exercises the upload route
+and the create route separately and never the handoff between them, which is
+the gap that let this reach stage. Not closed by the fix.
+
 ---
 
 ### v2-62 — Calendar entries are stamped five hours early
