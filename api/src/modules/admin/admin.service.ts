@@ -1,4 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { todayInZone, wallClockToInstant } from '../../common/utils/timezone.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import {
@@ -62,6 +64,7 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly emailService: EmailService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   async getUsers(): Promise<AdminUserRow[]> {
@@ -455,6 +458,23 @@ export class AdminService {
   // year, computed in Eastern time so a payment recorded late on Dec 31
   // doesn't roll two Januaries out). Turning membership off clears the
   // expiration too, rather than leaving a stale date around.
+  /**
+   * Midnight on next January 1st, where the community is (v2-98).
+   *
+   * **Two zone bugs in four lines before this.** The year was read in a
+   * hardcoded America/New_York, so a community elsewhere could roll two
+   * Januaries out for a payment recorded late on Dec 31 -- the exact failure
+   * the Eastern reading was added to prevent, just moved. And the result was
+   * built with `new Date('2027-01-01T00:00:00')`, no zone suffix, which
+   * JavaScript resolves in the *server's* zone: the stored instant was midnight
+   * wherever the container happened to be.
+   */
+  private async nextJanuaryFirstInCommunityZone(): Promise<Date> {
+    const zone = await this.communityTime.zoneFor();
+    const year = Number(todayInZone(zone).slice(0, 4));
+    return wallClockToInstant(`${year + 1}-01-01`, '00:00:00', zone);
+  }
+
   async setMembership(
     targetId: number,
     actorId: number,
@@ -465,7 +485,7 @@ export class AdminService {
     if (!target) throw new NotFoundException('User not found');
 
     const membershipExpiresAt = hasMembership
-      ? (expiresAt ? new Date(expiresAt) : nextJanuaryFirstEastern())
+      ? (expiresAt ? new Date(expiresAt) : await this.nextJanuaryFirstInCommunityZone())
       : null;
     await this.prisma.users.update({ where: { id: targetId }, data: { hasMembership, membershipExpiresAt } });
     await this.auditService.log({
@@ -479,11 +499,4 @@ export class AdminService {
   }
 }
 
-function nextJanuaryFirstEastern(): Date {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    year: 'numeric',
-  }).formatToParts(new Date());
-  const currentYear = Number(parts.find((p) => p.type === 'year')!.value);
-  return new Date(`${currentYear + 1}-01-01T00:00:00`);
-}
+

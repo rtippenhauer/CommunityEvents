@@ -9,12 +9,14 @@ import { LocationVisibilityService } from '../../common/services/location-visibi
 import { InviteType, UserRole } from '../../database/enums';
 import type { users as User } from '@prisma/client';
 import { isElevatedRole } from '../../common/utils/roles.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 
 @Controller('invites')
 export class InvitesController {
   constructor(
     private readonly invitesService: InvitesService,
     private readonly locationVisibility: LocationVisibilityService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   @Post()
@@ -83,6 +85,18 @@ export class InvitesController {
     const addressVisible = event
       ? this.locationVisibility.canViewAddressSync(event.location ?? { id: -1, isPrivate: false }, false, false)
       : true;
+    // `eventDate` and `eventTime` are still the keys the join page reads, but
+    // the columns behind them are gone (v2-98): they are rendered from the
+    // stored instant in the community's own zone, so a recipient opening the
+    // invite from another country still sees the time the restaurant expects
+    // them.
+    const wallClock = event
+      ? await this.communityTime.toWallClock(event.startsAt, {
+          tenantId: event.tenantId,
+          cityId: event.cityId,
+        })
+      : null;
+
     return {
       token: invite.token,
       flavor: invite.inviteFlavor,
@@ -94,8 +108,8 @@ export class InvitesController {
         ? {
             id: event.id,
             title: event.title,
-            eventDate: event.eventDate,
-            eventTime: event.eventTime,
+            eventDate: wallClock!.date,
+            eventTime: wallClock!.time,
             status: event.status,
             locationName: event.locationName,
             locationAddress: addressVisible ? event.locationAddress : null,

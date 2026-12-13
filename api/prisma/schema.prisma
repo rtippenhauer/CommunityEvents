@@ -434,6 +434,13 @@ model cities {
   /// lowest id and a new member took the lowest *name* -- and neither was a
   /// choice anybody made.
   isDefault           Boolean?                @map("is_default")
+  /// Overrides the community's zone for events in this city (v2-98).
+  ///
+  /// NULL means "use the community's", which is every row today -- the column
+  /// exists from the start so that a community spanning two states is a data
+  /// change rather than a second pass over every caller. Read it through
+  /// `resolveTimeZone`, never directly.
+  timezone            String?                 @db.VarChar(64)
   createdAt           DateTime                @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt           DateTime                @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   announcements       announcements[]
@@ -1104,8 +1111,19 @@ model events {
   title                     String                     @db.VarChar(255)
   description               String?                    @db.Text
   additionalInfo            String?                    @map("additional_info") @db.Text
-  eventDate                 DateTime                   @map("event_date") @db.Date
-  eventTime                 DateTime                   @map("event_time") @db.Time(0)
+  /// When the event starts, as a real UTC instant (v2-98).
+  ///
+  /// **Replaced `event_date` DATE + `event_time` TIME**, which held a
+  /// wall-clock with no timezone stored anywhere -- so a community in Denver
+  /// got Eastern cutoffs, Eastern calendar files and an Eastern "today". The
+  /// zone now lives on the community (`tenants.timezone`, overridable per
+  /// city) and this column holds the instant that wall-clock names.
+  ///
+  /// **`eventDate` and `eventTime` are still the JSON keys the frontend
+  /// consumes** -- they are derived from this column through the community's
+  /// zone on the way out, so the HTTP contract and the form are unchanged.
+  /// Nothing reads a wall-clock out of the database any more.
+  startsAt                  DateTime                   @map("starts_at") @db.DateTime(0)
   status                    events_status              @default(draft)
   publishedAt               DateTime?                  @map("published_at") @db.DateTime(0)
   cancelledAt               DateTime?                  @map("cancelled_at") @db.DateTime(0)
@@ -1142,7 +1160,11 @@ model events {
   @@index([createdById], map: "fk_event_created_by")
   @@index([locationId], map: "fk_event_location")
   @@index([reservationAssigneeId], map: "fk_events_reservation_assignee")
-  @@index([cityId, eventDate], map: "idx_city_date")
+  /// Was `(city_id, event_date)`. `v2-99` filters Upcoming as "starts after
+  /// now minus two hours", which is one indexable comparison against an
+  /// instant and was raw SQL over a computed expression across the two old
+  /// columns.
+  @@index([cityId, startsAt], map: "idx_city_starts_at")
   @@index([status], map: "idx_status")
   @@index([tenantId], map: "idx_events_tenant")
 }
@@ -1753,6 +1775,18 @@ model tenants {
   /// convention.
   rootMarker               Boolean?                   @unique(map: "uq_tenant_single_root") @map("root_marker")
   status                   tenants_status             @default(active)
+  /// The IANA zone this community's events happen in (v2-98).
+  ///
+  /// **Never read at a call site** -- go through `resolveTimeZone`, which
+  /// prefers a city's override. A per-city zone is expected rather than
+  /// hypothetical (Rob, 2026-12-10: "I could see a community spanning multiple
+  /// states"), and a caller that reads this column directly is the thing that
+  /// has to be found again when that lands.
+  ///
+  /// Defaulted to `America/New_York` rather than UTC because that is where
+  /// every community on the deployment was when the column was added, and a
+  /// default of UTC would move every existing dinner five hours.
+  timezone                 String                     @default("America/New_York") @db.VarChar(64)
   /// An ephemeral demo community (v2-14).
   ///
   /// One is provisioned per visitor who asks for a demo and confirms their

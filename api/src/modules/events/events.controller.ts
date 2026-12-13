@@ -38,6 +38,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { EventStatus, UserRole } from '../../database/enums';
 import type { users as User } from '@prisma/client';
 import { toEventDateStrings } from '../../common/utils/prisma-date.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import { isElevatedRole } from '../../common/utils/roles.util';
 
 @Controller('events')
@@ -46,7 +47,22 @@ export class EventsController {
     private readonly eventsService: EventsService,
     private readonly invitesService: InvitesService,
     private readonly cityPreferences: CityPreferencesService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
+
+  /**
+   * An event on the wire, rendered in **its own city's** zone.
+   *
+   * Every endpoint that returns an event goes through here rather than
+   * calling `zoneFor()` bare, because a bare call answers "the community's
+   * zone" and that is the wrong question for a community spanning two of
+   * them. The city's override wins where it has one; otherwise this is
+   * exactly the community's zone, so nothing changes for the single-zone
+   * case.
+   */
+  private async withDates<T extends { startsAt: Date; cityId: number | null }>(event: T) {
+    return toEventDateStrings(event, await this.communityTime.zoneFor({ cityId: event.cityId }));
+  }
 
   @Get()
   @UseGuards(OptionalJwtAuthGuard)
@@ -92,7 +108,16 @@ export class EventsController {
     // parses. Prisma hands them back as Date objects; returning those raw
     // serialises full ISO timestamps and shifts every event to the previous
     // day in any negative-offset timezone. See toEventDateStrings.
-    return events.map(toEventDateStrings);
+    // Per EVENT, not per list. A community may span zones -- a Cincinnati
+    // dinner and a Kansas one in the same community are Eastern and Central --
+    // so one zone for the page would have listed every Central event in
+    // Eastern (Rob, 2026-12-13). The earlier comment here reasoned that one
+    // lookup was enough "because every event belongs to this community",
+    // which stopped being true the moment a city could carry its own zone.
+    //
+    // Not two queries an event: `CommunityTimeService` caches by
+    // `tenantId:cityId`, so a list costs one lookup per DISTINCT city.
+    return Promise.all(events.map((e) => this.withDates(e)));
   }
 
   @Get(':id/ics')
@@ -148,7 +173,7 @@ export class EventsController {
   @UseGuards(OptionalJwtAuthGuard)
   @Header('Cache-Control', 'no-store')
   async findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user?: User) {
-    return toEventDateStrings(await this.eventsService.findOne(id, user?.role, user?.id));
+    return this.withDates(await this.eventsService.findOne(id, user?.role, user?.id));
   }
 
   @Post()
@@ -158,7 +183,7 @@ export class EventsController {
     // Same conversion the GETs apply. Without it this ships event_date and
     // event_time as full ISO timestamps -- "1970-01-01T18:30:00.000Z" for a
     // 6:30pm event -- and the client stores whatever it is handed.
-    return toEventDateStrings(await this.eventsService.create(dto, user.id));
+    return this.withDates(await this.eventsService.create(dto, user.id));
   }
 
   @Patch(':id')
@@ -175,7 +200,10 @@ export class EventsController {
     // 12:30. `secretDinnerResync` is not part of the row, so it is spread back
     // on after the conversion rather than being dropped.
     const { secretDinnerResync, ...event } = await this.eventsService.update(id, dto, user.role);
-    return { ...toEventDateStrings(event), secretDinnerResync };
+    return {
+      ...(await this.withDates(event)),
+      secretDinnerResync,
+    };
   }
 
   @Delete(':id')
@@ -332,7 +360,7 @@ export class EventsController {
   ) {
     // Converted like create/update: the event page sets this response into its
     // signal, and an ISO eventTime redraws a 6:30pm dinner as 12:30 (v2-11).
-    return toEventDateStrings(await this.eventsService.setReservation(id, dto, user));
+    return this.withDates(await this.eventsService.setReservation(id, dto, user));
   }
 
   // The member assigned to make the reservation marks it made (v1 PR #47). Any
@@ -342,7 +370,7 @@ export class EventsController {
   @Post(':id/reservation/confirm')
   @UseGuards(JwtAuthGuard)
   async confirmOwnReservation(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: User) {
-    return toEventDateStrings(await this.eventsService.confirmOwnReservation(id, user));
+    return this.withDates(await this.eventsService.confirmOwnReservation(id, user));
   }
 
   @Post('reservation-confirm/:token')

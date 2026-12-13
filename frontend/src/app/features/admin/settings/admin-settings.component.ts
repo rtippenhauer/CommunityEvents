@@ -11,11 +11,18 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatDialogModule } from '@angular/material/dialog';
+import { TimeZoneSelectComponent } from '../shared/timezone-select.component';
+import { CommunityTimeZoneEditor } from '../shared/community-timezone-editor.service';
 import { AppConfigService, BrandImageSlot } from '../../../core/services/app-config.service';
 import { BrandConfigService } from '../../../core/services/brand-config.service';
 import { AvatarsService, Avatar } from '../../../core/services/avatars.service';
 import { stripLogoBackground } from '../../../shared/utils/strip-logo-background';
 import { buildImagePrompt } from './image-prompt';
+import {
+  CommunityTimeService,
+  CommunityTimeZone,
+} from '../../../core/services/community-time.service';
 
 const WEEKDAYS = [
   { value: '0', label: 'Sunday' },
@@ -42,6 +49,8 @@ const WEEKDAYS = [
     MatSelectModule,
     MatSlideToggleModule,
     MatSnackBarModule,
+    MatDialogModule,
+    TimeZoneSelectComponent,
   ],
   template: `
     <div class="settings-admin-container">
@@ -543,6 +552,40 @@ const WEEKDAYS = [
 
         <mat-card>
           <mat-card-header>
+            <mat-card-title>Time Zone</mat-card-title>
+          </mat-card-header>
+          <mat-card-content>
+            <app-timezone-select
+              label="Community time zone"
+              [value]="communityZone()?.timezone ?? null"
+              [disabled]="savingZone()"
+              (changed)="saveTimeZone($event)"
+            />
+            <p class="cadence-hint">
+              @if (communityZone(); as z) {
+                Event times are entered and shown in this zone
+                @if (z.label) {
+                  (currently <strong>{{ z.label }}</strong>)
+                }
+                — not in each member's own, so a member travelling still sees the
+                {{ brandConfigService.dinnerSingular().toLowerCase() }}'s local time.
+              }
+            </p>
+            <p class="cadence-hint">
+              If any {{ brandConfigService.dinnerPlural().toLowerCase() }} are already scheduled,
+              changing this asks what should happen to them: keep the times as typed, or keep the
+              exact moments and let the shown times change. Events that have already started are
+              never touched.
+            </p>
+            <p class="cadence-hint">
+              A city can override this under <strong>Admin → Cities</strong>, for a community
+              spanning more than one zone.
+            </p>
+          </mat-card-content>
+        </mat-card>
+
+        <mat-card>
+          <mat-card-header>
             <mat-card-title>Home Page</mat-card-title>
           </mat-card-header>
           <mat-card-content>
@@ -948,6 +991,8 @@ export class AdminSettingsComponent implements OnInit {
   private readonly snackBar = inject(MatSnackBar);
   private readonly fb = inject(NonNullableFormBuilder);
   private readonly demoService = inject(DemoService);
+  private readonly communityTimeService = inject(CommunityTimeService);
+  private readonly zoneEditor = inject(CommunityTimeZoneEditor);
 
   readonly loading = signal(true);
   readonly saving = signal(false);
@@ -1035,6 +1080,11 @@ export class AdminSettingsComponent implements OnInit {
     });
   }
 
+  /** The community's stored zone, or null until the first load returns. */
+  readonly communityZone = signal<CommunityTimeZone | null>(null);
+  readonly savingZone = signal(false);
+  /** Read once: the browser's zone table does not change while the page is open. */
+
   readonly form = this.fb.group({
     // Must match SITE_SETTING_DEFAULTS.brand_name on the API. When these
     // disagree, the form shows one name while the app uses another -- and
@@ -1066,6 +1116,13 @@ export class AdminSettingsComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    // Its own request: the zone is a `tenants` column, not an `app_config`
+    // row, so it does not arrive with the site settings.
+    this.communityTimeService.get().subscribe({
+      next: (zone) => this.communityZone.set(zone),
+      error: () => this.snackBar.open('Could not load the time zone', 'Dismiss', { duration: 4000 }),
+    });
+
     this.appConfigService.getSiteSettings().subscribe({
       next: (settings) => {
         const byKey = new Map(settings.map((s) => [s.configKey, s.configValue]));
@@ -1235,4 +1292,33 @@ export class AdminSettingsComponent implements OnInit {
         },
       });
   }
+
+  /**
+   * Saves immediately on change rather than waiting for the page's Save
+   * button, because this field writes a different table from every other
+   * control on the screen and sharing that button would make one click
+   * succeed for half the form and fail for the rest.
+   */
+  saveTimeZone(timezone: string): void {
+    const previous = this.communityZone()?.timezone ?? null;
+    if (!timezone || timezone === previous) return;
+    this.savingZone.set(true);
+
+    this.zoneEditor.change(timezone).subscribe({
+      next: (zone) => {
+        this.savingZone.set(false);
+        // null means the admin cancelled at the confirmation; the picker reads
+        // from `communityZone`, so leaving it untouched puts it back.
+        if (!zone) return;
+        this.communityZone.set(zone);
+        this.snackBar.open(`Time zone set to ${zone.timezone}`, 'Dismiss', { duration: 4000 });
+      },
+      error: () => {
+        this.savingZone.set(false);
+        this.communityZone.update((zone) => (zone ? { ...zone } : zone));
+        this.snackBar.open('Could not save the time zone', 'Dismiss', { duration: 4000 });
+      },
+    });
+  }
+
 }

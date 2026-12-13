@@ -179,7 +179,7 @@ export class ReleaseNotesImporterService implements OnApplicationBootstrap {
     // would have to name every column and would rewrite the publish date.
     await this.prisma.$executeRawUnsafe(
       `INSERT INTO releases (version, title, body, published_at, created_by)
-       VALUES (?, ?, ?, NOW(), ?)
+       VALUES (?, ?, ?, UTC_TIMESTAMP(), ?)
        ON DUPLICATE KEY UPDATE title = VALUES(title), body = VALUES(body)`,
       version,
       title,
@@ -207,7 +207,7 @@ export class ReleaseNotesImporterService implements OnApplicationBootstrap {
 
     await this.prisma.$executeRawUnsafe(
       `INSERT INTO releases (version, title, body, published_at, created_by)
-       VALUES (?, ?, ?, NOW(), ?)
+       VALUES (?, ?, ?, UTC_TIMESTAMP(), ?)
        ON DUPLICATE KEY UPDATE title = VALUES(title), body = VALUES(body)`,
       DRAFT_VERSION,
       DRAFT_TITLE,

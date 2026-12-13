@@ -84,39 +84,53 @@ describe('asDateString / asTimeString', () => {
 });
 
 describe('toEventDateStrings', () => {
+  const NY = 'America/New_York';
+  // 18:30 Eastern on 2026-08-11, which is inside DST, so 22:30Z.
   const row = () => ({
     id: 7,
     title: 'Tuesday Dinner',
-    eventDate: new Date('2026-08-11T00:00:00Z'),
-    eventTime: new Date('1970-01-01T18:30:00Z'),
+    startsAt: new Date('2026-08-11T22:30:00Z'),
   });
 
-  it('replaces both columns with their string forms', () => {
-    const out = toEventDateStrings(row());
+  it('renders the stored instant as the two strings the API publishes', () => {
+    const out = toEventDateStrings(row(), NY);
     expect(out.eventDate).toBe('2026-08-11');
     expect(out.eventTime).toBe('18:30:00');
   });
 
+  it('renders the same instant differently for a community in another zone', () => {
+    // The whole point of v2-98: the strings on the wire are the community's
+    // wall-clock, and two communities do not have to agree about it.
+    const out = toEventDateStrings(row(), 'America/Denver');
+    expect(out.eventDate).toBe('2026-08-11');
+    expect(out.eventTime).toBe('16:30:00');
+  });
+
   it('leaves every other field alone', () => {
-    const out = toEventDateStrings(row());
+    const out = toEventDateStrings(row(), NY);
     expect(out.id).toBe(7);
     expect(out.title).toBe('Tuesday Dinner');
   });
 
   it('does not mutate the row it was given', () => {
     // Load-bearing: findOne's result is reused internally by update(), the
-    // reminder sweep and the .ics builders, all of which need real Dates.
-    // Mutating in place would hand them strings.
+    // reminder sweep and the .ics builders, all of which need the real
+    // instant. Mutating in place would hand them strings.
     const original = row();
-    toEventDateStrings(original);
-    expect(original.eventDate).toBeInstanceOf(Date);
-    expect(original.eventTime).toBeInstanceOf(Date);
+    toEventDateStrings(original, NY);
+    expect(original.startsAt).toBeInstanceOf(Date);
   });
 
-  it('produces JSON with no ISO timestamps in either field', () => {
+  it('keeps the instant on the object as well', () => {
+    // Additive: no client reads it yet, and it is what a new one should use.
+    const out = toEventDateStrings(row(), NY);
+    expect(out.startsAt.toISOString()).toBe('2026-08-11T22:30:00.000Z');
+  });
+
+  it('produces JSON with no ISO timestamp in either date field', () => {
     // The actual regression: JSON.stringify on an unconverted row emitted
     // "2026-08-11T00:00:00.000Z" and "1970-01-01T18:30:00.000Z".
-    const json = JSON.parse(JSON.stringify(toEventDateStrings(row())));
+    const json = JSON.parse(JSON.stringify(toEventDateStrings(row(), NY)));
     expect(json.eventDate).toBe('2026-08-11');
     expect(json.eventTime).toBe('18:30:00');
   });

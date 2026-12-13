@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { runUnscoped, runWithTenant } from '../common/tenant/tenant-store';
+import { DEFAULT_COMMUNITY_TIME_ZONE } from '../common/utils/timezone.util';
 import { toDateColumn, toTimeColumn } from '../common/utils/prisma-date.util';
 import { IdMap } from './id-map';
 import { BACKFILL_PASSES, TABLE_PLANS } from './plan';
@@ -86,7 +87,7 @@ export interface RunReport {
 export async function createTenant(
   prisma: PrismaClient,
   options: RunOptions,
-): Promise<{ tenantId: number }> {
+): Promise<{ tenantId: number; timeZone: string }> {
   // REQ-IMPORT-01.1: fail fast, before writing anything, if the target already
   // exists. This is also REQ-IMPORT-01.4's re-run refusal, and the two are the
   // same check — running twice against the same target must be refused rather
@@ -157,7 +158,9 @@ export async function createTenant(
     // Nothing is written, so there is no id. The runner reads this as "report
     // counts only", and every write path asserts on it rather than trusting the
     // caller to have checked.
-    return { tenantId: 0 };
+    // The zone a dry run would have converted with, so its reported dates
+    // match what a real run writes.
+    return { tenantId: 0, timeZone: DEFAULT_COMMUNITY_TIME_ZONE };
   }
 
   const tenant = await runUnscoped('creating the imported community', async () =>
@@ -172,7 +175,10 @@ export async function createTenant(
     }),
   );
 
-  return { tenantId: tenant.id };
+  // Read back rather than assumed: the column has a schema default, and the
+  // import converts v1's wall-clocks through whatever the tenant actually
+  // carries (v2-98).
+  return { tenantId: tenant.id, timeZone: tenant.timezone };
 }
 
 /** Runs the whole plan. */
@@ -181,7 +187,7 @@ export async function runImport(
   source: SourceReader,
   options: RunOptions,
 ): Promise<RunReport> {
-  const { tenantId } = await createTenant(prisma, options);
+  const { tenantId, timeZone } = await createTenant(prisma, options);
 
   // Read once, before the first table: which target columns are NOT NULL with a
   // default, so a NULL arriving from v1 falls to the default instead of being
@@ -197,13 +203,16 @@ export async function runImport(
   const tables: TableResult[] = [];
 
   for (const plan of TABLE_PLANS) {
-    tables.push(await runTable(prisma, source, plan, { ...options, tenantId, ids, note, target }));
+    tables.push(
+      await runTable(prisma, source, plan, { ...options, tenantId, timeZone, ids, note, target }),
+    );
   }
 
   const backfills: RunReport['backfills'] = [];
   for (const pass of BACKFILL_PASSES) {
     const rows = await pass.run({
       tenantId,
+      timeZone,
       ids,
       withEmailCredentials: options.withEmailCredentials,
       preserveEventIds: options.preserveEventIds,
@@ -247,6 +256,8 @@ export async function runImport(
 
 interface TableContext extends RunOptions {
   readonly tenantId: number;
+  /** The zone v1's wall-clock columns are read in — see `TransformContext`. */
+  readonly timeZone: string;
   readonly ids: IdMap;
   readonly note: (message: string) => void;
   /** What the target columns permit, for the NULL-to-default decision. */
@@ -405,6 +416,7 @@ export function buildRow(
 
   const outcome: RowOutcome | undefined = plan.transform?.(row, {
     tenantId: ctx.tenantId,
+    timeZone: ctx.timeZone,
     ids: ctx.ids,
     withEmailCredentials: ctx.withEmailCredentials,
     preserveEventIds: ctx.preserveEventIds,

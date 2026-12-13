@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import { createTestApp, truncateAllTables, resetThrottler } from './utils/test-app';
 import { seedCity, seedLocation, seedUser, loginAs } from './utils/seed';
@@ -7,7 +8,6 @@ import { AchievementsService } from '../src/modules/community/achievements.servi
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import type { achievements as Achievement, cities as City, events as Event, locations as Location, member_achievements as MemberAchievement, member_points as MemberPoint, users as User } from '@prisma/client';
 import { PointType, UserRole } from '../src/database/enums';
-import { toDateColumn, toTimeColumn } from '../src/common/utils/prisma-date.util';
 
 describe('Gamification: Achievements, Points, Leaderboard (e2e)', () => {
   let app: INestApplication;
@@ -74,7 +74,18 @@ describe('Gamification: Achievements, Points, Leaderboard (e2e)', () => {
     return achievementsService.hasEarned(userId, key);
   }
 
-  async function seedEvent(overrides: Record<string, unknown> = {}): Promise<Event> {
+  // One instant now (v2-98). Callers express the fixture as 'YYYY-MM-DD' and
+  // 'HH:MM' and `startsAt` converts it through the seeded community's zone.
+  //
+  // The two wall-clock keys are destructured out rather than left in the rest:
+  // they are not columns any more, so spreading one into `data` is a runtime
+  // Prisma error that `Record<string, unknown>` hides from the compiler. No
+  // caller here passes one today, which is exactly why it is worth closing.
+  async function seedEvent({
+    eventDate,
+    eventTime,
+    ...overrides
+  }: Record<string, unknown> & { eventDate?: string; eventTime?: string } = {}): Promise<Event> {
     return prisma.events.create({ data: {
         cityId: city.id,
         locationId: location.id,
@@ -82,13 +93,8 @@ describe('Gamification: Achievements, Points, Leaderboard (e2e)', () => {
         locationAddress: location.address,
         createdById: admin.id,
         title: 'Gamification Test Dinner',
+        startsAt: startsAt(eventDate ?? '2027-01-05', eventTime ?? '18:30'),
         ...overrides,
-        // DATE and TIME columns are Date objects under Prisma, where the entities
-        // typed them as strings. Specs still express them as 'YYYY-MM-DD' /
-        // 'HH:MM' (the same shape the API accepts), so convert on the way in and
-        // apply after the overrides spread so an override string converts too.
-        eventDate: toDateColumn((overrides.eventDate as string) ?? '2027-01-05'),
-        eventTime: toTimeColumn((overrides.eventTime as string) ?? '18:30'),
       }, });
   }
 

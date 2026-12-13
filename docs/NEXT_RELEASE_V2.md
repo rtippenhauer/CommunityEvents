@@ -1355,3 +1355,46 @@ Anything edited now carries the time of the edit.
 **Tables that recorded only one half of the story now record both** -- when a
 row was created and when it last changed. Existing rows were filled in from
 whichever date was already known, so nothing shows a blank.
+
+## Times, and the zone they are in
+
+**Your community now has a time zone, and every time says which one it is.**
+Event times used to be stored with no zone recorded anywhere, which worked
+only because every community happened to be in the same one. Times now carry
+their zone -- on event cards, on the event page, on the RSVP deadline and in
+calendar invitations -- so "6:30 PM EST" reads the same to a member at home
+and a member travelling.
+
+**Times are shown in the community's zone, not the viewer's.** These dinners
+happen in restaurants, so the restaurant's local time is the real one. A
+member checking from another state sees when to be there, not what their own
+phone makes of it.
+
+**A community that spans more than one zone can set a zone per city.** A
+community based in Ohio with a city in Kansas lists the Kansas dinners in
+Central time, on the same page, each labelled. Cities without their own zone
+follow the community's, and the cities screen says which is which.
+
+**Changing a zone asks what should happen to the events already scheduled.**
+Picking a new zone shows how many events it affects and one of them written
+both ways, then offers the choice: keep the times as they were typed -- a
+6:30 PM dinner stays a 6:30 PM dinner -- or keep the exact moments and let
+the displayed times move. Events that have already started are never changed.
+
+**Choosing a zone is a search, not a scroll.** Typing part of a city name
+finds it, so "New York" reaches `America/New_York` without hunting through
+four hundred entries.
+
+## Events leave Upcoming two hours after they start
+
+**An event stays in Upcoming for two hours past its start time**, then moves
+to Past. Before this it lingered until midnight. The two hours are there on
+purpose: somebody running late should still be able to find the dinner they
+are late for.
+
+## Calendar entries are stamped at the right time
+
+**Calendar invitations and the subscription feed now carry the correct
+time.** They were previously stamped five hours early, so an entry added from
+an invitation sat at the wrong hour in the member's calendar. Entries already
+in a calendar correct themselves the next time the feed is read.

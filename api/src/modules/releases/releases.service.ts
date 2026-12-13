@@ -479,7 +479,8 @@ export class ReleasesService {
     const ids = release.release_feedback.map((rf) => rf.feedbackId);
     if (ids.length) {
       // Raw because resolved_at must keep any timestamp it already had —
-      // COALESCE(resolved_at, NOW()) has no equivalent in updateMany, which can
+      // COALESCE(resolved_at, UTC_TIMESTAMP()) has no equivalent in updateMany,
+      // which can
       // only set a column to a fixed value. Overwriting it would rewrite the
       // resolution date of every ticket each time a release is published.
       // `releases` is a global model but `feedback` is tenant-scoped, and raw
@@ -489,7 +490,7 @@ export class ReleasesService {
       await this.prisma.$executeRaw`
         UPDATE feedback
         SET status = ${FeedbackStatus.SHIPPED},
-            resolved_at = COALESCE(resolved_at, NOW())
+            resolved_at = COALESCE(resolved_at, UTC_TIMESTAMP())
         WHERE id IN (${Prisma.join(ids)})
           AND tenant_id = ${requireTenantId('release publish')}`;
     }

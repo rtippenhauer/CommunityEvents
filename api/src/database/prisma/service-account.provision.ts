@@ -97,7 +97,7 @@ export async function createServiceAccount(
     `INSERT INTO users
        (tenant_id, full_name, email, email_status, email_verified_at,
         password_hash, city_id, role, status, is_service_account)
-     VALUES (?, ?, ?, 'active', NOW(), NULL, NULL, ?, 'active', 1)
+     VALUES (?, ?, ?, 'active', UTC_TIMESTAMP(), NULL, NULL, ?, 'active', 1)
      ON DUPLICATE KEY UPDATE is_service_account = 1`,
     tenantId,
     AUTOMATION_ACCOUNT_NAME,

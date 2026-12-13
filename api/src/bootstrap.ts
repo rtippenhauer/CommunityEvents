@@ -76,9 +76,17 @@ dotenv.config({ path: path.join(__dirname, '../../.env') });
 /**
  * The statements below are deliberately left as raw SQL rather than rewritten
  * as Prisma model calls. They lean on MySQL-specific behaviour Prisma has no
- * direct equivalent for -- ON DUPLICATE KEY UPDATE, INSERT IGNORE, CURDATE(),
+ * direct equivalent for -- ON DUPLICATE KEY UPDATE, INSERT IGNORE,
  * conditional multi-row deletes -- and this is one-time provisioning code, not
  * a hot path. Every one is parameterised; none interpolates user input.
+ *
+ * Any timestamp one of them writes uses `UTC_TIMESTAMP()`/`UTC_DATE()`, never
+ * `NOW()`/`CURDATE()` (v2-62). MySQL evaluates those against its session time
+ * zone and this server runs `SYSTEM` -- Eastern -- while the application reads
+ * every such column as UTC, because `timezone: 'Z'` is pinned in
+ * PrismaService. A `NOW()` here writes a value five hours early in winter.
+ * Prisma's own `@default(now())` is client-side and already correct; this rule
+ * is for the raw statements that bypass it.
  */
 // SqlExecutor lives with createServiceAccount, which both scripts share.
 
@@ -396,7 +404,7 @@ Terminology:
       `INSERT IGNORE INTO email_provider_config
          (tenant_id, brevo_enabled, resend_overflow_enabled, brevo_daily_limit,
           resend_daily_limit, brevo_sent_today, resend_sent_today, last_reset_date)
-       VALUES (?, 1, 0, 300, 1000, 0, 0, CURDATE())`,
+       VALUES (?, 1, 0, 300, 1000, 0, 0, UTC_DATE())`,
       tenantRow.id,
     );
 
@@ -469,7 +477,7 @@ Admin:`);
         `INSERT INTO users
            (tenant_id, full_name, email, email_status, email_verified_at,
             password_hash, city_id, role, status)
-         VALUES (?, ?, ?, 'active', NOW(), ?, ?, 'system_admin', 'active')`,
+         VALUES (?, ?, ?, 'active', UTC_TIMESTAMP(), ?, ?, 'system_admin', 'active')`,
         tenantRow.id,
         adminName,
         adminEmail,

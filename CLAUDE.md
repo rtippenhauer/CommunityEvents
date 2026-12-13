@@ -29,8 +29,9 @@ environments, each with its own database.
 ## Stack
 
 Angular 22 (standalone components, no NgModules; Angular Material MDC; SCSS) ·
-NestJS with **Prisma 7** and Passport, global prefix `/api/v1` · MySQL (stage
-runs 9.7) · JWT + email/password plus per-tenant Google and Facebook OAuth ·
+NestJS with **Prisma 7** and Passport, global prefix `/api/v1` · MySQL (the
+Unraid server behind stage and prod runs 26.10.0; local dev 9.7) · JWT +
+email/password plus per-tenant Google and Facebook OAuth ·
 Brevo email with Resend overflow · Web Push + VAPID · Docker Compose behind
 NGINX Proxy Manager, with no public ports on api or mysql.
 
@@ -213,6 +214,29 @@ predicate. **`GLOBAL_MODELS`' category (2), "reference data `seed.ts` wrote",
 is empty as of `v2-47` and is meant to stay that way** — it described when a
 row is created, not who owns it, and every model in it turned out to belong to
 a community. `seed.ts` now writes nothing at all.
+
+**Time** (`v2-98`/`v2-99`/`v2-62`). **An event stores an instant**
+(`events.starts_at`), never a wall-clock -- `event_date` and `event_time` are
+gone. `eventDate`/`eventTime` are still the JSON keys, derived on the way out.
+
+- **Nothing reads `tenants.timezone` or `cities.timezone` at a call site.**
+  `CommunityTimeService` is the single answer, cached for 60s and invalidated
+  by both write paths; `timezone.util.ts` is the pure arithmetic beside it.
+  **A city's zone overrides its community's**, so a renderer that resolves one
+  zone per *page* is a bug -- resolve per event, keyed on its `cityId`.
+- **Never store a fixed-offset name.** `isKnownTimeZone` accepts `EST`/`MST`
+  because `Intl` does; `isSelectableTimeZone` is what write paths use, and it
+  takes only canonical IANA names plus `UTC`. `EST` is UTC-5 in July. Reads
+  stay permissive so tightening can never make existing data unviewable.
+- **Offsets are measured at the instant, never assumed**, which is why Arizona
+  and Saskatchewan need no special case. `wallClockToInstant` measures twice
+  on purpose -- a single pass lands an hour out near a DST transition.
+- **Changing a zone asks what to do with the events already scheduled**
+  (Rob, 2026-12-13): `existingEvents` is required whenever the change would
+  touch one, and a request without it is refused rather than defaulted. Only
+  `starts_at > now` is ever rewritten, and each row converts individually
+  because a shift across a DST boundary is not a constant offset.
+- **Upcoming is "starts after now minus two hours"** -- one indexable compare.
 
 **Cities** (`v2-24`, REQ-CITIES-01). A city is a row, not a hostname — there is
 no `subdomain` and reintroducing one is a regression. `city_id` is nullable

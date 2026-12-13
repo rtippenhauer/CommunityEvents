@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import {
   createTestApp,
@@ -7,7 +8,6 @@ import {
   TEST_TENANT_DOMAIN,
 } from './utils/test-app';
 import { seedCity, seedUser, seedServiceAccount, seedLocation, loginAs } from './utils/seed';
-import { toDateColumn, toTimeColumn } from '../src/common/utils/prisma-date.util';
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import { runUnscoped, runWithTenant } from '../src/common/tenant/tenant-store';
 import { UserRole, UserStatus } from '../src/database/enums';
@@ -666,8 +666,7 @@ describe('Muse integration (e2e)', () => {
             createdById: admin.id,
             title: 'Cover Photo Dinner',
             status: 'published',
-            eventDate: toDateColumn('2099-01-01'),
-            eventTime: toTimeColumn('18:30'),
+            startsAt: startsAt('2099-01-01', '18:30'),
           },
         });
       });

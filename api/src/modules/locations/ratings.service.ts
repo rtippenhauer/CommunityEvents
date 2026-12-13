@@ -6,9 +6,10 @@ import {
 } from '@nestjs/common';
 import type { location_ratings as LocationRating, users as User } from '@prisma/client';
 import { requireTenantId } from '../../common/tenant/tenant-store';
+import { instantToWallClock } from '../../common/utils/timezone.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { RsvpStatus, UserRole } from '../../database/enums';
-import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
 import { LocationsService } from './locations.service';
 import { PointsService } from '../community/points.service';
 import { AppConfigService } from '../app-config/app-config.service';
@@ -66,6 +67,7 @@ export class RatingsService {
     private readonly locationsService: LocationsService,
     private readonly pointsService: PointsService,
     private readonly appConfig: AppConfigService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   // Residence-ratings sub-rule (Phase 33): when `feature_ratings_residences`
@@ -84,6 +86,9 @@ export class RatingsService {
     // location) is in the same tenant by construction, because the extension
     // refuses to connect rows across tenants in the first place.
     const tenantId = requireTenantId('location ratings');
+    // Every `eventDate` below is rendered from the stored instant in this
+    // community's zone (v2-98), so one lookup serves the whole response.
+    const zone = await this.communityTime.zoneFor();
     const location = await this.locationsService.findOne(locationId); // 404 if not found
     // When residence ratings are suppressed, a residence keeps any existing
     // reviews visible but offers no new ones — clear the eligible-events list.
@@ -128,7 +133,7 @@ export class RatingsService {
         memberId: number;
         memberName: string;
         memberPhoto: string | null;
-        eventDate: string;
+        startsAt: Date;
       }[]
     >`
       SELECT r.id AS id,
@@ -141,7 +146,7 @@ export class RatingsService {
              m.id AS memberId,
              m.full_name AS memberName,
              m.profile_photo_path AS memberPhoto,
-             DATE_FORMAT(e.event_date, '%Y-%m-%d') AS eventDate
+             e.starts_at AS startsAt
       FROM location_ratings r
       -- The rating is already restricted to this tenant below, and a rating's
       -- member belongs to the same tenant it does, so this join needs no
@@ -157,16 +162,18 @@ export class RatingsService {
 
     const eligibleEvents: EligibleEvent[] = [];
     if (!suppressForResidence && currentUser && currentUser.role !== UserRole.NON_VALIDATED) {
+      // "Has it happened" is one comparison against a stored instant (v2-98).
+      // This was two date-string comparisons against the old DATE and TIME
+      // columns, with "now" read via `getFullYear()`/`getHours()` -- the
+      // *server's* local clock, not the community's.
       const now = new Date();
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const nowTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:00`;
 
       const goingRsvps = await this.prisma.$queryRaw<
-        { eventId: number; title: string; eventDate: string }[]
+        { eventId: number; title: string; startsAt: Date }[]
       >`
         SELECT rsvp.event_id AS eventId,
                e.title AS title,
-               DATE_FORMAT(e.event_date, '%Y-%m-%d') AS eventDate
+               e.starts_at AS startsAt
         FROM event_rsvps rsvp
         INNER JOIN events e ON e.id = rsvp.event_id
         WHERE rsvp.user_id = ${currentUser.id}
@@ -174,8 +181,7 @@ export class RatingsService {
           AND e.tenant_id = ${tenantId}
           AND rsvp.status = ${RsvpStatus.GOING}
           AND e.location_id = ${locationId}
-          AND (e.event_date < ${todayStr}
-               OR (e.event_date = ${todayStr} AND e.event_time <= ${nowTimeStr}))`;
+          AND e.starts_at <= ${now}`;
 
       const myRatingEventIds = new Set(
         (
@@ -190,7 +196,7 @@ export class RatingsService {
         eligibleEvents.push({
           id: Number(row.eventId),
           title: row.title,
-          eventDate: row.eventDate,
+          eventDate: instantToWallClock(new Date(row.startsAt), zone).date,
           alreadyRated: myRatingEventIds.has(Number(row.eventId)),
         });
       }
@@ -218,7 +224,7 @@ export class RatingsService {
         memberId: row.memberId,
         memberName: row.memberName,
         memberPhoto: row.memberPhoto,
-        eventDate: row.eventDate,
+        eventDate: instantToWallClock(new Date(row.startsAt), zone).date,
         food: row.food,
         service: row.service,
         valueRating: row.valueRating,
@@ -246,18 +252,11 @@ export class RatingsService {
       throw new ForbiddenException('Ratings are not available for this location');
     }
 
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const nowTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:00`;
-    // event_date/event_time are DATE/TIME columns the entity typed as strings.
-    // Prisma returns Dates, so they are formatted back before comparing --
-    // comparing a Date against a 'YYYY-MM-DD' string would coerce through the
-    // Date's full ISO form and misjudge whether the event has happened, which
-    // decides whether a member is allowed to rate it at all.
-    const eventDateStr = toDateString(event.eventDate);
-    const eventTimeStr = event.eventTime ? toTimeString(event.eventTime) : '23:59:59';
-    const eventIsPast =
-      eventDateStr < todayStr || (eventDateStr === todayStr && eventTimeStr <= nowTimeStr);
+    // One instant against another (v2-98). This was three string comparisons
+    // over DATE and TIME columns, and it read the clock with `getHours()` --
+    // the *server's* local time, which is not necessarily the community's.
+    // Whether a member may rate an event now turns on a single `<=`.
+    const eventIsPast = event.startsAt <= new Date();
     if (!eventIsPast) {
       throw new BadRequestException('Can only rate past events');
     }
@@ -300,9 +299,9 @@ export class RatingsService {
     // Raw SQL bypasses the tenant-scoping extension; see getRatings above for
     // why only the anchor tables carry an explicit predicate.
     const tenantId = requireTenantId('rating queue');
+    // One instant, not the server's local wall-clock split in two (v2-98).
     const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const nowTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:00`;
+    const zone = await this.communityTime.zoneFor();
     const excludeResidences = await this.residenceRatingsSuppressed();
 
     // Two correlated subqueries (the fallback location name and the cover
@@ -315,7 +314,7 @@ export class RatingsService {
         locationId: number;
         locationName: string | null;
         eventId: number;
-        eventDate: string;
+        startsAt: Date;
         ratingId: number | null;
         photoUrl: string | null;
       }[]
@@ -326,7 +325,7 @@ export class RatingsService {
                   (SELECT res.name FROM locations res WHERE res.id = e.location_id LIMIT 1))
            AS locationName,
          e.id AS eventId,
-         DATE_FORMAT(e.event_date, '%Y-%m-%d') AS eventDate,
+         e.starts_at AS startsAt,
          rating.id AS ratingId,
          (SELECT p.file_path FROM location_photos p
            WHERE p.location_id = e.location_id
@@ -341,10 +340,10 @@ export class RatingsService {
          AND e.tenant_id = ?
          AND rsvp.status = ?
          AND (rsvp.attended = 1 OR rsvp.attended IS NULL)
-         AND (e.event_date < ? OR (e.event_date = ? AND e.event_time <= ?))
+         AND e.starts_at <= ?
          AND e.location_id IS NOT NULL
          ${residenceFilter}
-       ORDER BY e.event_date DESC`,
+       ORDER BY e.starts_at DESC`,
       userId,
       userId,
       // Positional, so these two sit exactly where the tenant predicates were
@@ -352,9 +351,7 @@ export class RatingsService {
       tenantId,
       tenantId,
       RsvpStatus.GOING,
-      todayStr,
-      todayStr,
-      nowTimeStr,
+      now,
     );
 
 
@@ -363,7 +360,7 @@ export class RatingsService {
       locationName: row.locationName ?? 'Unknown Restaurant',
       locationPhotoUrl: row.photoUrl ?? null,
       eventId: Number(row.eventId),
-      eventDate: row.eventDate,
+      eventDate: instantToWallClock(new Date(row.startsAt), zone).date,
       alreadyRated: row.ratingId !== null,
     }));
   }

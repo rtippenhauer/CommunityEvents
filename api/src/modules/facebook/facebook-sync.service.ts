@@ -7,8 +7,9 @@ import { FacebookHeadcountService, sourcesToPlusOnes } from './facebook-headcoun
 import { mergePlusOnes, toSource, withoutWebsiteGuests } from './plus-ones.util';
 import type { FacebookSyncDto, FacebookSyncEventDto } from './dto/facebook-sync.dto';
 import { EventStatus, RsvpSource, RsvpStatus, UserStatus } from '../../database/enums';
-import { toDateString, toTimeString } from '../../common/utils/prisma-date.util';
-import { computeRsvpCutoffAt, easternDateString, isPastRsvpCutoff } from '../../common/utils/rsvp-cutoff.util';
+import { computeRsvpCutoffAt, isPastRsvpCutoff } from '../../common/utils/rsvp-cutoff.util';
+import { isPastUpcomingWindow } from '../../common/utils/rsvp-cutoff.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 
 /**
  * The Facebook Going-list sync (v2-29). v1's Phase 39 rules, re-implemented.
@@ -89,6 +90,7 @@ export class FacebookSyncService {
     private readonly headcount: FacebookHeadcountService,
     private readonly events: EventsService,
     private readonly audit: AuditService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   async sync(dto: FacebookSyncDto, actorId: number): Promise<SyncReport> {
@@ -191,7 +193,7 @@ export class FacebookSyncService {
 
     const event = await this.prisma.events.findFirst({
       where: { id: entry.dinnerbears_event_id },
-      select: { id: true, status: true, eventDate: true, eventTime: true },
+      select: { id: true, status: true, startsAt: true, tenantId: true, cityId: true },
     });
 
     if (event === null) {
@@ -205,7 +207,11 @@ export class FacebookSyncService {
         applied: null,
       };
     }
-    if (isPast(event.eventDate)) {
+    // Two hours past the start, matching what the app calls Past (v2-99), and
+    // measured against an instant rather than a date compared in a hardcoded
+    // Eastern (v2-98). The old comparison refused every event during exactly
+    // the hours dinners happen, which is how Glitch found v2-93.
+    if (isPastUpcomingWindow(event.startsAt)) {
       return { result: { ...base, status: 'error', error: 'Event is in the past' }, applied: null };
     }
 
@@ -223,15 +229,17 @@ export class FacebookSyncService {
     // between two builds. The two mean different things to an integration --
     // one says nothing will ever change again, this one says the headcount is
     // final and a person can still act -- so they must not share wording.
-    const eventDateStr = toDateString(event.eventDate);
-    const eventTimeStr = toTimeString(event.eventTime);
-    if (isPastRsvpCutoff(eventDateStr, eventTimeStr)) {
+    if (isPastRsvpCutoff(event.startsAt)) {
+      const cutoffZone = await this.communityTime.zoneFor({
+        tenantId: event.tenantId,
+        cityId: event.cityId,
+      });
       return {
         result: {
           ...base,
           status: 'error',
           error:
-            `RSVPs closed at ${formatEastern(computeRsvpCutoffAt(eventDateStr, eventTimeStr))}, ` +
+            `RSVPs closed at ${formatInZone(computeRsvpCutoffAt(event.startsAt), cutoffZone)}, ` +
             'so the headcount is final and the sync changed nothing. ' +
             'An admin can still add someone by hand.',
         },
@@ -411,7 +419,7 @@ export class FacebookSyncService {
   ): Promise<void> {
     const event = await this.prisma.events.findFirst({
       where: { id: eventId },
-      select: { id: true, eventDate: true, eventTime: true, locationName: true, locationAddress: true, status: true },
+      select: { id: true, startsAt: true, tenantId: true, cityId: true, locationName: true, locationAddress: true, status: true },
     });
     if (event === null) return;
 
@@ -710,7 +718,7 @@ export class FacebookSyncService {
     for (const row of rows) {
       const event = await this.prisma.events.findFirst({
         where: { id: row.eventId },
-        select: { id: true, status: true, eventDate: true },
+        select: { id: true, status: true, startsAt: true },
       });
       // A cancelled or draft dinner acquires nobody, in either direction.
       if (event === null || event.status !== EventStatus.PUBLISHED) continue;
@@ -722,7 +730,7 @@ export class FacebookSyncService {
       });
       const sources = allRows.flatMap((candidate) => sourcesToPlusOnes(candidate.sources));
 
-      if (!isPast(event.eventDate)) {
+      if (!isPastUpcomingWindow(event.startsAt)) {
         await this.applyMemberRsvp(event.id, userId, member, sources, actorId, report);
         upcoming += 1;
         continue;
@@ -839,19 +847,17 @@ function isBannedOrDeleted(user: {
   return user.status === UserStatus.SUSPENDED || user.status === UserStatus.DELETED;
 }
 
-/** Eastern-day comparison, matching how every other date in this codebase works. */
-/** An instant as Eastern wall-clock, for an error a person has to act on. */
-function formatEastern(instant: Date): string {
+/**
+ * An instant as the community's wall-clock, for an error a person has to act
+ * on.
+ *
+ * Was `formatEastern`, with the zone hardcoded. The message tells an admin when
+ * RSVPs closed, so it has to be the time on the clock they are looking at.
+ */
+function formatInZone(instant: Date, zone: string): string {
   return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
+    timeZone: zone,
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(instant);
-}
-
-function isPast(eventDate: Date): boolean {
-  // Eastern, not UTC: after 19:00 Eastern the UTC date has rolled over and
-  // tonight's dinner compared as yesterday's, so the sync refused every event
-  // during exactly the hours dinners happen. See `easternDateString`.
-  return toDateString(eventDate) < easternDateString();
 }

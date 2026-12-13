@@ -1,3 +1,4 @@
+import { instantToWallClock, zoneAbbreviation } from './timezone.util';
 /**
  * Converts Prisma's Date objects back to the string forms the codebase works
  * in for DATE and TIME columns.
@@ -69,39 +70,54 @@ export function toTimeColumn(value: string): Date {
  * `events.event_date` (DATE) and `events.event_time` (TIME) are the only two
  * columns in the schema that the API has always published as plain strings --
  * 'YYYY-MM-DD' and 'HH:MM:SS' -- because that is what the TypeORM entities
- * typed them as and what the frontend still parses. Prisma types both as
- * DateTime and hands back Date objects, so returning a row untouched puts full
- * ISO timestamps on the wire instead: "2026-08-11T00:00:00.000Z" and
- * "1970-01-01T18:30:00.000Z".
+ * typed them as and what the frontend still parses.
  *
- * That breaks the client twice over. `eventTime.substring(0, 5)` yields
- * "1970-", and a DATE read as UTC midnight renders as the *previous day* in
- * any negative-offset timezone -- a Tuesday event shows up as Monday in
- * Eastern.
+ * **Those two columns are gone (v2-98), and these two response keys are not.**
+ * A wall-clock with no zone stored beside it was the defect; the wire format
+ * was never the problem. `events.starts_at` holds the instant, and this is
+ * where it becomes the pair of strings the client has always read, rendered in
+ * the community's own zone -- so the frontend, which sends what the admin typed
+ * and converts nothing, is unchanged.
+ *
+ * The zone is a parameter rather than a lookup because this file is pure: the
+ * caller resolves it once through `CommunityTimeService` and renders a whole
+ * list with it.
  *
  * Applied at the controller boundary, not inside the service: findOne's result
  * is consumed internally by update(), the reminder sweep and the .ics builders,
- * all of which do real date arithmetic and need the Date objects. Converting in
- * the service would hand them strings. The copy below is deliberate for the
- * same reason -- mutating the row in place would change what those internal
- * callers see.
+ * all of which do real date arithmetic and need the instant. Converting in the
+ * service would hand them strings. The copy below is deliberate for the same
+ * reason -- mutating the row in place would change what those internal callers
+ * see.
+ *
+ * `startsAt` is left on the object as well. It is additive, no client reads it
+ * yet, and it is the value any new client should prefer.
  *
  * There is no serializer interceptor doing this globally, so a new endpoint
- * that returns event rows without it ships the ISO form, and nothing fails
- * until someone looks at a date in the UI. The wire-format assertions in
- * events.e2e-spec.ts are the backstop.
+ * that returns event rows without it ships no date at all in the old shape,
+ * and nothing fails until someone looks at a date in the UI. The wire-format
+ * assertions in events.e2e-spec.ts are the backstop.
  */
-export type EventDateStrings<T> = Omit<T, 'eventDate' | 'eventTime'> & {
+export type EventDateStrings<T> = T & {
   eventDate: string;
   eventTime: string;
+  timeZone: string;
+  timeZoneLabel: string;
 };
 
-export function toEventDateStrings<T extends { eventDate: Date; eventTime: Date }>(
+export function toEventDateStrings<T extends { startsAt: Date }>(
   event: T,
+  zone: string,
 ): EventDateStrings<T> {
+  const { date, time } = instantToWallClock(event.startsAt, zone);
   return {
     ...event,
-    eventDate: toDateString(event.eventDate),
-    eventTime: toTimeString(event.eventTime),
+    eventDate: date,
+    eventTime: time,
+    timeZone: zone,
+    // Measured at the event's own instant, not at "now": a dinner in January
+    // is EST and one in July is EDT, and labelling both with today's
+    // abbreviation is how a correct time acquires a wrong zone.
+    timeZoneLabel: zoneAbbreviation(event.startsAt, zone),
   };
 }

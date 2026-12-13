@@ -1,14 +1,20 @@
 import type { locations as Location } from '@prisma/client';
 import type { PrismaService } from '../../database/prisma/prisma.service';
 import { EventStatus } from '../../database/enums';
-import { toDateColumn } from './prisma-date.util';
+import { todayInZone, wallClockToInstant } from './timezone.util';
 
 /**
- * The Eastern calendar date, 'YYYY-MM-DD' -- the same notion of "today" the
- * upcoming/past split in `EventsService.findAll` uses.
+ * The instant today began where the community is, as the lower bound on
+ * `events.starts_at` (v2-98).
+ *
+ * Was `easternToday()`, a 'YYYY-MM-DD' in a hardcoded America/New_York. The
+ * zone is a parameter now because this module is pure and the caller has
+ * already resolved it -- a community outside Eastern was getting Eastern's idea
+ * of which day it was, which decided whether a renamed location propagated to a
+ * dinner happening tonight.
  */
-export function easternToday(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(now);
+export function startOfTodayIn(zone: string, now: Date = new Date()): Date {
+  return wallClockToInstant(todayInZone(zone, now), '00:00:00', zone);
 }
 
 /** The location columns an event keeps its own copy of. */
@@ -71,11 +77,22 @@ export function retitleForRename(
 export async function refreshUpcomingEventLocations(
   prisma: Pick<PrismaService, 'events'>,
   location: EventLocationDetails,
+  /**
+   * The community's timezone. Required, not defaulted: a default would be a
+   * second place that decides which zone a community is in, and the point of
+   * `resolveTimeZone` is that there is exactly one.
+   */
+  zone: string,
   options: { previousName?: string | null; dinnerTerm?: string | null } = {},
 ): Promise<number> {
   const where = {
     locationId: location.id,
-    eventDate: { gte: toDateColumn(easternToday()) },
+    // "Today and later", measured where the community is. Note this object is
+    // assigned to a variable before it reaches Prisma, so TypeScript applies no
+    // excess-property check to it -- a stale field name here compiles and fails
+    // at runtime, which is how the old `eventDate` survived the v2-98 refactor
+    // until the e2e suite caught it.
+    startsAt: { gte: startOfTodayIn(zone) },
     status: { not: EventStatus.CANCELLED },
   };
 

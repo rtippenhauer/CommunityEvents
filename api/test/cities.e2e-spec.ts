@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
 import request from 'supertest';
 import {
   createTestApp,
@@ -10,7 +11,6 @@ import { PrismaService } from '../src/database/prisma/prisma.service';
 import { TenantResolutionService } from '../src/common/tenant/tenant-resolution.service';
 import { runWithTenant } from '../src/common/tenant/tenant-store';
 import { EventStatus, UserRole } from '../src/database/enums';
-import { toDateColumn, toTimeColumn } from '../src/common/utils/prisma-date.util';
 import { TEST_TENANT_ID } from './setup-env';
 
 const TENANT_B_ID = 9024;
@@ -258,14 +258,13 @@ describe('Cities (e2e)', () => {
         locationName: location.name,
         locationAddress: location.address,
         createdById: member.id,
-        eventTime: toTimeColumn('18:30'),
         status: EventStatus.PUBLISHED,
       };
       const past = await prisma.events.create({
-        data: { ...base, title: 'Past Dayton dinner', eventDate: toDateColumn(dateOffset(-30)) },
+        data: { ...base, title: 'Past Dayton dinner', startsAt: startsAt(dateOffset(-30)) },
       });
       const future = await prisma.events.create({
-        data: { ...base, title: 'Future Dayton dinner', eventDate: toDateColumn(dateOffset(30)) },
+        data: { ...base, title: 'Future Dayton dinner', startsAt: startsAt(dateOffset(30)) },
       });
       pastEventId = past.id;
       futureEventId = future.id;
@@ -370,8 +369,7 @@ describe('Cities (e2e)', () => {
           locationAddress: location.address,
           createdById: member.id,
           title: 'Past dinner',
-          eventDate: toDateColumn(dateOffset(-14)),
-          eventTime: toTimeColumn('18:30'),
+          startsAt: startsAt(dateOffset(-14)),
           status: EventStatus.PUBLISHED,
         },
       });
@@ -384,8 +382,7 @@ describe('Cities (e2e)', () => {
           locationAddress: location.address,
           createdById: member.id,
           title: 'Future dinner',
-          eventDate: toDateColumn(dateOffset(14)),
-          eventTime: toTimeColumn('18:30'),
+          startsAt: startsAt(dateOffset(14)),
           status: EventStatus.PUBLISHED,
         },
       });
@@ -494,8 +491,7 @@ describe('Cities (e2e)', () => {
             locationAddress: theirLocation.address,
             createdById: theirMember.id,
             title: 'Their future dinner',
-            eventDate: toDateColumn(dateOffset(21)),
-            eventTime: toTimeColumn('18:30'),
+            startsAt: startsAt(dateOffset(21)),
             status: EventStatus.PUBLISHED,
           },
         }),
@@ -754,8 +750,7 @@ describe('Cities (e2e)', () => {
           locationAddress: location.address,
           createdById: member.id,
           title: 'Dayton dinner',
-          eventDate: toDateColumn(dateOffset(7)),
-          eventTime: toTimeColumn('18:30'),
+          startsAt: startsAt(dateOffset(7)),
           status: EventStatus.PUBLISHED,
         },
       });
@@ -852,4 +847,368 @@ describe('Cities (e2e)', () => {
         .expect(400);
     });
   });
+
+  /**
+   * Setting the zone, which is the half of `v2-98` that shipped without a way
+   * to use it: the columns and the resolver were there, and nothing but SQL
+   * could write either one.
+   *
+   * The community's zone is a `tenants` column rather than an `app_config`
+   * row, so it has its own endpoint -- `app_config` is served to
+   * unauthenticated visitors and is a different store with a different
+   * lifetime.
+   */
+  /**
+   * Changing a zone under events that already exist (v2-98, Rob 2026-12-13).
+   *
+   * The case that produced this: a 6:30 PM dinner entered while the city was
+   * overridden to Alaska, read back as 10:30 PM once the override was cleared.
+   * Nothing was broken -- the stored instant is the stored instant -- but
+   * nobody had chosen which of the two meanings a zone change has.
+   */
+  describe('moving a zone under scheduled events', () => {
+    let eventCity: { id: number; name: string };
+    let futureId: number;
+    let pastId: number;
+
+    /** The wall-clock an event prints at, through the normal read path. */
+    const shownTime = async (id: number): Promise<string> => {
+      const res = await request(server)
+        .get(`/api/v1/events/${id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .expect(200);
+      return `${res.body.eventDate} ${res.body.eventTime}`;
+    };
+
+    const storedInstant = async (id: number): Promise<number> =>
+      (
+        await inTenant(TEST_TENANT_ID, () =>
+          prisma.events.findFirstOrThrow({ where: { id }, select: { startsAt: true } }),
+        )
+      ).startsAt.getTime();
+
+    beforeEach(async () => {
+      // `CommunityTimeService` caches resolved zones for a minute and the Nest
+      // app is shared across this file, so a zone another test set is still
+      // cached after `truncateAllTables` has reset the row behind it. Writing
+      // the zone this block means, through the API, invalidates it -- and it
+      // runs before any event exists, so it never needs an `existingEvents`.
+      await request(server)
+        .patch('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/New_York' })
+        .expect(200);
+
+      eventCity = await seedCity(prisma, { name: 'Moraine' });
+      const location = await seedLocation(prisma, eventCity.id, { name: 'Chiapas' });
+      const base = {
+        tenantId: TEST_TENANT_ID,
+        cityId: eventCity.id,
+        locationId: location.id,
+        locationName: location.name,
+        locationAddress: location.address,
+        createdById: member.id,
+        status: EventStatus.PUBLISHED,
+      };
+      const future = await prisma.events.create({
+        data: { ...base, title: 'Future dinner', startsAt: startsAt(dateOffset(30), '18:30') },
+      });
+      const past = await prisma.events.create({
+        data: { ...base, title: 'Past dinner', startsAt: startsAt(dateOffset(-30), '18:30') },
+      });
+      futureId = future.id;
+      pastId = past.id;
+    });
+
+    it('counts the future events a community change would touch, and not the past ones', async () => {
+      const res = await request(server)
+        .get('/api/v1/admin/community/timezone/impact')
+        .query({ timezone: 'America/Denver' })
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      expect(res.body.from).toBe('America/New_York');
+      expect(res.body.to).toBe('America/Denver');
+      // One future event. The past one is never offered, either way.
+      expect(res.body.affected).toBe(1);
+      expect(res.body.sample.title).toBe('Future dinner');
+      // The sample is the point of the dialog: the same event, both ways.
+      expect(res.body.sample.keepClock).not.toBe(res.body.sample.keepInstant);
+      expect(res.body.sample.keepClock).toContain('6:30');
+    });
+
+    // Neither answer is safe, so an older client that does not know to ask has
+    // to fail loudly rather than have one picked for it.
+    it('refuses a community change that would touch an event and says nothing about which', async () => {
+      const before = await storedInstant(futureId);
+      await request(server)
+        .patch('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Denver' })
+        .expect(400);
+
+      expect(await storedInstant(futureId)).toBe(before);
+    });
+
+    it('keeps the times as typed when asked to, rewriting the instant', async () => {
+      const shownBefore = await shownTime(futureId);
+      const storedBefore = await storedInstant(futureId);
+
+      await request(server)
+        .patch('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Denver', existingEvents: 'keep_clock' })
+        .expect(200);
+
+      // 6:30 PM is still 6:30 PM, which is the whole point.
+      expect(await shownTime(futureId)).toBe(shownBefore);
+      // And it is a different moment, two hours later in real time.
+      expect(await storedInstant(futureId)).toBe(storedBefore + 2 * 60 * 60 * 1000);
+    });
+
+    it('keeps the moments when asked to, letting the shown time change', async () => {
+      const shownBefore = await shownTime(futureId);
+      const storedBefore = await storedInstant(futureId);
+
+      await request(server)
+        .patch('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Denver', existingEvents: 'keep_instant' })
+        .expect(200);
+
+      expect(await storedInstant(futureId)).toBe(storedBefore);
+      expect(await shownTime(futureId)).not.toBe(shownBefore);
+    });
+
+    // A dinner that has already happened happened when it happened. Rewriting
+    // it would falsify a record to tidy a setting.
+    it('never moves an event that has already started', async () => {
+      const storedBefore = await storedInstant(pastId);
+      await request(server)
+        .patch('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Denver', existingEvents: 'keep_clock' })
+        .expect(200);
+
+      expect(await storedInstant(pastId)).toBe(storedBefore);
+    });
+
+    // The override is what stands between a city and the community's zone, so
+    // a community change must not reach through it.
+    it('leaves a city that carries its own zone out of a community change', async () => {
+      await request(server)
+        .patch(`/api/v1/admin/cities/${eventCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Chicago', existingEvents: 'keep_instant' })
+        .expect(200);
+
+      const res = await request(server)
+        .get('/api/v1/admin/community/timezone/impact')
+        .query({ timezone: 'America/Denver' })
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .expect(200);
+      expect(res.body.affected).toBe(0);
+
+      const storedBefore = await storedInstant(futureId);
+      await request(server)
+        .patch('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Denver' })
+        .expect(200);
+      expect(await storedInstant(futureId)).toBe(storedBefore);
+    });
+
+    it('asks the same question for a city override, and shifts only that city', async () => {
+      const other = await seedCity(prisma, { name: 'Elsewhere' });
+      const otherLocation = await seedLocation(prisma, other.id, { name: 'Other Diner' });
+      const otherEvent = await prisma.events.create({
+        data: {
+          tenantId: TEST_TENANT_ID,
+          cityId: other.id,
+          locationId: otherLocation.id,
+          locationName: otherLocation.name,
+          locationAddress: otherLocation.address,
+          createdById: member.id,
+          status: EventStatus.PUBLISHED,
+          title: 'Untouched dinner',
+          startsAt: startsAt(dateOffset(30), '18:30'),
+        },
+      });
+
+      const impact = await request(server)
+        .get(`/api/v1/admin/cities/${eventCity.id}/timezone-impact`)
+        .query({ timezone: 'America/Chicago' })
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .expect(200);
+      expect(impact.body.affected).toBe(1);
+
+      await request(server)
+        .patch(`/api/v1/admin/cities/${eventCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Chicago' })
+        .expect(400);
+
+      const otherBefore = await storedInstant(otherEvent.id);
+      const shownBefore = await shownTime(futureId);
+      await request(server)
+        .patch(`/api/v1/admin/cities/${eventCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Chicago', existingEvents: 'keep_clock' })
+        .expect(200);
+
+      expect(await shownTime(futureId)).toBe(shownBefore);
+      expect(await storedInstant(otherEvent.id)).toBe(otherBefore);
+    });
+
+    // Clearing an override is a change like any other, and it is the one that
+    // turned a 6:30 PM dinner into a 10:30 PM one on stage.
+    it('treats clearing an override as a change, and records who did it', async () => {
+      await request(server)
+        .patch(`/api/v1/admin/cities/${eventCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Anchorage', existingEvents: 'keep_clock' })
+        .expect(200);
+
+      const shownBefore = await shownTime(futureId);
+      await request(server)
+        .patch(`/api/v1/admin/cities/${eventCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: null, existingEvents: 'keep_clock' })
+        .expect(200);
+
+      expect(await shownTime(futureId)).toBe(shownBefore);
+
+      // The Anchorage set and clear on stage left no trace at all, which is
+      // why this is audited now.
+      const entries = await inTenant(TEST_TENANT_ID, () =>
+        prisma.audit_log.findMany({ where: { action: 'city_timezone_changed' } }),
+      );
+      expect(entries).toHaveLength(2);
+    });
+
+    it('shows the community zone on the admin list, so a row can say what it inherits', async () => {
+      const res = await request(server)
+        .get('/api/v1/admin/cities')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .expect(200);
+      expect(res.body.communityTimezone).toBe('America/New_York');
+    });
+  });
+
+  describe('setting a zone', () => {
+    it('reads back the community zone it was given', async () => {
+      await request(server)
+        .patch('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Denver' })
+        .expect(200);
+
+      const res = await request(server)
+        .get('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      expect(res.body.timezone).toBe('America/Denver');
+      expect(res.body.isDefault).toBe(false);
+      expect(res.body.label).toBeTruthy();
+    });
+
+    // An offset or an abbreviation cannot express DST, and `EST` is ambiguous
+    // across countries. Rejecting them at the edge keeps an unusable value out
+    // of the column, where the resolver would have to fall back and every time
+    // the community renders would quietly be the wrong one.
+    it.each(['Mars/Olympus', 'EST', 'UTC+5', ''])(
+      'refuses %p rather than storing it',
+      async (bad) => {
+        await request(server)
+          .patch('/api/v1/admin/community/timezone')
+          .set('Host', TEST_TENANT_DOMAIN)
+          .set('Cookie', adminCookie)
+          .send({ timezone: bad })
+          .expect(400);
+      },
+    );
+
+    it('refuses a member and a moderator', async () => {
+      for (const cookie of [memberCookie, moderatorCookie]) {
+        await request(server)
+          .patch('/api/v1/admin/community/timezone')
+          .set('Host', TEST_TENANT_DOMAIN)
+          .set('Cookie', cookie)
+          .send({ timezone: 'America/Denver' })
+          .expect(403);
+      }
+    });
+
+    // Three states on the city override, which is the contract a stored
+    // credential uses: absent leaves it alone, null clears it, a string sets
+    // it. Without the middle one there is no way to stop overriding that is
+    // distinguishable from not touching the field.
+    it('sets, keeps and clears a city override', async () => {
+      await request(server)
+        .patch(`/api/v1/admin/cities/${homeCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Los_Angeles' })
+        .expect(200);
+      expect(
+        (await inTenant(TEST_TENANT_ID, () =>
+          prisma.cities.findFirstOrThrow({ where: { id: homeCity.id } }),
+        )).timezone,
+      ).toBe('America/Los_Angeles');
+
+      // A rename that says nothing about the zone must not disturb it.
+      await request(server)
+        .patch(`/api/v1/admin/cities/${homeCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ name: 'Renamed Only' })
+        .expect(200);
+      expect(
+        (await inTenant(TEST_TENANT_ID, () =>
+          prisma.cities.findFirstOrThrow({ where: { id: homeCity.id } }),
+        )).timezone,
+      ).toBe('America/Los_Angeles');
+
+      await request(server)
+        .patch(`/api/v1/admin/cities/${homeCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: null })
+        .expect(200);
+      expect(
+        (await inTenant(TEST_TENANT_ID, () =>
+          prisma.cities.findFirstOrThrow({ where: { id: homeCity.id } }),
+        )).timezone,
+      ).toBeNull();
+    });
+
+    it('refuses an unusable city zone rather than storing it', async () => {
+      await request(server)
+        .patch(`/api/v1/admin/cities/${homeCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'Mars/Olympus' })
+        .expect(400);
+    });
+  });
+
 });

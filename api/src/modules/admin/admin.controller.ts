@@ -30,6 +30,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SetRoleDto } from './dto/set-role.dto';
+import { UpdateCommunityTimeZoneDto } from './dto/update-community-timezone.dto';
 import { SetMembershipDto } from './dto/set-membership.dto';
 import { UpdateEmailConfigDto } from './dto/update-email-config.dto';
 import { requireTenantId } from '../../common/tenant/tenant-store';
@@ -43,6 +44,19 @@ import {
 } from './email-config.view';
 import { quotaDayStart, resolveQuotaTimeZone } from '../../common/email/quota-day';
 import { UserRole } from '../../database/enums';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
+import {
+  TimeZoneChangeService,
+  type TimeZoneChangeImpact,
+} from '../../common/tenant/timezone-change.service';
+import { AuditService } from '../audit/audit.service';
+import {
+  DEFAULT_COMMUNITY_TIME_ZONE,
+  isKnownTimeZone,
+  isSelectableTimeZone,
+  zoneAbbreviation,
+} from '../../common/utils/timezone.util';
+import { BadRequestException } from '@nestjs/common';
 import type { users as User } from '@prisma/client';
 
 @Controller('admin')
@@ -59,7 +73,136 @@ export class AdminController {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly tenantResolution: TenantResolutionService,
+    private readonly communityTime: CommunityTimeService,
+    private readonly timeZoneChange: TimeZoneChangeService,
+    private readonly audit: AuditService,
   ) {}
+
+  /**
+   * The community's own timezone — the default every city inherits (v2-98).
+   *
+   * Reads `tenants.timezone` directly rather than through
+   * `CommunityTimeService`, which is the one place that may: the resolver
+   * answers "what zone do we render in", already folding in a city override
+   * and a fallback for an unusable value. This screen edits the stored
+   * setting, so it has to show what is stored.
+   */
+  @Get('community/timezone')
+  @Roles(UserRole.ADMIN)
+  async getCommunityTimeZone(): Promise<{
+    timezone: string;
+    label: string;
+    isDefault: boolean;
+  }> {
+    const tenantId = requireTenantId('community timezone read');
+    const tenant = await this.prisma.tenants.findUnique({
+      where: { id: tenantId },
+      select: { timezone: true },
+    });
+    const timezone = tenant?.timezone ?? DEFAULT_COMMUNITY_TIME_ZONE;
+    return {
+      timezone,
+      label: isKnownTimeZone(timezone) ? zoneAbbreviation(new Date(), timezone) : '',
+      isDefault: timezone === DEFAULT_COMMUNITY_TIME_ZONE,
+    };
+  }
+
+  /**
+   * What moving the community to `timezone` would do to the events already on
+   * the calendar, before anybody commits to it.
+   *
+   * A separate GET rather than a dry-run flag on the PATCH, for the same reason
+   * `cities/:id/retirement-impact` is: the dialog needs the counts while the
+   * admin is still deciding, and a write route that sometimes does not write is
+   * a route whose tests stop meaning anything.
+   */
+  @Get('community/timezone/impact')
+  @Roles(UserRole.ADMIN)
+  async communityTimeZoneImpact(@Query('timezone') timezone: string): Promise<TimeZoneChangeImpact> {
+    if (!timezone || !isSelectableTimeZone(timezone)) {
+      throw new BadRequestException(
+        `"${timezone ?? ''}" is not a timezone this server knows. Use an IANA name such as America/New_York.`,
+      );
+    }
+    const current = await this.getCommunityTimeZone();
+    return this.timeZoneChange.impact({
+      scope: this.timeZoneChange.communityScope(new Date()),
+      from: current.timezone,
+      to: timezone,
+    });
+  }
+
+  /**
+   * Change the community's timezone, and settle what that means for the events
+   * already scheduled (v2-98).
+   *
+   * `events.starts_at` is a stored instant, so leaving it alone moves every
+   * future dinner's *displayed* time -- a 6:30 PM Eastern dinner reads as 3:30
+   * PM after a move to Los Angeles. That is right for a community that has
+   * relocated and wrong for one fixing a setting it had typed in incorrectly,
+   * and only the admin knows which this is, so `existingEvents` is required
+   * whenever the change would touch an event (Rob, 2026-12-13).
+   *
+   * **Transactional with the shift.** The zone and the events it governs are
+   * one change; a failure between them would leave the community reading its
+   * dinners in a zone they were never converted into.
+   */
+  @Patch('community/timezone')
+  @Roles(UserRole.ADMIN)
+  async setCommunityTimeZone(
+    @Body() body: UpdateCommunityTimeZoneDto,
+    @CurrentUser() actor: User,
+  ): Promise<{ timezone: string; label: string; isDefault: boolean }> {
+    if (!isSelectableTimeZone(body.timezone)) {
+      throw new BadRequestException(
+        `"${body.timezone}" is not a timezone this server knows. Use an IANA name such as America/New_York.`,
+      );
+    }
+    const tenantId = requireTenantId('community timezone write');
+    const before = await this.getCommunityTimeZone();
+    const scope = this.timeZoneChange.communityScope(new Date());
+    const impact = await this.timeZoneChange.impact({
+      scope,
+      from: before.timezone,
+      to: body.timezone,
+    });
+
+    // Refused rather than defaulted: either answer rewrites or moves somebody's
+    // dinners, so a client that did not ask must not have one chosen for it.
+    if (impact.affected > 0 && !body.existingEvents) {
+      throw new BadRequestException(
+        `${impact.affected} scheduled event(s) are shown in ${before.timezone}. ` +
+          `Send existingEvents: "keep_clock" to keep the times as typed, or ` +
+          `"keep_instant" to keep the moments and let the shown times change.`,
+      );
+    }
+
+    const mode = body.existingEvents ?? 'keep_instant';
+    const shifted = await this.prisma.$transaction(async (tx) => {
+      await tx.tenants.update({
+        where: { id: tenantId },
+        data: { timezone: body.timezone },
+      });
+      return this.timeZoneChange.shiftExisting(tx, {
+        scope,
+        from: before.timezone,
+        to: body.timezone,
+        mode,
+      });
+    });
+
+    // The resolver caches for a minute, which would make a saved change look
+    // like it had not saved.
+    this.communityTime.invalidate();
+    await this.audit.log({
+      userId: actor.id,
+      action: 'community_timezone_changed',
+      entityType: 'tenant',
+      entityId: tenantId,
+      metadata: { from: before.timezone, to: body.timezone, existingEvents: mode, eventsShifted: shifted },
+    });
+    return this.getCommunityTimeZone();
+  }
 
   @Get('users')
   @Roles(UserRole.ADMIN, UserRole.MODERATOR)

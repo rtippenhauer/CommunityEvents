@@ -1,3 +1,4 @@
+import { DEFAULT_COMMUNITY_TIME_ZONE, wallClockToInstant } from '../../common/utils/timezone.util';
 /**
  * Populates a non-production tenant with enough realistic activity to judge the
  * member directory, the leaderboard, ratings and event history.
@@ -301,7 +302,7 @@ async function seedEvents(
   locations: { id: number; name: string; address: string }[],
   createdById: number,
   count: number,
-): Promise<{ id: number; title: string; eventDate: Date }[]> {
+): Promise<{ id: number; title: string; startsAt: Date }[]> {
   const events = [];
 
   for (let index = 0; index < count; index += 1) {
@@ -326,17 +327,20 @@ async function seedEvents(
           locationAddress: venue.address,
           title,
           description: 'Seeded test event.',
-          eventDate,
-          // A DATE and a TIME column, so both are Dates whose other half is
-          // ignored; 1970-01-01 is the conventional carrier for a bare time.
-          eventTime: new Date('1970-01-01T18:30:00Z'),
+          // One instant now (v2-98): 18:30 on `eventDate` in the seeded
+          // community's zone, which is the schema default.
+          startsAt: wallClockToInstant(
+            eventDate.toISOString().slice(0, 10),
+            '18:30:00',
+            DEFAULT_COMMUNITY_TIME_ZONE,
+          ),
           status: 'published',
           publishedAt: eventDate,
           createdById,
           tenantId: tenant.id,
         },
       }));
-    events.push({ id: event.id, title: event.title, eventDate: event.eventDate });
+    events.push({ id: event.id, title: event.title, startsAt: event.startsAt });
   }
   return events;
 }

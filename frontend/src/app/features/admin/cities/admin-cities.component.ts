@@ -1,4 +1,7 @@
 import { Component, computed, inject, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
+import { CommunityTimeService } from '../../../core/services/community-time.service';
+import { TimeZoneSelectComponent } from '../shared/timezone-select.component';
+import { CommunityTimeZoneEditor } from '../shared/community-timezone-editor.service';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
@@ -41,6 +44,7 @@ interface CityRow extends AdminCity {
     MatSlideToggleModule,
     MatTooltipModule,
     MatSnackBarModule,
+    TimeZoneSelectComponent,
   ],
   template: `
     <div class="cities-container">
@@ -84,6 +88,23 @@ interface CityRow extends AdminCity {
         </p>
       </div>
 
+      <!-- The zone every city without an override inherits. It lives here as
+           well as on Site Settings because this is the screen where an admin
+           reads the per-city overrides, and an override only means anything
+           against the thing it overrides (Rob, 2026-12-13). -->
+      <div class="feature-card">
+        <app-timezone-select
+          label="Community time zone"
+          [value]="communityTimezone() || null"
+          [disabled]="savingCommunityZone()"
+          (changed)="changeCommunityZone($event)"
+        />
+        <p class="feature-hint">
+          Every city below uses this unless it sets its own. {{ brand.dinnerPlural() }} are
+          entered and shown in the city's zone, never the viewer's.
+        </p>
+      </div>
+
       @if (loading()) {
         <div class="loading"><mat-spinner diameter="36" /></div>
       } @else if (!cityRows().length) {
@@ -106,6 +127,11 @@ interface CityRow extends AdminCity {
                 }
               </div>
 
+              <p class="city-zone">
+                <mat-icon inline>schedule</mat-icon>
+                &ngsp;{{ zoneLabel(city) }}
+              </p>
+
               <div class="city-stats">
                 <div class="stat">
                   <span class="stat-value">{{ city.totalMembers }}</span>
@@ -119,7 +145,7 @@ interface CityRow extends AdminCity {
 
               <div class="city-actions">
                 <button mat-button (click)="openEdit(city)">
-                  <mat-icon>edit</mat-icon> Rename
+                  <mat-icon>edit</mat-icon> Edit
                 </button>
                 @if (city.isActive && city.isDefault !== true) {
                   <button
@@ -219,6 +245,19 @@ interface CityRow extends AdminCity {
           font-size: 1.1rem;
         }
       }
+      .city-zone {
+        display: flex;
+        align-items: center;
+        margin: 0 0 0.5rem;
+        font-size: 0.8125rem;
+        opacity: 0.8;
+      }
+      .city-zone mat-icon {
+        font-size: 1rem;
+        height: 1rem;
+        width: 1rem;
+        margin-right: 0.15rem;
+      }
       .city-stats {
         display: flex;
         gap: 24px;
@@ -273,6 +312,8 @@ export class AdminCitiesComponent implements OnInit {
   private readonly citiesAdminService = inject(CitiesAdminService);
   private readonly cityService = inject(CityService);
   private readonly dialog = inject(MatDialog);
+  private readonly communityTime = inject(CommunityTimeService);
+  private readonly zoneEditor = inject(CommunityTimeZoneEditor);
   private readonly snackBar = inject(MatSnackBar);
   readonly brand = inject(BrandConfigService);
 
@@ -282,6 +323,9 @@ export class AdminCitiesComponent implements OnInit {
   private readonly cities = signal<AdminCity[]>([]);
   private readonly users = signal<AdminUser[]>([]);
   readonly cityRows = signal<CityRow[]>([]);
+  /** The community's own zone — what a city without an override is shown in. */
+  readonly communityTimezone = signal<string>('');
+  readonly savingCommunityZone = signal(false);
 
   ngOnInit(): void {
     this.refresh();
@@ -296,6 +340,7 @@ export class AdminCitiesComponent implements OnInit {
       .then(([response, users]) => {
         this.cities.set(response?.cities ?? []);
         this.enabled.set(response?.enabled ?? false);
+        this.communityTimezone.set(response?.communityTimezone ?? '');
         this.users.set(users ?? []);
         this.buildRows();
         this.loading.set(false);
@@ -351,8 +396,52 @@ export class AdminCitiesComponent implements OnInit {
     this.openDialog({});
   }
 
+  /**
+   * Changes the zone every city here inherits, through the same preview and
+   * confirmation Site Settings uses -- it is the same write, and a second copy
+   * of the flow is how one of them ends up skipping the confirmation.
+   */
+  changeCommunityZone(timezone: string): void {
+    if (!timezone || timezone === this.communityTimezone()) return;
+    this.savingCommunityZone.set(true);
+    this.zoneEditor.change(timezone).subscribe({
+      next: (zone) => {
+        this.savingCommunityZone.set(false);
+        // null is a cancel at the confirmation; the picker reads from the
+        // signal, so leaving it alone puts the old zone back on screen.
+        if (!zone) {
+          this.communityTimezone.update((current) => current);
+          return;
+        }
+        this.communityTimezone.set(zone.timezone);
+        // Every inheriting row's label just changed, and events may have moved.
+        this.refresh();
+      },
+      error: () => {
+        this.savingCommunityZone.set(false);
+        this.communityTimezone.update((current) => current);
+        this.snackBar.open('Could not save the time zone', 'Dismiss', { duration: 4000 });
+      },
+    });
+  }
+
   openEdit(city: AdminCity): void {
-    this.openDialog({ city });
+    this.openDialog({ city, communityTimezone: this.communityTimezone() });
+  }
+
+  /**
+   * What time this city's events print at, and whether that is its own choice.
+   *
+   * Spelled out on the row rather than hidden in the edit dialog: a community
+   * spanning two zones has to be able to see which city is in which without
+   * opening three dialogs (Rob, 2026-12-13).
+   */
+  zoneLabel(city: AdminCity): string {
+    const community = this.communityTimezone();
+    if (city.timezone) return this.communityTime.describeZone(city.timezone);
+    return community
+      ? `${this.communityTime.describeZone(community)} — community default`
+      : 'Community default';
   }
 
   openRetire(city: AdminCity): void {

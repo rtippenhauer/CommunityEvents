@@ -965,7 +965,7 @@ ${emailFooterRows({
       await this.prisma.$executeRaw`
         INSERT INTO email_log_views
           (tenant_id, viewed_on, views, opens, deepest_age_days, deepest_open_age_days, last_viewed_at)
-        VALUES (${tenantId}, CURDATE(), ${views}, ${opens}, ${listAge}, ${openAge}, ${now})
+        VALUES (${tenantId}, UTC_DATE(), ${views}, ${opens}, ${listAge}, ${openAge}, ${now})
         ON DUPLICATE KEY UPDATE
           views = views + ${views},
           opens = opens + ${opens},

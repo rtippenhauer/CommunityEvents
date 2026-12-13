@@ -15,6 +15,7 @@ import { toPublicUser } from '../../common/utils/public-user.util';
 import { LocationVisibilityService } from '../../common/services/location-visibility.service';
 import { AppConfigService } from '../app-config/app-config.service';
 import { refreshUpcomingEventLocations } from '../../common/utils/event-location-snapshot.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 
 // What these reads return: the row plus the relations the responses have
 // always carried. The moderator-only columns stay omitted by PrismaService
@@ -86,6 +87,7 @@ export class LocationsService {
     private readonly locationVisibility: LocationVisibilityService,
     private readonly appConfigService: AppConfigService,
     private readonly cities: CitiesService,
+    private readonly communityTime: CommunityTimeService,
   ) {}
 
   async findAll(query: LocationQuery): Promise<LocationListRow[]> {
@@ -224,7 +226,7 @@ export class LocationsService {
     // Upcoming dinners here pick up the new name/address; past ones keep theirs.
     // The term is only read when the name actually changed, since it is only
     // needed to recognise a title this app generated.
-    await refreshUpcomingEventLocations(this.prisma, updated, {
+    await refreshUpcomingEventLocations(this.prisma, updated, await this.communityTime.zoneFor(), {
       previousName: location.name,
       dinnerTerm:
         updated.name === location.name

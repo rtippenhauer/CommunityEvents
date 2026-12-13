@@ -1,3 +1,4 @@
+import { DEFAULT_COMMUNITY_TIME_ZONE, wallClockToInstant } from '../../common/utils/timezone.util';
 /**
  * What a demo community contains (v2-14).
  *
@@ -357,10 +358,14 @@ async function seedEvents(
         locationAddress: venue.address,
         title: `${venue.name} dinner`,
         description: 'Seeded demo event.',
-        eventDate,
-        // A DATE and a TIME column, so both arrive as Dates whose other half is
-        // ignored; 1970-01-01 is the conventional carrier for a bare time.
-        eventTime: new Date('1970-01-01T18:30:00Z'),
+        // One instant now (v2-98). The seeded dinner is at 18:30 on
+        // `eventDate` in the community's zone; the demo tenant takes the
+        // schema default, so that is Eastern.
+        startsAt: wallClockToInstant(
+          eventDate.toISOString().slice(0, 10),
+          '18:30:00',
+          DEFAULT_COMMUNITY_TIME_ZONE,
+        ),
         status: 'published',
         publishedAt: opts.past ? eventDate : new Date(),
         createdById,

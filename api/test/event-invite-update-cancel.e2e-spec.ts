@@ -7,7 +7,8 @@ import { createTestApp, truncateAllTables } from './utils/test-app';
 import { seedCity, seedLocation, seedUser } from './utils/seed';
 import { TEST_TENANT_ID } from './setup-env';
 import { EventStatus, RsvpStatus, UserRole } from '../src/database/enums';
-import { unfoldIcs, eventTimeToUtc, toIcsUtcString } from '../src/common/utils/ics.util';
+import { unfoldIcs, toIcsUtcString } from '../src/common/utils/ics.util';
+import { startsAt } from './event-time';
 import type { cities as City, locations as Location } from '@prisma/client';
 
 /**
@@ -210,7 +211,7 @@ describe('Invite update and cancellation (e2e)', () => {
         // The conversion itself is pinned elsewhere (`v2-93`, and `v2-62` for
         // the rendering half). What this line is for is that the REQUEST
         // carries the MOVED start at all.
-        expect(ics).toContain(`DTSTART:${toIcsUtcString(eventTimeToUtc(MOVED_DATE, EVENT_TIME))}`);
+        expect(ics).toContain(`DTSTART:${toIcsUtcString(startsAt(MOVED_DATE, EVENT_TIME))}`);
         expect(sequenceOf(ics!)).toBeGreaterThan(originalSequence);
       }
     });

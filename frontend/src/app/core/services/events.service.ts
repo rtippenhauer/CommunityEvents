@@ -107,8 +107,34 @@ export interface Event {
   title: string;
   description: string | null;
   additionalInfo: string | null;
+  /**
+   * The event's date and time in the COMMUNITY's timezone, not the browser's
+   * (v2-98). These are what the admin typed and what every member sees,
+   * wherever they are: the dinner is in a restaurant, so the restaurant's
+   * clock is the truth.
+   */
   eventDate: string;
   eventTime: string;
+  /**
+   * The community's IANA zone, and the abbreviation to show beside a time
+   * (v2-98).
+   *
+   * `timeZoneLabel` is measured at the EVENT's instant, not at now, so a
+   * January dinner reads EST and a July one EDT. Showing it is what makes the
+   * community's zone defensible to a member reading from somewhere else: an
+   * unlabelled 6:30 PM is a different claim to every viewer.
+   */
+  timeZone: string;
+  timeZoneLabel: string;
+  /**
+   * The same moment as a real UTC instant.
+   *
+   * Added in `v2-98` alongside the pair above, which it is derived from
+   * server-side. Prefer it for anything that has to leave the app -- a
+   * calendar link, an external share -- because a wall-clock with no zone is
+   * resolved by whoever receives it.
+   */
+  startsAt: string;
   status: EventStatus;
   publishedAt: string | null;
   cancelledAt: string | null;
@@ -280,12 +306,25 @@ export class EventsService {
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
   }
 
+  /** Assumed event length — no end time is stored. Mirrors the API's. */
+  private static readonly EVENT_DURATION_MS = 2 * 60 * 60 * 1000;
+
   googleCalendarUrl(event: Event): string {
-    const [y, m, d] = event.eventDate.split('-').map(Number);
-    const [h, min] = event.eventTime.split(':').map(Number);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const startDt = `${y}${pad(m)}${pad(d)}T${pad(h)}${pad(min)}00`;
-    const endDt = `${y}${pad(m)}${pad(d)}T${pad(h + 2)}${pad(min)}00`;
+    // UTC with the trailing `Z`, from the instant (v2-98/v2-62).
+    //
+    // This built a FLOATING `20260714T183000` out of the wall-clock strings,
+    // with no zone marker at all -- Google resolves that in the local time of
+    // whoever clicks it, so a member travelling was invited to 6:30 PM wherever
+    // they were standing rather than 6:30 at the restaurant. It also wrote the
+    // end hour as `pad(h + 2)`, which renders "24" or "25" for a late event
+    // instead of rolling into the next day. The server-side copy of this link
+    // had both defects and was fixed the same way.
+    const toUtcStamp = (iso: string): string => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const start = new Date(event.startsAt);
+    const startDt = toUtcStamp(start.toISOString());
+    const endDt = toUtcStamp(
+      new Date(start.getTime() + EventsService.EVENT_DURATION_MS).toISOString(),
+    );
     const details: string[] = [`🍽️ ${event.locationName}`];
     if (event.description) details.push(event.description);
     if (event.additionalInfo) details.push(event.additionalInfo);

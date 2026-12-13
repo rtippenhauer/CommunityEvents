@@ -10,6 +10,7 @@ import { PrismaService } from '../../database/prisma/prisma.service';
 import { TenantSecretsService } from '../tenant-secrets/tenant-secrets.service';
 import type { location_photos as LocationPhoto } from '@prisma/client';
 import { refreshUpcomingEventLocations } from '../../common/utils/event-location-snapshot.util';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import { AppConfigService } from '../app-config/app-config.service';
 
 /**
@@ -137,6 +138,7 @@ export class EnrichmentService {
     private readonly prisma: PrismaService,
     private readonly secrets: TenantSecretsService,
     private readonly appConfig: AppConfigService,
+    private readonly communityTime: CommunityTimeService,
   ) {
     // This service only ever writes location photos, so point directly at that subfolder
     this.uploadPath = join(configService.get<string>('UPLOAD_PATH') ?? '/app/uploads', 'locations');
@@ -318,7 +320,7 @@ export class EnrichmentService {
     // edit, so it goes through the same helper -- otherwise the imported-name
     // fix v1 PR #41 was written for stays broken whenever enrichment made it.
     if (updates.name || updates.address) {
-      await refreshUpcomingEventLocations(this.prisma, fresh, {
+      await refreshUpcomingEventLocations(this.prisma, fresh, await this.communityTime.zoneFor(), {
         previousName: location.name,
         dinnerTerm:
           fresh.name === location.name

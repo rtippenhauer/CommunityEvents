@@ -1,4 +1,6 @@
 import { INestApplication } from '@nestjs/common';
+import { startsAt } from './event-time';
+import { DEFAULT_COMMUNITY_TIME_ZONE, instantToWallClock } from '../src/common/utils/timezone.util';
 import { createTestApp, truncateAllTables } from './utils/test-app';
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import { runUnscoped, runWithTenant } from '../src/common/tenant/tenant-store';
@@ -681,8 +683,7 @@ describe('DinnerBears import (e2e)', () => {
             locationName: location.name,
             locationAddress: '2 Other St',
             title: "Another community's dinner",
-            eventDate: new Date('2026-05-01T00:00:00Z'),
-            eventTime: new Date('1970-01-01T18:00:00Z'),
+            startsAt: startsAt('2026-05-01', '18:00'),
             status: EventStatus.PUBLISHED,
             createdById: author.id,
           },
@@ -792,12 +793,21 @@ describe('DinnerBears import (e2e)', () => {
     });
 
     it('carries the event date and time without shifting them', async () => {
-      // A bare DATE has no timezone, so a round-trip through a JS Date moves
-      // the dinner by a day either side of midnight.
+      // v1's `event_date` + `event_time` were a wall-clock with the zone
+      // implicit; `starts_at` is the instant that wall-clock names, converted
+      // through the community's own zone (v2-98). 19:00 on 2026-03-14 in New
+      // York is 23:00Z, because that date is inside DST -- reading v1's value
+      // as if it were already UTC is what left the calendar feed five hours
+      // early (v2-62).
       const event = await runWithTenant(tenantId, async () => prisma.events.findFirst());
 
-      expect(event?.eventDate.toISOString().slice(0, 10)).toBe('2026-03-14');
-      expect(event?.eventTime.toISOString().slice(11, 19)).toBe('19:00:00');
+      expect(event?.startsAt.toISOString()).toBe('2026-03-14T23:00:00.000Z');
+      // And it renders back as the wall-clock v1 stored, which is what a
+      // member sees.
+      expect(instantToWallClock(event!.startsAt, DEFAULT_COMMUNITY_TIME_ZONE)).toEqual({
+        date: '2026-03-14',
+        time: '19:00:00',
+      });
     });
 
     it('marks exactly one city default, and it is the lowest source id', async () => {
@@ -1209,8 +1219,7 @@ describe('DinnerBears import (e2e)', () => {
             locationName: location.name,
             locationAddress: '3 Neighbour St',
             title: "Another community's dinner",
-            eventDate: new Date('2026-05-01T00:00:00Z'),
-            eventTime: new Date('1970-01-01T18:00:00Z'),
+            startsAt: startsAt('2026-05-01', '18:00'),
             status: EventStatus.PUBLISHED,
             createdById: author.id,
           },
