@@ -7,6 +7,7 @@ import {
   todayInZone,
   wallClockToInstant,
   isSelectableTimeZone,
+  zoneAbbreviation,
 } from './timezone.util';
 
 const NY = 'America/New_York';
@@ -185,5 +186,86 @@ describe('isSelectableTimeZone', () => {
 
   it.each(['Mars/Olympus', 'UTC+5', ''])('refuses %p, which is not a zone at all', (zone) => {
     expect(isSelectableTimeZone(zone)).toBe(false);
+  });
+});
+
+/**
+ * Zones that do not observe daylight saving (Rob, 2026-12-13).
+ *
+ * Nothing here is a list of which places switch and which do not -- the
+ * offset is **measured** at the instant in question, every time, by asking
+ * `Intl` to render it. That is why Arizona and Saskatchewan need no special
+ * case: their rule is already in the runtime's copy of the IANA database, and
+ * a place that changes its mind is a runtime update rather than a code change.
+ *
+ * This is also what `isSelectableTimeZone` protects. `MST` is a *fixed*
+ * UTC-7 and would give a community in Denver Arizona's behaviour all year,
+ * which is indistinguishable from correct for four months and silently an
+ * hour out for the other eight.
+ */
+describe('daylight saving is measured, never assumed', () => {
+  const JANUARY = '2027-01-15';
+  const JULY = '2027-07-15';
+
+  /** The zone's offset from UTC at a given wall-clock, in hours. */
+  const offsetHours = (date: string, zone: string): number => {
+    const instant = wallClockToInstant(date, '12:00', zone);
+    return (Date.parse(`${date}T12:00:00Z`) - instant.getTime()) / 3_600_000;
+  };
+
+  it.each([
+    // Switches: an hour closer to UTC in summer, and renames itself.
+    ['America/New_York', -5, -4, 'EST', 'EDT'],
+    ['America/Denver', -7, -6, 'MST', 'MDT'],
+    ['America/Chicago', -6, -5, 'CST', 'CDT'],
+  ])('%s moves between winter and summer', (zone, winter, summer, winterName, summerName) => {
+    expect(offsetHours(JANUARY, zone)).toBe(winter);
+    expect(offsetHours(JULY, zone)).toBe(summer);
+    expect(zoneAbbreviation(new Date(`${JANUARY}T18:00:00Z`), zone)).toBe(winterName);
+    expect(zoneAbbreviation(new Date(`${JULY}T18:00:00Z`), zone)).toBe(summerName);
+  });
+
+  it.each([
+    // Arizona, which has sat out daylight saving since 1968.
+    ['America/Phoenix', -7, 'MST'],
+    // Saskatchewan, which is on Central time and never moves off it.
+    ['America/Regina', -6, 'CST'],
+    // Yukon, which stopped switching in 2020 and sits on -7 permanently.
+    // Labelled `GMT-7` rather than `MST`: the runtime has no short name for
+    // it, which is the documented fallback and is what most of the world
+    // gets. A community there sees `GMT-7` beside its times, which is
+    // unlovely but true -- and a label that said `MST` would be claiming a
+    // US zone it is not in.
+    ['America/Whitehorse', -7, 'GMT-7'],
+    ['UTC', 0, 'UTC'],
+  ])('%s stays put all year', (zone, offset, name) => {
+    expect(offsetHours(JANUARY, zone)).toBe(offset);
+    expect(offsetHours(JULY, zone)).toBe(offset);
+    expect(zoneAbbreviation(new Date(`${JANUARY}T18:00:00Z`), zone)).toBe(name);
+    expect(zoneAbbreviation(new Date(`${JULY}T18:00:00Z`), zone)).toBe(name);
+  });
+
+  // The whole point of a community zone: 6:30 PM is 6:30 PM in both months,
+  // and the instant behind it differs by an hour where the zone switches and
+  // not at all where it does not.
+  it('keeps a dinner at 6:30 PM year round, and says which 6:30 it is', () => {
+    const switching = ['2027-01-15', '2027-07-15'].map((date) =>
+      wallClockToInstant(date, '18:30', 'America/Denver'),
+    );
+    const fixed = ['2027-01-15', '2027-07-15'].map((date) =>
+      wallClockToInstant(date, '18:30', 'America/Phoenix'),
+    );
+
+    for (const [winter, summer] of [switching, fixed].map((pair) => pair)) {
+      expect(instantToWallClock(winter, 'UTC').time).toBeTruthy();
+      expect(instantToWallClock(summer, 'UTC').time).toBeTruthy();
+    }
+
+    // Denver's winter 6:30 PM is 01:30 UTC; its summer 6:30 PM is 00:30 UTC.
+    expect(instantToWallClock(switching[0], 'UTC').time).toBe('01:30:00');
+    expect(instantToWallClock(switching[1], 'UTC').time).toBe('00:30:00');
+    // Phoenix's is 01:30 UTC in both: same wall-clock, same instant.
+    expect(instantToWallClock(fixed[0], 'UTC').time).toBe('01:30:00');
+    expect(instantToWallClock(fixed[1], 'UTC').time).toBe('01:30:00');
   });
 });
