@@ -5,7 +5,6 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { MatSelectModule } from '@angular/material/select';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AdminCity, CitiesAdminService } from '../../../core/services/cities-admin.service';
@@ -14,6 +13,7 @@ import {
   type ExistingEventsMode,
 } from '../../../core/services/community-time.service';
 import { MatDialog } from '@angular/material/dialog';
+import { TimeZoneSelectComponent } from '../shared/timezone-select.component';
 import {
   TimeZoneShiftDialogComponent,
   type TimeZoneShiftDialogData,
@@ -48,7 +48,7 @@ export interface CityFormDialogData {
     MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
-    MatSelectModule,
+    TimeZoneSelectComponent,
     MatProgressSpinnerModule,
     MatSnackBarModule,
   ],
@@ -65,19 +65,14 @@ export interface CityFormDialogData {
         </mat-form-field>
 
         @if (data.city) {
-          <mat-form-field appearance="outline">
-            <mat-label>Time zone</mat-label>
-            <mat-select formControlName="timezone">
-              <mat-option value="">{{ inheritLabel() }}</mat-option>
-              @for (zone of zoneOptions; track zone) {
-                <mat-option [value]="zone">{{ zone }}</mat-option>
-              }
-            </mat-select>
-            <mat-hint>
-              Only set this if this city is in a different zone from the rest of the community. If
-              any events are already scheduled here, you'll be asked what should happen to them.
-            </mat-hint>
-          </mat-form-field>
+          <app-timezone-select
+            label="Time zone"
+            [value]="form.controls.timezone.value || null"
+            [inheritLabel]="inheritLabel()"
+            hint="Only set this if this city is in a different zone from the rest of the community.
+              If any events are already scheduled here, you'll be asked what should happen to them."
+            (changed)="form.controls.timezone.setValue($event)"
+          />
         }
       </form>
     </mat-dialog-content>
@@ -125,9 +120,6 @@ export class CityFormDialogComponent {
   private readonly dialog = inject(MatDialog);
 
   saving = false;
-
-  /** Read once; the browser's zone table does not change while a dialog is open. */
-  readonly zoneOptions = this.communityTimeService.availableZones();
 
   /** What inheriting actually resolves to, rather than a bare "same as". */
   inheritLabel(): string {

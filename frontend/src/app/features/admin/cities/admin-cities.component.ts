@@ -1,5 +1,7 @@
 import { Component, computed, inject, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { CommunityTimeService } from '../../../core/services/community-time.service';
+import { TimeZoneSelectComponent } from '../shared/timezone-select.component';
+import { CommunityTimeZoneEditor } from '../shared/community-timezone-editor.service';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
@@ -42,6 +44,7 @@ interface CityRow extends AdminCity {
     MatSlideToggleModule,
     MatTooltipModule,
     MatSnackBarModule,
+    TimeZoneSelectComponent,
   ],
   template: `
     <div class="cities-container">
@@ -82,6 +85,23 @@ interface CityRow extends AdminCity {
               your default city.
             }
           }
+        </p>
+      </div>
+
+      <!-- The zone every city without an override inherits. It lives here as
+           well as on Site Settings because this is the screen where an admin
+           reads the per-city overrides, and an override only means anything
+           against the thing it overrides (Rob, 2026-12-13). -->
+      <div class="feature-card">
+        <app-timezone-select
+          label="Community time zone"
+          [value]="communityTimezone() || null"
+          [disabled]="savingCommunityZone()"
+          (changed)="changeCommunityZone($event)"
+        />
+        <p class="feature-hint">
+          Every city below uses this unless it sets its own. {{ brand.dinnerPlural() }} are
+          entered and shown in the city's zone, never the viewer's.
         </p>
       </div>
 
@@ -293,6 +313,7 @@ export class AdminCitiesComponent implements OnInit {
   private readonly cityService = inject(CityService);
   private readonly dialog = inject(MatDialog);
   private readonly communityTime = inject(CommunityTimeService);
+  private readonly zoneEditor = inject(CommunityTimeZoneEditor);
   private readonly snackBar = inject(MatSnackBar);
   readonly brand = inject(BrandConfigService);
 
@@ -304,6 +325,7 @@ export class AdminCitiesComponent implements OnInit {
   readonly cityRows = signal<CityRow[]>([]);
   /** The community's own zone — what a city without an override is shown in. */
   readonly communityTimezone = signal<string>('');
+  readonly savingCommunityZone = signal(false);
 
   ngOnInit(): void {
     this.refresh();
@@ -372,6 +394,35 @@ export class AdminCitiesComponent implements OnInit {
 
   openCreate(): void {
     this.openDialog({});
+  }
+
+  /**
+   * Changes the zone every city here inherits, through the same preview and
+   * confirmation Site Settings uses -- it is the same write, and a second copy
+   * of the flow is how one of them ends up skipping the confirmation.
+   */
+  changeCommunityZone(timezone: string): void {
+    if (!timezone || timezone === this.communityTimezone()) return;
+    this.savingCommunityZone.set(true);
+    this.zoneEditor.change(timezone).subscribe({
+      next: (zone) => {
+        this.savingCommunityZone.set(false);
+        // null is a cancel at the confirmation; the picker reads from the
+        // signal, so leaving it alone puts the old zone back on screen.
+        if (!zone) {
+          this.communityTimezone.update((current) => current);
+          return;
+        }
+        this.communityTimezone.set(zone.timezone);
+        // Every inheriting row's label just changed, and events may have moved.
+        this.refresh();
+      },
+      error: () => {
+        this.savingCommunityZone.set(false);
+        this.communityTimezone.update((current) => current);
+        this.snackBar.open('Could not save the time zone', 'Dismiss', { duration: 4000 });
+      },
+    });
   }
 
   openEdit(city: AdminCity): void {

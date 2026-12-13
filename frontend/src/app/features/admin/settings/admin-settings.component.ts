@@ -1,5 +1,5 @@
 import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
-import { FormControl, NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -11,11 +11,9 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
-import {
-  TimeZoneShiftDialogComponent,
-  type TimeZoneShiftDialogData,
-} from '../shared/timezone-shift-dialog.component';
+import { MatDialogModule } from '@angular/material/dialog';
+import { TimeZoneSelectComponent } from '../shared/timezone-select.component';
+import { CommunityTimeZoneEditor } from '../shared/community-timezone-editor.service';
 import { AppConfigService, BrandImageSlot } from '../../../core/services/app-config.service';
 import { BrandConfigService } from '../../../core/services/brand-config.service';
 import { AvatarsService, Avatar } from '../../../core/services/avatars.service';
@@ -24,7 +22,6 @@ import { buildImagePrompt } from './image-prompt';
 import {
   CommunityTimeService,
   CommunityTimeZone,
-  type ExistingEventsMode,
 } from '../../../core/services/community-time.service';
 
 const WEEKDAYS = [
@@ -53,6 +50,7 @@ const WEEKDAYS = [
     MatSlideToggleModule,
     MatSnackBarModule,
     MatDialogModule,
+    TimeZoneSelectComponent,
   ],
   template: `
     <div class="settings-admin-container">
@@ -557,17 +555,12 @@ const WEEKDAYS = [
             <mat-card-title>Time Zone</mat-card-title>
           </mat-card-header>
           <mat-card-content>
-            <mat-form-field appearance="outline" class="full-width" subscriptSizing="dynamic">
-              <mat-label>Community time zone</mat-label>
-              <mat-select
-                [formControl]="zoneControl"
-                (selectionChange)="saveTimeZone($event.value)"
-              >
-                @for (zone of zoneOptions; track zone) {
-                  <mat-option [value]="zone">{{ zone }}</mat-option>
-                }
-              </mat-select>
-            </mat-form-field>
+            <app-timezone-select
+              label="Community time zone"
+              [value]="communityZone()?.timezone ?? null"
+              [disabled]="savingZone()"
+              (changed)="saveTimeZone($event)"
+            />
             <p class="cadence-hint">
               @if (communityZone(); as z) {
                 Event times are entered and shown in this zone
@@ -999,7 +992,7 @@ export class AdminSettingsComponent implements OnInit {
   private readonly fb = inject(NonNullableFormBuilder);
   private readonly demoService = inject(DemoService);
   private readonly communityTimeService = inject(CommunityTimeService);
-  private readonly dialog = inject(MatDialog);
+  private readonly zoneEditor = inject(CommunityTimeZoneEditor);
 
   readonly loading = signal(true);
   readonly saving = signal(false);
@@ -1090,15 +1083,7 @@ export class AdminSettingsComponent implements OnInit {
   /** The community's stored zone, or null until the first load returns. */
   readonly communityZone = signal<CommunityTimeZone | null>(null);
   readonly savingZone = signal(false);
-  /**
-   * The picker's own value, so that cancelling the confirmation dialog can put
-   * it back. A one-way `[value]` could not: the control already holds the new
-   * zone, so re-binding the old string it never saw is a no-op and the select
-   * goes on showing a zone that was never saved.
-   */
-  readonly zoneControl = new FormControl<string | null>(null);
   /** Read once: the browser's zone table does not change while the page is open. */
-  readonly zoneOptions = this.communityTimeService.availableZones();
 
   readonly form = this.fb.group({
     // Must match SITE_SETTING_DEFAULTS.brand_name on the API. When these
@@ -1134,10 +1119,7 @@ export class AdminSettingsComponent implements OnInit {
     // Its own request: the zone is a `tenants` column, not an `app_config`
     // row, so it does not arrive with the site settings.
     this.communityTimeService.get().subscribe({
-      next: (zone) => {
-        this.communityZone.set(zone);
-        this.zoneControl.setValue(zone.timezone, { emitEvent: false });
-      },
+      next: (zone) => this.communityZone.set(zone),
       error: () => this.snackBar.open('Could not load the time zone', 'Dismiss', { duration: 4000 }),
     });
 
@@ -1321,64 +1303,19 @@ export class AdminSettingsComponent implements OnInit {
     const previous = this.communityZone()?.timezone ?? null;
     if (!timezone || timezone === previous) return;
     this.savingZone.set(true);
-    this.zoneControl.disable({ emitEvent: false });
 
-    // Asked before saving, not after: once the stored moments have been left
-    // alone there is no record of what the wall-clocks used to be, so the
-    // choice cannot be revisited by changing the zone back.
-    this.communityTimeService.impact(timezone).subscribe({
-      next: (impact) => {
-        if (impact.affected === 0) {
-          this.commitTimeZone(timezone, undefined, previous);
-          return;
-        }
-        this.dialog
-          .open(TimeZoneShiftDialogComponent, {
-            data: { scopeLabel: 'community', impact } satisfies TimeZoneShiftDialogData,
-            width: '560px',
-            maxWidth: '95vw',
-          })
-          .afterClosed()
-          .subscribe((mode?: ExistingEventsMode | null) => {
-            if (!mode) {
-              // Cancelled: the select is showing a zone nothing saved.
-              this.savingZone.set(false);
-              this.zoneControl.enable({ emitEvent: false });
-              this.zoneControl.setValue(previous, { emitEvent: false });
-              return;
-            }
-            this.commitTimeZone(timezone, mode, previous);
-          });
-      },
-      error: () => {
-        this.savingZone.set(false);
-        this.zoneControl.enable({ emitEvent: false });
-        this.snackBar.open('Could not check the time zone change', 'Dismiss', { duration: 4000 });
-      },
-    });
-  }
-
-  private commitTimeZone(
-    timezone: string,
-    mode: ExistingEventsMode | undefined,
-    previous: string | null,
-  ): void {
-    this.savingZone.set(true);
-    this.communityTimeService.set(timezone, mode).subscribe({
+    this.zoneEditor.change(timezone).subscribe({
       next: (zone) => {
-        this.communityZone.set(zone);
-        this.zoneControl.setValue(zone.timezone, { emitEvent: false });
-        this.zoneControl.enable({ emitEvent: false });
         this.savingZone.set(false);
-        const moved = mode === 'keep_clock' ? ', events kept at their times' : '';
-        this.snackBar.open(`Time zone set to ${zone.timezone}${moved}`, 'Dismiss', {
-          duration: 4000,
-        });
+        // null means the admin cancelled at the confirmation; the picker reads
+        // from `communityZone`, so leaving it untouched puts it back.
+        if (!zone) return;
+        this.communityZone.set(zone);
+        this.snackBar.open(`Time zone set to ${zone.timezone}`, 'Dismiss', { duration: 4000 });
       },
       error: () => {
         this.savingZone.set(false);
-        this.zoneControl.enable({ emitEvent: false });
-        this.zoneControl.setValue(previous, { emitEvent: false });
+        this.communityZone.update((zone) => (zone ? { ...zone } : zone));
         this.snackBar.open('Could not save the time zone', 'Dismiss', { duration: 4000 });
       },
     });
