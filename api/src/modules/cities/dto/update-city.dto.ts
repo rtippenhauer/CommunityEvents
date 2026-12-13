@@ -1,4 +1,5 @@
-import { IsInt, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import type { ExistingEventsMode } from '../../../common/tenant/timezone-change.service';
 
 export class UpdateCityDto {
   @IsString()
@@ -25,6 +26,15 @@ export class UpdateCityDto {
   @MinLength(1)
   @MaxLength(64)
   timezone?: string | null;
+
+  /**
+   * What to do with this city's already-scheduled events when the override
+   * moves (v2-98). Required whenever the change would touch one; see
+   * `ExistingEventsMode` for why there is no default.
+   */
+  @IsIn(['keep_clock', 'keep_instant'])
+  @IsOptional()
+  existingEvents?: ExistingEventsMode;
 }
 
 /**

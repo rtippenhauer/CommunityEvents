@@ -1,17 +1,22 @@
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import type { ExistingEventsMode } from '../../../common/tenant/timezone-change.service';
 
-/**
- * The community's timezone (v2-98).
- *
- * An IANA name such as `America/New_York`, not an offset and not an
- * abbreviation: an offset cannot express DST, and `EST` is ambiguous across
- * countries. The value is checked against the runtime's own zone table in the
- * controller rather than against a list kept here — a list in the code would
- * be a second thing to update whenever the zone database moves.
- */
 export class UpdateCommunityTimeZoneDto {
   @IsString()
   @MinLength(1)
   @MaxLength(64)
   timezone!: string;
+
+  /**
+   * What to do with the events already on the calendar (v2-98).
+   *
+   * **Required whenever the change would touch one**, and the request is
+   * refused without it rather than defaulting. Either answer silently rewrites
+   * or silently moves somebody's dinners, so an older client that does not know
+   * to ask must fail loudly instead of picking for the admin. Optional only
+   * when nothing is affected, where both modes do the same nothing.
+   */
+  @IsIn(['keep_clock', 'keep_instant'])
+  @IsOptional()
+  existingEvents?: ExistingEventsMode;
 }

@@ -45,6 +45,10 @@ import {
 import { quotaDayStart, resolveQuotaTimeZone } from '../../common/email/quota-day';
 import { UserRole } from '../../database/enums';
 import { CommunityTimeService } from '../../common/tenant/community-time.service';
+import {
+  TimeZoneChangeService,
+  type TimeZoneChangeImpact,
+} from '../../common/tenant/timezone-change.service';
 import { AuditService } from '../audit/audit.service';
 import {
   DEFAULT_COMMUNITY_TIME_ZONE,
@@ -70,6 +74,7 @@ export class AdminController {
     private readonly config: ConfigService,
     private readonly tenantResolution: TenantResolutionService,
     private readonly communityTime: CommunityTimeService,
+    private readonly timeZoneChange: TimeZoneChangeService,
     private readonly audit: AuditService,
   ) {}
 
@@ -103,13 +108,44 @@ export class AdminController {
   }
 
   /**
-   * Change the community's timezone.
+   * What moving the community to `timezone` would do to the events already on
+   * the calendar, before anybody commits to it.
    *
-   * **This does not move any event.** `events.starts_at` is a stored instant,
-   * so a dinner keeps happening at the same moment and only the wall-clock it
-   * is *described* by changes — a 6:30 PM Eastern dinner reads as 3:30 PM
-   * after a move to Los Angeles. That is the honest behaviour for a community
-   * that has genuinely relocated, and the screen says so before saving.
+   * A separate GET rather than a dry-run flag on the PATCH, for the same reason
+   * `cities/:id/retirement-impact` is: the dialog needs the counts while the
+   * admin is still deciding, and a write route that sometimes does not write is
+   * a route whose tests stop meaning anything.
+   */
+  @Get('community/timezone/impact')
+  @Roles(UserRole.ADMIN)
+  async communityTimeZoneImpact(@Query('timezone') timezone: string): Promise<TimeZoneChangeImpact> {
+    if (!timezone || !isSelectableTimeZone(timezone)) {
+      throw new BadRequestException(
+        `"${timezone ?? ''}" is not a timezone this server knows. Use an IANA name such as America/New_York.`,
+      );
+    }
+    const current = await this.getCommunityTimeZone();
+    return this.timeZoneChange.impact({
+      scope: this.timeZoneChange.communityScope(new Date()),
+      from: current.timezone,
+      to: timezone,
+    });
+  }
+
+  /**
+   * Change the community's timezone, and settle what that means for the events
+   * already scheduled (v2-98).
+   *
+   * `events.starts_at` is a stored instant, so leaving it alone moves every
+   * future dinner's *displayed* time -- a 6:30 PM Eastern dinner reads as 3:30
+   * PM after a move to Los Angeles. That is right for a community that has
+   * relocated and wrong for one fixing a setting it had typed in incorrectly,
+   * and only the admin knows which this is, so `existingEvents` is required
+   * whenever the change would touch an event (Rob, 2026-12-13).
+   *
+   * **Transactional with the shift.** The zone and the events it governs are
+   * one change; a failure between them would leave the community reading its
+   * dinners in a zone they were never converted into.
    */
   @Patch('community/timezone')
   @Roles(UserRole.ADMIN)
@@ -123,14 +159,38 @@ export class AdminController {
       );
     }
     const tenantId = requireTenantId('community timezone write');
-    const before = await this.prisma.tenants.findUnique({
-      where: { id: tenantId },
-      select: { timezone: true },
+    const before = await this.getCommunityTimeZone();
+    const scope = this.timeZoneChange.communityScope(new Date());
+    const impact = await this.timeZoneChange.impact({
+      scope,
+      from: before.timezone,
+      to: body.timezone,
     });
-    await this.prisma.tenants.update({
-      where: { id: tenantId },
-      data: { timezone: body.timezone },
+
+    // Refused rather than defaulted: either answer rewrites or moves somebody's
+    // dinners, so a client that did not ask must not have one chosen for it.
+    if (impact.affected > 0 && !body.existingEvents) {
+      throw new BadRequestException(
+        `${impact.affected} scheduled event(s) are shown in ${before.timezone}. ` +
+          `Send existingEvents: "keep_clock" to keep the times as typed, or ` +
+          `"keep_instant" to keep the moments and let the shown times change.`,
+      );
+    }
+
+    const mode = body.existingEvents ?? 'keep_instant';
+    const shifted = await this.prisma.$transaction(async (tx) => {
+      await tx.tenants.update({
+        where: { id: tenantId },
+        data: { timezone: body.timezone },
+      });
+      return this.timeZoneChange.shiftExisting(tx, {
+        scope,
+        from: before.timezone,
+        to: body.timezone,
+        mode,
+      });
     });
+
     // The resolver caches for a minute, which would make a saved change look
     // like it had not saved.
     this.communityTime.invalidate();
@@ -139,7 +199,7 @@ export class AdminController {
       action: 'community_timezone_changed',
       entityType: 'tenant',
       entityId: tenantId,
-      metadata: { from: before?.timezone ?? null, to: body.timezone },
+      metadata: { from: before.timezone, to: body.timezone, existingEvents: mode, eventsShifted: shifted },
     });
     return this.getCommunityTimeZone();
   }

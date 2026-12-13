@@ -7,9 +7,11 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { CitiesService } from './cities.service';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import { CreateCityDto } from './dto/create-city.dto';
 import { RetireCityDto, UpdateCityDto } from './dto/update-city.dto';
 import { SetCitiesFeatureDto } from './dto/set-cities-feature.dto';
@@ -36,15 +38,22 @@ import type { users as User } from '@prisma/client';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN)
 export class CitiesAdminController {
-  constructor(private readonly citiesService: CitiesService) {}
+  constructor(
+    private readonly citiesService: CitiesService,
+    private readonly communityTime: CommunityTimeService,
+  ) {}
 
   @Get()
   async findAll() {
-    const [cities, enabled] = await Promise.all([
+    const [cities, enabled, communityTimezone] = await Promise.all([
       this.citiesService.findAllAdmin(),
       this.citiesService.isEnabled(),
+      // Sent once rather than resolved per row: every city that does not
+      // override inherits this, and the list has to be able to say so instead
+      // of showing a blank where a zone should be (Rob, 2026-12-13).
+      this.communityTime.zoneFor({ cityId: null }),
     ]);
-    return { cities, enabled };
+    return { cities, enabled, communityTimezone };
   }
 
   @Post()
@@ -53,8 +62,22 @@ export class CitiesAdminController {
   }
 
   @Patch(':id')
-  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateCityDto) {
-    return this.citiesService.update(id, dto);
+  update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateCityDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.citiesService.update(id, dto, user.id);
+  }
+
+  /**
+   * What changing this city's zone would do to the events already scheduled in
+   * it. An empty `timezone` means clearing the override back to the
+   * community's, which is a change like any other.
+   */
+  @Get(':id/timezone-impact')
+  timeZoneImpact(@Param('id', ParseIntPipe) id: number, @Query('timezone') timezone?: string) {
+    return this.citiesService.timeZoneImpact(id, timezone?.trim() ? timezone.trim() : null);
   }
 
   /**

@@ -9,10 +9,20 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AdminCity, CitiesAdminService } from '../../../core/services/cities-admin.service';
-import { CommunityTimeService } from '../../../core/services/community-time.service';
+import {
+  CommunityTimeService,
+  type ExistingEventsMode,
+} from '../../../core/services/community-time.service';
+import { MatDialog } from '@angular/material/dialog';
+import {
+  TimeZoneShiftDialogComponent,
+  type TimeZoneShiftDialogData,
+} from '../shared/timezone-shift-dialog.component';
 
 export interface CityFormDialogData {
   city?: AdminCity;
+  /** The community's own zone, so the picker can name what "inherit" means. */
+  communityTimezone?: string;
 }
 
 /**
@@ -58,14 +68,14 @@ export interface CityFormDialogData {
           <mat-form-field appearance="outline">
             <mat-label>Time zone</mat-label>
             <mat-select formControlName="timezone">
-              <mat-option value="">Same as the community</mat-option>
+              <mat-option value="">{{ inheritLabel() }}</mat-option>
               @for (zone of zoneOptions; track zone) {
                 <mat-option [value]="zone">{{ zone }}</mat-option>
               }
             </mat-select>
             <mat-hint>
-              Only set this if this city is in a different zone from the rest of the community.
-              Changing it does not move any event.
+              Only set this if this city is in a different zone from the rest of the community. If
+              any events are already scheduled here, you'll be asked what should happen to them.
             </mat-hint>
           </mat-form-field>
         }
@@ -112,11 +122,20 @@ export class CityFormDialogComponent {
   private readonly citiesAdminService = inject(CitiesAdminService);
   private readonly communityTimeService = inject(CommunityTimeService);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
 
   saving = false;
 
   /** Read once; the browser's zone table does not change while a dialog is open. */
   readonly zoneOptions = this.communityTimeService.availableZones();
+
+  /** What inheriting actually resolves to, rather than a bare "same as". */
+  inheritLabel(): string {
+    const community = this.data.communityTimezone;
+    return community
+      ? `Same as the community — ${this.communityTimeService.describeZone(community)}`
+      : 'Same as the community';
+  }
 
   readonly form = this.fb.group({
     name: [this.data.city?.name ?? '', [Validators.required, Validators.maxLength(100)]],
@@ -128,6 +147,45 @@ export class CityFormDialogComponent {
 
   save(): void {
     if (this.form.invalid) return;
+    const { timezone } = this.form.getRawValue();
+    const city = this.data.city;
+    const next = timezone === '' ? null : timezone;
+    const movingZone = !!city && next !== (city.timezone ?? null);
+
+    // The zone is only asked about when it actually moved: renaming a city
+    // should not interrogate an admin about dinners.
+    if (!movingZone) {
+      this.commit(undefined);
+      return;
+    }
+
+    this.saving = true;
+    this.citiesAdminService.timezoneImpact(city!.id, next).subscribe({
+      next: (impact) => {
+        if (impact.affected === 0) {
+          this.commit(undefined);
+          return;
+        }
+        this.saving = false;
+        this.dialog
+          .open(TimeZoneShiftDialogComponent, {
+            data: { scopeLabel: city!.name, impact } satisfies TimeZoneShiftDialogData,
+            width: '560px',
+            maxWidth: '95vw',
+          })
+          .afterClosed()
+          .subscribe((mode?: ExistingEventsMode | null) => {
+            if (mode) this.commit(mode);
+          });
+      },
+      error: () => {
+        this.saving = false;
+        this.snackBar.open('Could not check the time zone change', 'OK', { duration: 5000 });
+      },
+    });
+  }
+
+  private commit(existingEvents: ExistingEventsMode | undefined): void {
     this.saving = true;
     const { name, timezone } = this.form.getRawValue();
 
@@ -135,6 +193,7 @@ export class CityFormDialogComponent {
       ? this.citiesAdminService.update(this.data.city.id, {
           name,
           timezone: timezone === '' ? null : timezone,
+          ...(existingEvents ? { existingEvents } : {}),
         })
       : // A new city inherits the community's zone; the override is set by
         // editing it, so there is one screen that can produce one.

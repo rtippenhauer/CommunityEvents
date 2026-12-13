@@ -1,4 +1,5 @@
 import { Component, computed, inject, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
+import { CommunityTimeService } from '../../../core/services/community-time.service';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
@@ -105,6 +106,11 @@ interface CityRow extends AdminCity {
                   <mat-chip class="chip-inactive">Retired</mat-chip>
                 }
               </div>
+
+              <p class="city-zone">
+                <mat-icon inline>schedule</mat-icon>
+                &ngsp;{{ zoneLabel(city) }}
+              </p>
 
               <div class="city-stats">
                 <div class="stat">
@@ -219,6 +225,19 @@ interface CityRow extends AdminCity {
           font-size: 1.1rem;
         }
       }
+      .city-zone {
+        display: flex;
+        align-items: center;
+        margin: 0 0 0.5rem;
+        font-size: 0.8125rem;
+        opacity: 0.8;
+      }
+      .city-zone mat-icon {
+        font-size: 1rem;
+        height: 1rem;
+        width: 1rem;
+        margin-right: 0.15rem;
+      }
       .city-stats {
         display: flex;
         gap: 24px;
@@ -273,6 +292,7 @@ export class AdminCitiesComponent implements OnInit {
   private readonly citiesAdminService = inject(CitiesAdminService);
   private readonly cityService = inject(CityService);
   private readonly dialog = inject(MatDialog);
+  private readonly communityTime = inject(CommunityTimeService);
   private readonly snackBar = inject(MatSnackBar);
   readonly brand = inject(BrandConfigService);
 
@@ -282,6 +302,8 @@ export class AdminCitiesComponent implements OnInit {
   private readonly cities = signal<AdminCity[]>([]);
   private readonly users = signal<AdminUser[]>([]);
   readonly cityRows = signal<CityRow[]>([]);
+  /** The community's own zone — what a city without an override is shown in. */
+  readonly communityTimezone = signal<string>('');
 
   ngOnInit(): void {
     this.refresh();
@@ -296,6 +318,7 @@ export class AdminCitiesComponent implements OnInit {
       .then(([response, users]) => {
         this.cities.set(response?.cities ?? []);
         this.enabled.set(response?.enabled ?? false);
+        this.communityTimezone.set(response?.communityTimezone ?? '');
         this.users.set(users ?? []);
         this.buildRows();
         this.loading.set(false);
@@ -352,7 +375,22 @@ export class AdminCitiesComponent implements OnInit {
   }
 
   openEdit(city: AdminCity): void {
-    this.openDialog({ city });
+    this.openDialog({ city, communityTimezone: this.communityTimezone() });
+  }
+
+  /**
+   * What time this city's events print at, and whether that is its own choice.
+   *
+   * Spelled out on the row rather than hidden in the edit dialog: a community
+   * spanning two zones has to be able to see which city is in which without
+   * opening three dialogs (Rob, 2026-12-13).
+   */
+  zoneLabel(city: AdminCity): string {
+    const community = this.communityTimezone();
+    if (city.timezone) return this.communityTime.describeZone(city.timezone);
+    return community
+      ? `${this.communityTime.describeZone(community)} — community default`
+      : 'Community default';
   }
 
   openRetire(city: AdminCity): void {

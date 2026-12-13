@@ -26,8 +26,10 @@ $COMPOSE up -d --wait
 # synchronize()/migrationsRun on every app.init(); Prisma has no connection-time
 # equivalent, so it is an explicit step now — the same one docker/entrypoint.sh
 # runs in the real container.
+# E2E_FILTER narrows the run to matching spec files, for iterating on one
+# suite. The gate before a stage build is still the whole thing, unfiltered.
 echo "==> Running e2e tests"
 (
   cd api
-  npm run test:e2e
+  npm run test:e2e -- ${E2E_FILTER:-}
 )

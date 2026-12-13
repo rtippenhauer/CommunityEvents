@@ -1,6 +1,10 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import type {
+  ExistingEventsMode,
+  TimeZoneChangeImpact,
+} from './community-time.service';
 
 export interface AdminCity {
   id: number;
@@ -25,6 +29,12 @@ export interface AdminCity {
 export interface AdminCitiesResponse {
   cities: AdminCity[];
   enabled: boolean;
+  /**
+   * The community's own zone, which every city without an override is shown
+   * in. Sent with the list so a row can say what it inherits rather than
+   * leaving a blank where a zone belongs (Rob, 2026-12-13).
+   */
+  communityTimezone: string;
 }
 
 export interface CreateCityPayload {
@@ -34,6 +44,11 @@ export interface CreateCityPayload {
 
 export interface UpdateCityPayload {
   name?: string;
+  /**
+   * What to do with events already scheduled in this city when the zone moves.
+   * Required by the server whenever the change would touch one.
+   */
+  existingEvents?: ExistingEventsMode;
   /**
    * Omit to leave the override alone, `null` to clear it back to inheriting
    * the community's zone, a string to set it. Three states, so the field is
@@ -74,6 +89,16 @@ export class CitiesAdminService {
 
   reactivate(id: number): Observable<AdminCity> {
     return this.http.post<AdminCity>(`${this.base}/${id}/reactivate`, {});
+  }
+
+  /**
+   * What changing this city's zone would do to the events already scheduled in
+   * it. `null` means clearing the override back to the community's zone.
+   */
+  timezoneImpact(id: number, timezone: string | null): Observable<TimeZoneChangeImpact> {
+    return this.http.get<TimeZoneChangeImpact>(`${this.base}/${id}/timezone-impact`, {
+      params: timezone ? { timezone } : {},
+    });
   }
 
   retirementImpact(id: number): Observable<CityRetirementImpact> {

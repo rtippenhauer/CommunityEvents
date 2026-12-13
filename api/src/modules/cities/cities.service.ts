@@ -8,6 +8,11 @@ import type { cities as City } from '@prisma/client';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { AppConfigService } from '../app-config/app-config.service';
 import { CommunityTimeService } from '../../common/tenant/community-time.service';
+import {
+  TimeZoneChangeService,
+  type TimeZoneChangeImpact,
+} from '../../common/tenant/timezone-change.service';
+import { AuditService } from '../audit/audit.service';
 import { isSelectableTimeZone, wallClockToInstant } from '../../common/utils/timezone.util';
 import { CreateCityDto } from './dto/create-city.dto';
 import { UpdateCityDto } from './dto/update-city.dto';
@@ -39,6 +44,8 @@ export class CitiesService {
     private readonly prisma: PrismaService,
     private readonly appConfig: AppConfigService,
     private readonly communityTime: CommunityTimeService,
+    private readonly timeZoneChange: TimeZoneChangeService,
+    private readonly audit: AuditService,
   ) {}
 
   /** Is this community using cities at all? */
@@ -217,7 +224,33 @@ export class CitiesService {
    * a destination, so it is its own route rather than an `isActive: false` that
    * looks like any other field write.
    */
-  async update(id: number, dto: UpdateCityDto): Promise<City> {
+  /**
+   * What moving this city's override to `timezone` would do to the events
+   * already scheduled in it, before anybody commits to it.
+   *
+   * `null` means "clear the override and inherit the community's", which is a
+   * real change with a real blast radius and the one the Dayton test on stage
+   * went through (2026-12-13).
+   */
+  async timeZoneImpact(id: number, timezone: string | null): Promise<TimeZoneChangeImpact> {
+    const city = await this.findById(id);
+    if (typeof timezone === 'string' && !isSelectableTimeZone(timezone)) {
+      throw new BadRequestException(
+        `"${timezone}" is not a timezone this server knows. Use an IANA name such as America/Denver.`,
+      );
+    }
+    const from = await this.communityTime.zoneFor({ cityId: city.id });
+    // Clearing falls back to the community's, which is what the resolver
+    // answers for a city-less lookup.
+    const to = timezone ?? (await this.communityTime.zoneFor({ cityId: null }));
+    return this.timeZoneChange.impact({
+      scope: this.timeZoneChange.cityScope(id, new Date()),
+      from,
+      to,
+    });
+  }
+
+  async update(id: number, dto: UpdateCityDto, actorId?: number): Promise<City> {
     const city = await this.findById(id);
     const name = dto.name?.trim();
     if (name && name !== city.name) await this.assertNameAvailable(name, id);
@@ -231,17 +264,62 @@ export class CitiesService {
       );
     }
 
-    const updated = await this.prisma.cities.update({
-      where: { id },
-      data: {
-        ...(name ? { name } : {}),
-        ...(timezone === undefined ? {} : { timezone: timezone ?? null }),
-      },
+    // Resolved before anything is written, because the "from" zone is the one
+    // the existing events were entered under and the write destroys it.
+    const movingZone = timezone !== undefined;
+    const impact = movingZone ? await this.timeZoneImpact(id, timezone ?? null) : null;
+    if (impact && impact.affected > 0 && !dto.existingEvents) {
+      throw new BadRequestException(
+        `${impact.affected} scheduled event(s) in ${city.name} are shown in ${impact.from}. ` +
+          `Send existingEvents: "keep_clock" to keep the times as typed, or ` +
+          `"keep_instant" to keep the moments and let the shown times change.`,
+      );
+    }
+    const mode = dto.existingEvents ?? 'keep_instant';
+
+    const { updated, shifted } = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.cities.update({
+        where: { id },
+        data: {
+          ...(name ? { name } : {}),
+          ...(timezone === undefined ? {} : { timezone: timezone ?? null }),
+        },
+      });
+      const moved = impact
+        ? await this.timeZoneChange.shiftExisting(tx, {
+            scope: this.timeZoneChange.cityScope(id, new Date()),
+            from: impact.from,
+            to: impact.to,
+            mode,
+          })
+        : 0;
+      return { updated: row, shifted: moved };
     });
 
     // The resolver caches a city's zone for a minute, so without this the
     // admin saves an override and sees the old times.
-    if (timezone !== undefined) this.communityTime.invalidate();
+    if (movingZone) {
+      this.communityTime.invalidate();
+      // Audited because it moves other people's dinners. The first cut of
+      // v2-98 audited the community's zone and not this one, so the Anchorage
+      // override set and cleared on stage left no trace at all.
+      if (actorId && impact) {
+        await this.audit.log({
+          userId: actorId,
+          action: 'city_timezone_changed',
+          entityType: 'city',
+          entityId: id,
+          metadata: {
+            city: city.name,
+            from: impact.from,
+            to: impact.to,
+            override: timezone ?? null,
+            existingEvents: mode,
+            eventsShifted: shifted,
+          },
+        });
+      }
+    }
     return updated;
   }
 

@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { TenantResolutionService } from './tenant-resolution.service';
 import { TenantOAuthService } from './tenant-oauth.service';
 import { CommunityTimeService } from './community-time.service';
+import { TimeZoneChangeService } from './timezone-change.service';
 
 /**
  * Global because the resolution cache must be one instance process-wide — a
@@ -11,7 +12,7 @@ import { CommunityTimeService } from './community-time.service';
  */
 @Global()
 @Module({
-  providers: [TenantResolutionService, TenantOAuthService, CommunityTimeService],
-  exports: [TenantResolutionService, TenantOAuthService, CommunityTimeService],
+  providers: [TenantResolutionService, TenantOAuthService, CommunityTimeService, TimeZoneChangeService],
+  exports: [TenantResolutionService, TenantOAuthService, CommunityTimeService, TimeZoneChangeService],
 })
 export class TenantModule {}
