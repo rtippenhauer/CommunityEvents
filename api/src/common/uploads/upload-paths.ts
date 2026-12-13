@@ -178,3 +178,32 @@ export function randomUploadFilename(originalName: string): string {
   const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
   return `${unique}${extname(originalName)}`;
 }
+
+/**
+ * The pattern a stored attachment reference must match, for a DTO to validate.
+ *
+ * **Both prefixes, deliberately.** Rows written before `v2-61` carry
+ * `/api/uploads/`, rows written after it carry `/api/v1/uploads/`, and a
+ * ticket may cite either -- an older screenshot re-attached to a new report is
+ * the ordinary case. A pattern accepting only the new shape rejects the
+ * history; one accepting only the old shape rejects every new upload, which is
+ * what shipped and what broke both boards: the upload succeeded, the URL came
+ * back correct, and submitting the ticket answered "images must be uploaded
+ * here first" for any screenshot at all.
+ *
+ * Built here rather than written at each DTO because that is the third time a
+ * hand-written prefix has had to be found and corrected (`SetAvatarDto`,
+ * `toAnonSafeUser`, and these two). A regex literal also hides from a search
+ * for the prefix: `\/api\/uploads\/` does not match a grep for
+ * `/api/uploads/`, which is precisely how these two survived the sweep.
+ *
+ * **Not a URL, and no slash past the prefix.** These render as `<img src>` in
+ * front of a community's admins, so an arbitrary URL would be a tracking pixel
+ * or a way to put a chosen image on their screen. Only a filename one of this
+ * app's own upload routes produced is accepted, and the character class
+ * excludes `/`, so it cannot be walked out of the category directory. The
+ * tenant never appears here: it is in the path on disk, not in the URL.
+ */
+export function attachmentPathPattern(category: UploadCategory): RegExp {
+  return new RegExp(`^/api(?:/v1)?/uploads/${category.dir}/[A-Za-z0-9._-]+$`);
+}

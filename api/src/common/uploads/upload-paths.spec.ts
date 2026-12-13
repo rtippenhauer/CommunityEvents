@@ -3,6 +3,7 @@ import { join, sep } from 'path';
 import {
   CANONICAL_UPLOAD_PREFIX,
   LEGACY_UPLOAD_PREFIX,
+  attachmentPathPattern,
   diskPathForStoredUrl,
   parseUploadUrl,
   storedUrlFor,
@@ -172,6 +173,36 @@ describe('upload paths', () => {
         expect(dirs).toContain(join('/srv', 'uploads', category.dir, '11'));
       }
       expect(dirs.some((d) => d.includes('reports'))).toBe(false);
+    });
+  });
+  describe('attachmentPathPattern', () => {
+    // The regression this exists for. Both boards shipped a hand-written
+    // pattern matching only the legacy prefix, so the upload succeeded, the URL
+    // came back correct, and submitting the ticket answered "images must be
+    // uploaded here first" for every screenshot. Asserting the validator
+    // against what the upload route actually returns is the check that fails
+    // the moment the two disagree again.
+    it('accepts exactly what the upload route returns, for every category', () => {
+      for (const category of Object.values(UPLOAD_CATEGORIES)) {
+        const url = storedUrlFor(category, '1791248124628-902350518.png');
+        expect(attachmentPathPattern(category).test(url)).toBe(true);
+      }
+    });
+
+    it('still accepts the legacy prefix, so older screenshots re-attach', () => {
+      const pattern = attachmentPathPattern(UPLOAD_CATEGORIES.feedback);
+      expect(pattern.test('/api/uploads/feedback/feedback-1791248124628-9023.png')).toBe(true);
+      expect(pattern.test('/api/v1/uploads/feedback/feedback-1791248124628-9023.png')).toBe(true);
+    });
+
+    it('refuses another category, an off-site URL and a walked path', () => {
+      const pattern = attachmentPathPattern(UPLOAD_CATEGORIES.feedback);
+      // These render as <img src> in front of a community's admins.
+      expect(pattern.test('/api/v1/uploads/profiles/face.jpg')).toBe(false);
+      expect(pattern.test('https://evil.example/pixel.png')).toBe(false);
+      expect(pattern.test('/api/v1/uploads/feedback/../profiles/face.jpg')).toBe(false);
+      expect(pattern.test('/api/v1/uploads/feedback/sub/face.jpg')).toBe(false);
+      expect(pattern.test('/api/v2/uploads/feedback/face.png')).toBe(false);
     });
   });
 });
