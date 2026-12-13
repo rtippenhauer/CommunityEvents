@@ -52,13 +52,30 @@
  *
  * ## Usage
  *
- * `ts-node` is broken on Node 24, so build first and run the compiled script:
+ * **On a deployment, run it inside the container**, from
+ * `ssh root@192.168.2.241` -- both containers live on Unraid and a dev
+ * machine's Docker does not have them:
+ *
+ *   docker exec CommunityEvents-v2-Stage node /app/dist/migrate-uploads-to-tenants.js
+ *   docker exec CommunityEvents-v2-Stage node /app/dist/migrate-uploads-to-tenants.js --confirm
+ *
+ *   docker exec CommunityEvents-v2-Prod  node /app/dist/migrate-uploads-to-tenants.js
+ *   docker exec CommunityEvents-v2-Prod  node /app/dist/migrate-uploads-to-tenants.js --confirm
+ *
+ * Nothing to pass in: **neither container sets `UPLOAD_PATH`** (checked
+ * 2026-12-13), so the `/app/uploads` default below is the real mount in both,
+ * and `DB_*` are already in the container's environment. The host paths differ
+ * (`communityevents_stage/upload` against `communityevents/uploads`) and the
+ * container paths do not, which is the reason to run it in there rather than
+ * reach the database from outside.
+ *
+ * Locally, `ts-node` is broken on Node 24, so build first:
  *
  *   npm run build
  *   npm run uploads:migrate              # dry run, prints the plan
  *   npm run uploads:migrate -- --confirm # moves the files
  *
- * `UPLOAD_PATH` and the `DB_*` variables must point at the instance being
+ * `UPLOAD_PATH` and the `DB_*` variables must then point at the instance being
  * migrated. **Not `DATABASE_URL`** -- the Prisma CLI reads that one, this
  * script does not, which is the trap in the other direction.
  *

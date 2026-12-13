@@ -5444,12 +5444,33 @@ which category a path names.
 
 #### The migration, hand-tested 2026-12-13
 
-`api/src/migrate-uploads-to-tenants.ts`, `npm run uploads:migrate`. Dry run by
-default; `--confirm` moves. **Not in the container entrypoint, deliberately** —
-the entrypoint starts the app even when a migration fails, so a failure there
-would serve a deployment whose every photograph 404s while reporting itself
-healthy. It is an operator step inside the deploy window, between
-`migrate deploy` and letting traffic in.
+`api/src/migrate-uploads-to-tenants.ts`. Dry run by default; `--confirm`
+moves. **Not in the container entrypoint, deliberately** — the entrypoint
+starts the app even when a migration fails, so a failure there would serve a
+deployment whose every photograph 404s while reporting itself healthy. It is an
+operator step inside the deploy window, between `migrate deploy` and letting
+traffic in.
+
+Run it **inside the container**, from `ssh root@192.168.2.241` — the containers
+are on Unraid and a dev machine's Docker does not have them:
+
+```sh
+# Stage -- dry run first, read the orphan list, then --confirm
+docker exec CommunityEvents-v2-Stage node /app/dist/migrate-uploads-to-tenants.js
+docker exec CommunityEvents-v2-Stage node /app/dist/migrate-uploads-to-tenants.js --confirm
+
+# Production, after stage is confirmed good
+docker exec CommunityEvents-v2-Prod  node /app/dist/migrate-uploads-to-tenants.js
+docker exec CommunityEvents-v2-Prod  node /app/dist/migrate-uploads-to-tenants.js --confirm
+```
+
+No env to pass: **neither container sets `UPLOAD_PATH`** (checked 2026-12-13),
+so the script's `/app/uploads` default is the real mount in both —
+`…/communityevents_stage/upload` on stage and `…/communityevents/uploads` on
+prod, which differ on the host and not inside. `DB_*` come from the container's
+own environment, which is what makes running it in there the right call rather
+than a convenience. `npm run uploads:migrate` is the same thing for a local
+database.
 
 Ownership comes from one query per reference site: the five columns holding an
 upload path, the two holding a JSON array of them, `achievements.icon`'s
@@ -5486,6 +5507,46 @@ Two things the real data settled that a synthetic fixture would not have:
 - **Two tenants (21, 28) have no upload directories at all.** A community that
   uploaded nothing still has to delete cleanly, which is why
   `purgeTenantUploads` uses `rm --force` and has a spec for it.
+
+#### What the real volumes hold, measured 2026-12-13
+
+Read off both containers before deploying, because the hand test's synthetic
+tree was nothing like them.
+
+| | Stage | Production |
+|---|---|---|
+| Files on disk | 1,288 | 1,067 |
+| Referenced by the database | 136 | — |
+| Would move or copy | 151 destinations | — |
+| Left flat in `reports/` | 8 | (no `reports/` yet) |
+| **Orphans, left in place** | **1,138** | — |
+| Root-level files | 12 | 0 |
+
+**Stage's dry run will print 1,138 orphan paths, and that is not a failure.**
+It is this bug's cost, at the scale a volume reaches when communities really
+are deleted: stage has had demos created and destroyed repeatedly and carried
+two import rehearsals, and every one of those deletions orphaned files because
+nothing recorded whose they were. Production's equivalent number was 57,
+swept by hand on 2026-12-05, and production has never had a community deleted.
+Per category on stage: 1,043 `locations`, 68 `branding`, 15 `profiles`, 8
+`feedback`, 4 `custom-icons`.
+
+The counts reconcile exactly — 151 destinations + 8 flat + 1,138 orphans + 12
+root-level accounts for all 1,288 files plus the 21 extra copies — which is the
+check worth repeating against the real dry run.
+
+Two things on disk that the registry does not know about, both harmless and
+both left alone:
+
+- **`restaurants/`, on stage and prod, empty on both.** A directory from before
+  locations were called locations. Nothing writes it and nothing serves it; it
+  is not in `UPLOAD_CATEGORIES`, so the migration ignores it and the purge
+  never touches it. Worth deleting by hand one day, not by this script.
+- **12 root-level files on stage**, the same bug `main.ts` used to document:
+  written to the uploads root by two upload routes and returned under a URL
+  nothing served. Never reachable. Production's ten were quarantined by the
+  2026-12-05 sweep; stage's twelve are still there and the migration does not
+  move them, because nothing can say whose they are.
 
 **21 files are claimed by two communities, and it is not a hypothetical.** All
 21 are tenant 44 (`stage.dinnerbears.com`) and tenant 48
