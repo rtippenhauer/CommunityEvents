@@ -39,7 +39,14 @@ coverage/
 docker/data/
 
 # Uploads
-uploads/
+#
+# Anchored to the repo root (v2-61). A bare `uploads/` matches a directory of
+# that name at ANY depth, which silently excluded the whole of
+# `api/src/common/uploads/` -- the module that serves uploaded files -- from
+# `git add`. Nothing reports an ignored path as missing, so the commit would
+# simply not have contained it.
+/uploads/
+/api/uploads/
 
 # Local-only docs with credentials
 docs/FACEBOOK_VERIFICATION_TODO.md

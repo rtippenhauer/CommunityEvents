@@ -439,4 +439,129 @@ describe('Tenant isolation (e2e)', () => {
       expect(res.body.id).toBe(eventA);
     });
   });
+
+  /**
+   * Uploaded files, which were the one kind of tenant data no extension could
+   * scope (`v2-61`).
+   *
+   * Everything above is enforced by `tenant-scope.extension.ts` and a
+   * `tenant_id` column. An uploaded file is not a row, so it had neither: seven
+   * directories were mounted flat through `useStaticAssets`, nothing in a path
+   * recorded which community a file belonged to, and the mount applied no
+   * guard. A member of one community holding a URL from another could fetch it,
+   * and so could somebody who had never signed in.
+   *
+   * These go through HTTP because that is the only level at which the fix is
+   * observable: the isolation is the serving route resolving a file inside the
+   * asking host's directory, so there is nothing for a Prisma-level test to
+   * look at.
+   */
+  describe('uploaded files over HTTP', () => {
+    const PNG = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+
+    /** Uploads a profile photo on one host and returns its URL. */
+    const uploadPhoto = async (host: string, cookie: string): Promise<string> => {
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/users/me/photo')
+        .set('Host', host)
+        .set('Cookie', cookie)
+        .attach('photo', PNG, 'me.png');
+      expect(res.status).toBe(201);
+      return res.body.url as string;
+    };
+
+    it('serves a member their own community s file', async () => {
+      const cookieA = await inTenant(TEST_TENANT_ID, () => loginAs(app, userA as never));
+      const url = await uploadPhoto(TEST_TENANT_DOMAIN, cookieA);
+
+      const res = await request(app.getHttpServer())
+        .get(url)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', cookieA);
+
+      expect(res.status).toBe(200);
+    });
+
+    /**
+     * The assertion the item exists for. The URL is the one tenant A was just
+     * given and the test above proves it resolves there, so a 404 here is the
+     * scoping and not a broken fixture.
+     */
+    it('404s a file belonging to the other tenant, even for a signed-in member', async () => {
+      const cookieA = await inTenant(TEST_TENANT_ID, () => loginAs(app, userA as never));
+      const cookieB = await inTenant(TENANT_B_ID, () => loginAs(app, userB as never));
+      const urlA = await uploadPhoto(TEST_TENANT_DOMAIN, cookieA);
+
+      const res = await request(app.getHttpServer())
+        .get(urlA)
+        .set('Host', TENANT_B_DOMAIN)
+        .set('Cookie', cookieB);
+
+      expect(res.status).toBe(404);
+    });
+
+    /**
+     * And for a public category, where the resolution is the only protection
+     * there is -- `branding/` must stay fetchable without a session, because
+     * Brevo re-hosts a logo out of a sent mail and the login page renders one
+     * before anybody has signed in.
+     */
+    it('serves a public file on its own host and 404s it on the other', async () => {
+      const cookieA = await inTenant(TEST_TENANT_ID, () => loginAs(app, userA as never));
+      const uploaded = await request(app.getHttpServer())
+        .post('/api/v1/admin/config/branding/image/logo')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', cookieA)
+        .attach('image', PNG, 'logo.png');
+      expect(uploaded.status).toBe(201);
+      const url = uploaded.body.value as string;
+
+      // No cookie at all: the category is public by design.
+      const own = await request(app.getHttpServer()).get(url).set('Host', TEST_TENANT_DOMAIN);
+      expect(own.status).toBe(200);
+
+      const other = await request(app.getHttpServer()).get(url).set('Host', TENANT_B_DOMAIN);
+      expect(other.status).toBe(404);
+    });
+
+    /**
+     * Every upload URL already in the database carries the `/api/uploads/`
+     * prefix the static mounts answered on, including the ones embedded in
+     * rich text where a column-by-column rewrite would have missed them. The
+     * migration moves files and touches no rows, so those URLs have to keep
+     * resolving -- which is what the rewrite in `main.ts` is for.
+     */
+    it('still resolves the legacy prefix the static mounts used', async () => {
+      const cookieA = await inTenant(TEST_TENANT_ID, () => loginAs(app, userA as never));
+      const url = await uploadPhoto(TEST_TENANT_DOMAIN, cookieA);
+      const legacy = url.replace('/api/v1/uploads/', '/api/uploads/');
+
+      const res = await request(app.getHttpServer())
+        .get(legacy)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', cookieA);
+
+      expect(res.status).toBe(200);
+      // And it is still private: the rewrite must not route around the guard.
+      expect(res.headers['cache-control']).toContain('no-store');
+    });
+
+    /** The fault `v2-71` found, at the level where it actually happened. */
+    it('never lets a members-only file be stored by a shared cache', async () => {
+      const cookieA = await inTenant(TEST_TENANT_ID, () => loginAs(app, userA as never));
+      const url = await uploadPhoto(TEST_TENANT_DOMAIN, cookieA);
+
+      const res = await request(app.getHttpServer())
+        .get(url)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', cookieA);
+
+      expect(res.status).toBe(200);
+      expect(res.headers['cache-control']).toBe('private, no-store');
+      expect(res.headers['expires']).toBeUndefined();
+    });
+  });
 });

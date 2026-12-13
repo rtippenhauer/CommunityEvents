@@ -6,6 +6,7 @@ import { PrismaService } from '../../database/prisma/prisma.service';
 import { TenantResolutionService } from '../../common/tenant/tenant-resolution.service';
 import { runUnscoped, runWithTenant } from '../../common/tenant/tenant-store';
 import { purgeTenantRows } from '../../common/tenant/tenant-purge';
+import { purgeTenantUploads } from '../../common/uploads/tenant-upload-purge';
 import { seedDemoTenant } from '../../database/prisma/demo-seed';
 import { resolveRootTenantDomain } from '../../common/utils/tenant-domain.util';
 import { EmailStatus, UserRole, UserStatus } from '../../database/enums';
@@ -546,6 +547,11 @@ export class DemoService {
             { timeout: 120_000, maxWait: 15_000 },
           );
         });
+        // And its files (v2-61). A demo that failed part-way through building
+        // may already have had its branding written -- the seed uploads it --
+        // and nothing else would ever identify those files again once the rows
+        // naming them were gone.
+        await purgeTenantUploads(tenantId);
         this.logger.warn(`Rolled back half-built demo tenant ${tenantId} after: ${why}`);
       } catch (cleanupErr) {
         // Logged loudly rather than swallowed: this is the one state the expiry
@@ -665,6 +671,12 @@ export class DemoService {
             { timeout: 120_000, maxWait: 15_000 },
           );
         });
+        // Uploads after the rows (v2-61). A demo visitor is an admin of the
+        // demo, so they can upload branding, restaurant photographs and a
+        // profile photo of their own -- and a demo is the one community this
+        // deployment deletes routinely rather than once in a lifetime, which
+        // makes it where orphaned files would have accumulated fastest.
+        await purgeTenantUploads(demo.id);
         demos += 1;
         this.logger.log(`Deleted demo ${demo.domain}`);
       } catch (err) {
@@ -804,6 +816,10 @@ export class DemoService {
         { timeout: 120_000, maxWait: 15_000 },
       );
     });
+
+    // See the expiry sweep above, and `purgeTenantUploads` for why this runs
+    // after the rows rather than inside the transaction (v2-61).
+    await purgeTenantUploads(tenant.id);
 
     this.tenantResolution.clearCache();
     this.logger.log(`Demo ${tenant.domain} deleted early by its own admin.`);

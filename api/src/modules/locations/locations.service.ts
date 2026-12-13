@@ -7,6 +7,8 @@ import type {
 } from '@prisma/client';
 import { CitiesService } from '../cities/cities.service';
 import { PrismaService } from '../../database/prisma/prisma.service';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { storedUrlFor } from '../../common/uploads/upload-paths';
 import { ImportSource } from '../../database/enums';
 import { GeocodingService } from './geocoding.service';
 import { CreateLocationDto } from './dto/create-location.dto';
@@ -258,7 +260,7 @@ export class LocationsService {
       _max: { sortOrder: true },
     });
 
-    const url = `/api/uploads/locations/${file.filename}`;
+    const url = storedUrlFor(UPLOAD_CATEGORIES.locations, file.filename);
     return this.prisma.location_photos.create({
       data: {
         locationId,

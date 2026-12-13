@@ -57,10 +57,16 @@ export const locationPhotosPlan: TablePlan = {
   columns: {
     id: custom('Source id is recorded in the id map, never written.'),
     location_id: fk('locationId', 'locations', true),
-    // The file itself is copied by the operator, not by this script: both
-    // deployments serve `/api/uploads/locations`, so the stored path stays
-    // correct and the import does not need to rewrite it. A missing file shows
-    // as a broken image, not as bad data.
+    // The file itself is copied by the operator, not by this script, and the
+    // stored path is carried across unrewritten: `/api/uploads/locations/...`
+    // still resolves here, because v2-61 left every stored upload URL alone and
+    // put the community in the path on disk instead.
+    //
+    // **What the operator copies to changed with that item.** The files go to
+    // `locations/<tenantId>/` under `UPLOAD_PATH`, not to a flat `locations/`.
+    // A file left at the old flat path is not served at all now -- it shows as
+    // a broken image, not as bad data, which is the same failure as a missing
+    // file and just as quiet. See `docs/CUTOVER_PLAN.md`.
     file_path: copy('filePath'),
     file_name: copy('fileName'),
     mime_type: copy('mimeType'),

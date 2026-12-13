@@ -18,11 +18,12 @@ import {
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { tenantScopedStorage } from '../../common/uploads/upload-storage';
+import { storedUrlFor } from '../../common/uploads/upload-paths';
 import type { Request } from 'express';
 import type { FileFilterCallback } from 'multer';
-import { extname, join } from 'path';
-import { mkdirSync } from 'fs';
+import { extname } from 'path';
 import { Response } from 'express';
 import { UsersService } from './users.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
@@ -116,17 +117,11 @@ export class UsersController {
   @Post('me/photo')
   @UseInterceptors(
     FileInterceptor('photo', {
-      storage: diskStorage({
-        destination: (_req, _file, cb) => {
-          const dest = join(process.env.UPLOAD_PATH ?? '/app/uploads', 'profiles');
-          mkdirSync(dest, { recursive: true });
-          cb(null, dest);
-        },
-        filename: (_req, file, cb) => {
-          const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-          cb(null, `${unique}${extname(file.originalname)}`);
-        },
-      }),
+      // Into the asking community's own `profiles/<tenantId>/` (v2-61).
+      // Already the only guarded category before this item; now it is guarded
+      // by the same code as the other seven rather than by the one controller
+      // that happened to get it right.
+      storage: tenantScopedStorage(UPLOAD_CATEGORIES.profiles),
       limits: { fileSize: 5 * 1024 * 1024 },
       fileFilter: (_req: Request, file: Express.Multer.File, cb: FileFilterCallback) => {
         const ext = extname(file.originalname).toLowerCase();
@@ -142,7 +137,7 @@ export class UsersController {
     @CurrentUser() user: User,
     @UploadedFile() file: Express.Multer.File,
   ): Promise<{ url: string }> {
-    const url = `/api/v1/uploads/profiles/${file.filename}`;
+    const url = storedUrlFor(UPLOAD_CATEGORIES.profiles, file.filename);
     await this.usersService.updatePhotoPath(user.id, url);
     return { url };
   }

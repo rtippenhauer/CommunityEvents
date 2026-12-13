@@ -13,10 +13,11 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
-import { diskStorage } from 'multer';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { tenantScopedStorage } from '../../common/uploads/upload-storage';
+import { storedUrlFor } from '../../common/uploads/upload-paths';
 import type { FileFilterCallback } from 'multer';
-import { extname, join } from 'path';
-import { mkdirSync } from 'fs';
+import { extname } from 'path';
 import { AppConfigService } from './app-config.service';
 import { UpdateAppConfigDto } from './dto/update-app-config.dto';
 import { BulkUpdateAppConfigDto } from './dto/bulk-update-app-config.dto';
@@ -71,17 +72,13 @@ const BRAND_IMAGE_SLOTS: Record<
   emailFooter: 'brand_email_footer_url',
 };
 
-const brandImageStorage = diskStorage({
-  destination: (_req, _file, cb) => {
-    const dest = join(process.env.UPLOAD_PATH ?? '/app/uploads', 'branding');
-    mkdirSync(dest, { recursive: true });
-    cb(null, dest);
-  },
-  filename: (_req, file, cb) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${extname(file.originalname)}`);
-  },
-});
+// Into the asking community's own `branding/<tenantId>/` (v2-61). The category
+// stays publicly readable -- Brevo re-hosts a logo from a mail with no session
+// and the login page renders one before there is one -- but a community's
+// artwork is no longer reachable through another community's domain. See
+// `upload-categories.ts`, where that decision is argued rather than inherited
+// from the shape of a static mount.
+const brandImageStorage = tenantScopedStorage(UPLOAD_CATEGORIES.branding);
 
 const imageFilter = (
   _req: any,
@@ -130,9 +127,9 @@ export class AppConfigAdminController {
     return this.appConfigService.getLegalConfig();
   }
 
-  // Uploads a brand image (logo | splash | icon), stores it under
-  // /api/uploads/branding/, and records the resulting path in the matching
-  // app_config row. The unique filename doubles as cache-busting — a new
+  // Uploads a brand image (logo | splash | icon), stores it under the asking
+  // community's own `branding/<tenantId>/` (v2-61), and records the resulting
+  // path in the matching app_config row. The unique filename doubles as cache-busting — a new
   // upload yields a new URL, so clients never serve a stale cached image.
   @Post('branding/image/:slot')
   @UseInterceptors(
@@ -164,7 +161,7 @@ export class AppConfigAdminController {
       }
       throw new BadRequestException('No image uploaded');
     }
-    const url = `/api/uploads/branding/${file.filename}`;
+    const url = storedUrlFor(UPLOAD_CATEGORIES.branding, file.filename);
     await this.appConfigService.updateConfigValue(key, url, user.id);
     return { value: url };
   }

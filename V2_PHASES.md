@@ -5267,7 +5267,8 @@ down payment on that rather than a workaround for it.
 
 ### v2-61 — An uploaded file belongs to no community
 
-**Status:** In Progress — next up after `v2-56`'s merge, 2026-12-06.
+**Status:** In Progress — built 2026-12-13 on `v2-61-tenant-scoped-uploads`,
+not yet on `v2-stage`. See "How it was fixed" below.
 **Found:** by Rob, 2026-12-05, reasoning from the tenant purge to the thing
 underneath it: "that means we can't scope the photos to a tenant, you can see
 other tenants photos."
@@ -5363,6 +5364,138 @@ break.
 **This sweep is not the fix.** It cleans up what the missing ownership record
 has cost so far; the item stays open until a file's community is recoverable
 without the database row.
+
+#### How it was fixed, 2026-12-13
+
+**A file's community is in its path, and the stored URL did not change.** That
+pairing is the whole design. Files move to `<category>/<tenantId>/<name>`;
+every upload URL in the database stays exactly as it is, and the serving route
+resolves a file inside the directory belonging to the tenant the **Host header**
+resolved to.
+
+Three things follow from not putting the tenant in the URL, and each is worth
+more than the tidiness of a self-describing URL:
+
+- **A cross-tenant request is a 404 by construction.** The file is looked for
+  in the asking community's directory, where another community's file is not.
+  Nothing compares two ids, so nothing can forget to; and nothing answers 403,
+  which would confirm the file exists somewhere.
+- **The migration touches no rows.** Upload URLs live in columns *and* inside
+  rich text — `about_story_html`, announcement bodies — which is why the orphan
+  sweep searched a whole `mysqldump` for filename-shaped tokens instead of a
+  column list. A migration that rewrote references could miss one, and a missed
+  reference is a broken photograph with nothing to say which.
+- **Old URLs keep working.** The seven static mounts answered on
+  `/api/uploads/...`, outside the `api/v1` prefix; `ProfilePhotosController`
+  answered on `/api/v1/uploads/profiles/...`. Both shapes are in the database.
+  One rewrite in `main.ts` maps the legacy prefix onto the route's path.
+
+**`useStaticAssets` is gone.** Serving is one route, `UploadsController`, over a
+registry (`common/uploads/upload-categories.ts`) where each of the eight
+categories declares two separate things: whether it is partitioned by tenant,
+and who may read it. Conflating those is how the original bug reads — "served
+to anybody" and "belongs to nobody" are different faults that shared a cause.
+`ProfilePhotosController` was folded in, so the one category that already had a
+guard, a `private, no-store` header and the right idea is now the same code as
+the other seven rather than the one place that got it right.
+
+**Eight `diskStorage` blocks became one factory.** They were identical twelve
+lines in eight files, which is why the fault was uniform: not one of them
+recorded the community, because none of them was where the question got asked.
+An upload with no resolved tenant now **fails** rather than landing somewhere
+unreachable — which is exactly what the ten root-level files in the sweep were.
+
+**Decisions the definition of done asked for, each argued in a comment:**
+
+- **`branding/` stays public.** Brevo re-hosts a logo out of a sent mail with no
+  session, and the login and invite pages render one before there is a session.
+  Both readers are unable to authenticate, so the category cannot require it.
+  What it can require, and now does, is that the request arrive on the
+  community's own host. Branding is published material; nothing a member
+  supplied about themselves is in there.
+- **`feedback/` stops being public.** It was the worst of the seven: pictures
+  members took of their own screens, fetchable by anyone holding the URL. Now a
+  signed-in member of the owning community. This is the audit `v2-71` asked for.
+- **`reports/` is the one category NOT filed under a community**, because
+  `system_reports` is in `GLOBAL_MODELS`: the row outlives the community that
+  filed it and is read by every other community's admins. Partitioning it would
+  be wrong twice — a purge would erase the directory while the report needing it
+  survived, and the admins who are its audience could not resolve it. It gets
+  authentication instead of partitioning (any signed-in user, any community).
+  The residual exposure is chosen: admin-only would break the compose form,
+  where the member who attached the screenshot sees it previewed back.
+
+**The purge now deletes the files, and this was the half that was missing.**
+`purgeTenantUploads` runs after the row transaction commits, in all four places
+that erase a community — the real delete and the demo's three. Rows first, not
+files first, deliberately: a rolled-back transaction that had already deleted
+the files leaves a live community with every image broken and no way back,
+where a failure after the commit leaves one directory to `rm -rf`, which is
+precisely the capability the flat layout did not have. It never throws — the
+community is deleted whether or not a directory unlinked — and the directories
+it removed, and any it could not, go into the audit entry on the root tenant.
+
+**Two prefix assumptions elsewhere would have broken quietly.**
+`SetAvatarDto`'s regex accepted only `/api/uploads/avatars/...`, so a newly
+uploaded preset avatar would have been rejected as malformed; and
+`toAnonSafeUser` keyed "is this a safe-to-show preset" on the same literal, so
+anonymous pages would have started blanking avatars. Both now ask the registry
+which category a path names.
+
+#### The migration, hand-tested 2026-12-13
+
+`api/src/migrate-uploads-to-tenants.ts`, `npm run uploads:migrate`. Dry run by
+default; `--confirm` moves. **Not in the container entrypoint, deliberately** —
+the entrypoint starts the app even when a migration fails, so a failure there
+would serve a deployment whose every photograph 404s while reporting itself
+healthy. It is an operator step inside the deploy window, between
+`migrate deploy` and letting traffic in.
+
+Ownership comes from one query per reference site: the five columns holding an
+upload path, the two holding a JSON array of them, `achievements.icon`'s
+`img:<path>`, and a **pattern scan** of `app_config.config_value`,
+`announcements.body` and `announcement_comments.body` — the sweep's lesson
+applied forwards, since a column list would declare a file orphaned while an
+announcement still displayed it.
+
+**A file no row claims is left exactly where it is** — not moved, not deleted,
+not guessed at, and listed at the end for quarantine by hand. A wrong answer
+here deletes a member's photograph.
+
+**Hand-tested against the current stage backup**
+(`C:\Users\rtipp\Claude\SQL\communityevents_stage`, the per-table dump taken
+2026-12-13 14:26; Rob pointed at it after a first pass against the older
+`communityevents_stage-pre-v2-98` single file, which gave identical counts).
+Eight tenants, loaded into a scratch database on the dev container, with a flat
+uploads tree built from exactly the filenames those rows reference plus four
+planted orphans.
+
+136 referenced files across six categories -- 92 `locations`, 34 `branding`, 6
+`reports`, 2 `custom-icons`, 1 `avatars`, 1 `profiles`. 109 moved, 21 copied, 6
+left flat in `reports/`, 4 orphans untouched; all 157 resulting paths verified
+present, nothing left flat that should have moved. A second `--confirm` run
+reported 151 already in place and moved nothing.
+
+Two things the real data settled that a synthetic fixture would not have:
+
+- **Four `users.profile_photo_path` values are Google OAuth URLs**
+  (`lh3.googleusercontent.com`). `parseUploadUrl` answers null for them, which
+  is what stops the deletion call sites unlinking a path derived from an
+  off-site URL. The same answer protects the 69 `/avatars/bear-*.png` rows that
+  ship in the frontend image -- only 1 of the 70 `avatar` rows is a real upload.
+- **Two tenants (21, 28) have no upload directories at all.** A community that
+  uploaded nothing still has to delete cleanly, which is why
+  `purgeTenantUploads` uses `rm --force` and has a spec for it.
+
+**21 files are claimed by two communities, and it is not a hypothetical.** All
+21 are tenant 44 (`stage.dinnerbears.com`) and tenant 48
+(`demo.dinnerbears.com`), its demo clone — 20 restaurant photographs and one
+profile photo. The demo seed copied rows pointing at the same files rather than
+copying the files. A move would break one of the two references, so the script
+**copies** into each claiming tenant and reports it. Worth knowing separately:
+it means a demo built from a real community shares its files, so deleting the
+demo would have taken the parent's photographs with it had the purge been
+written to follow references instead of the directory.
 
 **Why it did not block the cutover.** The deployment ran one real community
 until 2026-12-05. Cross-tenant reads need a second community whose files are

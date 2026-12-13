@@ -3,6 +3,9 @@ import { ConfigService } from '@nestjs/config';
 
 import { writeFile } from 'fs/promises';
 import { mkdirSync } from 'fs';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { storedUrlFor, uploadDir } from '../../common/uploads/upload-paths';
+import { requireTenantId } from '../../common/tenant/tenant-store';
 import { join } from 'path';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Prisma } from '@prisma/client';
@@ -140,8 +143,31 @@ export class EnrichmentService {
     private readonly appConfig: AppConfigService,
     private readonly communityTime: CommunityTimeService,
   ) {
-    // This service only ever writes location photos, so point directly at that subfolder
-    this.uploadPath = join(configService.get<string>('UPLOAD_PATH') ?? '/app/uploads', 'locations');
+    // The uploads ROOT, not the locations subfolder as it was until v2-61.
+    // The directory a photo goes in now depends on which community is being
+    // enriched, so it cannot be computed once in a constructor -- see
+    // `photoDir` below.
+    this.uploadPath = configService.get<string>('UPLOAD_PATH') ?? '/app/uploads';
+  }
+
+  /**
+   * Where a fetched Google photo is written for the community being enriched
+   * (v2-61).
+   *
+   * **`requireTenantId`, not a fallback.** Every caller of this service is a
+   * request handler, so the context is always open; if that ever stops being
+   * true, failing here is the only safe answer. A photo written outside a
+   * tenant directory is unreachable -- the serving route only ever looks inside
+   * one -- and it is an orphan the moment it is written, which is the condition
+   * this item exists to stop producing. Guessing a tenant would be worse still:
+   * it would file one community's restaurant photographs under another's.
+   */
+  private photoDir(): string {
+    return uploadDir(
+      UPLOAD_CATEGORIES.locations,
+      requireTenantId('writing an enriched location photo'),
+      this.uploadPath,
+    );
   }
 
   /**
@@ -553,13 +579,14 @@ export class EnrichmentService {
         const buffer = Buffer.from(await res.arrayBuffer());
         const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
 
-        mkdirSync(this.uploadPath, { recursive: true });
-        await writeFile(join(this.uploadPath, filename), buffer);
+        const dir = this.photoDir();
+        mkdirSync(dir, { recursive: true });
+        await writeFile(join(dir, filename), buffer);
 
         await this.prisma.location_photos.create({
           data: {
             locationId,
-            filePath: `/api/uploads/locations/${filename}`,
+            filePath: storedUrlFor(UPLOAD_CATEGORIES.locations, filename),
             fileName: filename,
             mimeType: 'image/jpeg',
             sortOrder: startSortOrder + i,
@@ -609,13 +636,14 @@ export class EnrichmentService {
       const buffer = Buffer.from(await res.arrayBuffer());
 
       const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
-      mkdirSync(this.uploadPath, { recursive: true });
-      await writeFile(join(this.uploadPath, filename), buffer);
+      const dir = this.photoDir();
+      mkdirSync(dir, { recursive: true });
+      await writeFile(join(dir, filename), buffer);
 
       await this.prisma.location_photos.create({
         data: {
           locationId,
-          filePath: `/api/uploads/locations/${filename}`,
+          filePath: storedUrlFor(UPLOAD_CATEGORIES.locations, filename),
           fileName: filename,
           mimeType: 'image/jpeg',
           sortOrder: 0,

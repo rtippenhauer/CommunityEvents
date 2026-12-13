@@ -2,12 +2,12 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { join } from 'path';
 import cookieParser = require('cookie-parser');
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { ensureDeploymentKey } from './common/crypto/secret-key-bootstrap';
 import { PrismaService } from './database/prisma/prisma.service';
+import { useLegacyUploadPrefix } from './common/uploads/legacy-upload-prefix';
 
 // Cookie `secure` flags (here and in AuthController) are gated on this exact
 // string. Every deployed instance — prod AND stage — must set NODE_ENV=production;
@@ -122,24 +122,29 @@ async function bootstrap(): Promise<void> {
   // verified by us rather than by Passport. It needs no session store either,
   // which is why removing the middleware first cost nothing.
 
-  const uploadPath = configService.get<string>('UPLOAD_PATH', '/app/uploads');
-
-  // Public upload categories, served as static assets with no auth check.
-  // Profile photos are intentionally excluded — see ProfilePhotosController,
-  // which gates them behind OptionalJwtAuthGuard instead.
-  app.useStaticAssets(join(uploadPath, 'locations'), { prefix: '/api/uploads/locations' });
-  app.useStaticAssets(join(uploadPath, 'achievements'), { prefix: '/api/uploads/achievements' });
-  app.useStaticAssets(join(uploadPath, 'custom-icons'), { prefix: '/api/uploads/custom-icons' });
-  app.useStaticAssets(join(uploadPath, 'branding'), { prefix: '/api/uploads/branding' });
-  app.useStaticAssets(join(uploadPath, 'avatars'), { prefix: '/api/uploads/avatars' });
-  // Added 2026-10-05, after a screenshot attached to a report 404'd on stage.
-  // Both of these used to write to the uploads ROOT and return a URL under
-  // `/api/uploads/`, which nothing serves -- so every attachment was stored
-  // correctly and displayed as a broken image. Serving the root instead would
-  // have "fixed" it by exposing profile photos, which the comment above exists
-  // to prevent; a directory per category is the shape this file already uses.
-  app.useStaticAssets(join(uploadPath, 'reports'), { prefix: '/api/uploads/reports' });
-  app.useStaticAssets(join(uploadPath, 'feedback'), { prefix: '/api/uploads/feedback' });
+  // Uploaded files are NOT static assets any more (v2-61).
+  //
+  // Seven `useStaticAssets` mounts used to live here -- `locations`,
+  // `achievements`, `custom-icons`, `branding`, `avatars`, `reports`,
+  // `feedback` -- each serving a flat directory to anybody who asked, signed
+  // in or not, tenant resolved or not. Nothing in the path or the filename
+  // recorded which community a file belonged to, so a URL was the whole
+  // authorization and deleting a community orphaned its files instead of
+  // erasing them. `useStaticAssets` cannot resolve a tenant or refuse a
+  // request, so serving moved to `UploadsController`; the storage layout
+  // gained a tenant segment to give it something to resolve against.
+  //
+  // One rewrite is left behind, and it is what makes the change free of a data
+  // migration. Those mounts answered on `/api/uploads/...`, outside the
+  // `api/v1` global prefix -- static assets are mounted on the Express
+  // instance directly and never see it -- so that is the prefix in every
+  // upload URL the database already holds, including the ones embedded in rich
+  // text where a column-by-column rewrite would have missed them. Mapping the
+  // old prefix onto the new route's path means those rows resolve untouched.
+  //
+  // Shared with `test/utils/test-app.ts`, which hand-replicates this
+  // bootstrap -- a step written only here is a step the e2e suite never runs.
+  useLegacyUploadPrefix(app);
 
   app.useGlobalPipes(
     new ValidationPipe({
