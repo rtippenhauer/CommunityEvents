@@ -5373,7 +5373,10 @@ which has never happened in production.
 
 ### v2-62 — Calendar entries are stamped five hours early
 
-**Status:** Not started
+**Status:** Complete, with `v2-98`. The conversion was written backwards in
+`ics.util.ts`; it now lives in `wallClockToInstant`, in one place, because a
+timestamp five hours early is a sign the rule is misunderstood rather than
+that one line was typed wrong. On `v2-stage` as `8179840`.
 **Found:** by Rob, 2026-12-05, comparing calendar feeds either side of the
 import.
 
@@ -8314,7 +8317,32 @@ loses attendance points and achievement progress for a dinner they ate.
 
 ### v2-98 — Events store wall-clock in two columns with the timezone implicit
 
-**Status:** Not started. Foundational for `v2-99`.
+**Status:** Complete. On `v2-stage` as `8179840`.
+
+**Shipped wider than specified**, each piece from using it on stage:
+
+- `events.starts_at` replaced the two columns outright, and the imported
+  community's rows were converted (the `v2-62` half).
+- A zone on the tenant, overridable per **city** -- asked for up front (Rob,
+  2026-12-10) rather than deferred, so no caller had to be found twice.
+- Admin UI for both, which the original item did not mention at all: a card on
+  Site Settings, a card on Admin -> Cities, and the override in the city
+  dialog. All three share one searchable picker, because `mat-select`'s
+  prefix-only type-ahead over 419 zones never reaches `America/New_York`.
+- **Every rendered time is labelled** with its zone, measured at the event's
+  own instant so a July dinner never says `EST`.
+- **Changing a zone asks what to do with the events already scheduled.** Not
+  in the original item; it came from Rob clearing a city override on stage
+  (2026-12-13) and watching a 6:30 PM dinner become 10:30 PM. Nothing was
+  broken -- the instant had not moved -- but nobody had chosen which of the
+  two meanings a zone change has, so it silently took the wrong one.
+
+**Deferred, deliberately:** the ICS files emit a bare UTC `DTSTART`, so Apple
+Calendar prints "(GMT)" on its secondary line. Fixing it means
+`DTSTART;TZID=` plus a `VTIMEZONE` carrying DST rules, across three emitters.
+The displayed time is already correct everywhere; this is cosmetic, a wrong
+`VTIMEZONE` puts real members at the wrong hour, and only Rob can verify it
+across Apple, Google and Outlook. Its own item, not a rider on this one.
 **Decided:** by Rob, 2026-12-07: "I think we should use UTC everywhere, and
 display and accept data based on your browser settings."
 
@@ -8401,9 +8429,47 @@ that has to be found again later.
 
 ---
 
+### v2-102 — Apple Calendar calls every event's zone "GMT"
+
+**Status:** Not started. Deferred out of `v2-98` on 2026-12-13.
+**The number is the next one free, not a claim about running order.**
+**Found:** by Rob, 2026-12-13, adding a stage event to his phone.
+
+Every ICS we emit carries a bare UTC `DTSTART:20261216T033000Z`. That is an
+instant with no zone attached, so Apple Calendar reports the event's home zone
+as GMT on its grey secondary line. The time shown is correct -- a calendar
+renders the instant in the device's own zone, which is what a member wants --
+so this is **cosmetic**, and it is filed rather than fixed for that reason.
+
+The fix is `DTSTART;TZID=America/New_York:20261215T223000` plus a `VTIMEZONE`
+component carrying the zone's DST transitions, in three emitters: the download,
+the subscription feed and the emailed invite. The feed is the awkward one,
+since a community spanning two zones needs a `VTIMEZONE` per zone in one file.
+The inbound parser already accepts both forms.
+
+**Why it waited.** A malformed `VTIMEZONE` is worse than no `TZID` at all --
+the UTC form every client gets right today would be replaced by one some
+clients guess at, and a wrong guess puts a real member at the wrong hour.
+DinnerBears has been live on v2 since 2026-12-05, so these are members' own
+phones. The only verification that counts is Apple, Google and Outlook by
+hand, which is Rob's to do, and it deserves its own testing pass rather than
+riding along with six other changes.
+
+**Deferring costs nothing.** Both forms name the same instant, so switching
+later moves nobody's dinner. Note only that clients re-apply on a `SEQUENCE`
+bump, so events never edited again keep the grey line whenever this lands.
+
+---
+
 ### v2-99 — An event stays in Upcoming until midnight
 
-**Status:** Not started. Wants `v2-98` first.
+**Status:** Complete, with `v2-98`. On `v2-stage` as `8179840`. Upcoming is
+`starts_at > now - 2h`, one indexable comparison. Tested by moving the event
+rather than the clock (Rob, 2026-12-07): fixtures at now-119min and
+now-121min, no test clock anywhere.
+
+The title describes the bug, not the target -- Rob confirmed the two-hour
+behaviour on stage on 2026-12-12 and it was correct at the boundary.
 **Decided:** by Rob, 2026-12-07: an event stays in Upcoming for **two hours**
 past its start time, and is Past from then on. He first said an hour, then
 settled on two: "it only stays upcoming for an 2 hours past the start time. At
