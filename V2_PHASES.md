@@ -4655,7 +4655,7 @@ in the history above with the rest of the completed work.
 | --- | --- | --- |
 | `v2-71` | ~~Member-only profile photos are cached by Cloudflare and served to anybody~~ — **deployed and the edge cache purged; done** | after |
 | `v2-56` | **Disabling Brevo does not disable Brevo** — the toggle stops the queue and nothing else. `sendNow` never reads `brevoEnabled`, so password resets, security alerts and verifications keep going out through a provider the operator switched off | before |
-| `v2-61` | **An uploaded file belongs to no community** — no tenant in the path, no guard on the public mounts, and the purge deletes rows only | after |
+| `v2-61` | ~~An uploaded file belongs to no community~~ — **merged, stage migrated and confirmed; production's migration still to run** | after |
 | `v2-72` | A token can be issued that no route will ever accept | after |
 | `v2-59` | A single +1 stops Muse removing anybody from a Facebook event | after |
 | `v2-63` | A blocked email can never be retried | after |
@@ -5267,8 +5267,9 @@ down payment on that rather than a workaround for it.
 
 ### v2-61 — An uploaded file belongs to no community
 
-**Status:** In Progress — built 2026-12-13 on `v2-61-tenant-scoped-uploads`,
-not yet on `v2-stage`. See "How it was fixed" below.
+**Status:** Complete — merged 2026-12-13, tag `v2-61`. Migration run on stage
+the same day and confirmed by Rob; **production's run is still outstanding**,
+see "Run on stage" below. See "How it was fixed" below.
 **Found:** by Rob, 2026-12-05, reasoning from the tenant purge to the thing
 underneath it: "that means we can't scope the photos to a tenant, you can see
 other tenants photos."
@@ -5562,6 +5563,35 @@ written to follow references instead of the directory.
 until 2026-12-05. Cross-tenant reads need a second community whose files are
 worth reading, and the orphaning only matters once a community is deleted,
 which has never happened in production.
+
+#### Run on stage, 2026-12-13
+
+`--confirm` on `CommunityEvents-v2-Stage`: **moved 130, extra copies written
+21, failed 0** — 151 destinations, exactly the projection, and the disk
+afterwards reconciled to the file: `locations` 1/45, 10/20, 44/27, 48/20;
+`branding` 1/6, 10/5, 26/5, 35/6, 44/6, 48/6; `custom-icons` 1/1, 10/1;
+`profiles` 44/1, 48/1; `avatars` 1/1. `reports/` stayed flat at 8, the 12
+root-level files were untouched, `restaurants/` stayed empty, and the 1,138
+orphans were left in place. The 20+1 files tenant 48 shares with its parent
+appear under both, which is the copy branch firing on real data.
+
+**Rob's testing pass then added ten files**, which is the better evidence: they
+landed directly in `branding/44`, `locations/44` and `profiles/44` rather than
+flat, so new uploads are partitioned at write time and not merely migrated
+ones.
+
+**Not a regression, raised during testing:** `/feedback` asks for a login on
+both stage and `www.dinnerbears.com`. The three feedback routes have carried
+`validatedMemberGuard` since well before this item and the branch touches no
+frontend file; production proves it independently, being on `:v2-prod` and
+having none of this work. What the item *did* change there is that the
+screenshots under that gated board stopped being public — the page was
+protected and its images were not.
+
+**Still open.** Stage's 1,138 orphans have not been quarantined; the question
+of whether to sweep them to a sibling of `uploads/`, as the 2026-12-05
+production sweep did with 57, is Rob's and unanswered. Production has not been
+migrated.
 
 ---
 

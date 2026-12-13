@@ -1398,3 +1398,36 @@ are late for.
 time.** They were previously stamped five hours early, so an entry added from
 an invitation sat at the wrong hour in the member's calendar. Entries already
 in a calendar correct themselves the next time the feed is read.
+
+## Photographs and logos belong to the community that uploaded them
+
+Every file uploaded to the site -- restaurant photographs, logos, profile
+pictures, custom icons, screenshots -- used to be kept in one shared place,
+with nothing recording which community it came from. Each file now sits in its
+community's own storage.
+
+**A file from one community can no longer be opened from another's web
+address.** Before, anyone who knew a photograph's address could open it from
+any community on the site, because the address was the same everywhere. A
+photograph is now looked for only among the files belonging to the community
+whose address was asked for, so a link from somewhere else simply isn't found.
+
+**Screenshots attached to feedback now require signing in.** The feedback
+board was already members-only, but the screenshots attached to its items were
+not -- anybody with the address could open one. These are pictures of members'
+own screens, often showing their own account, so they are now behind the same
+sign-in as the board they belong to.
+
+**Logos and restaurant photographs stay public, on purpose.** A logo has to be
+readable before anyone has signed in -- it appears on the sign-in page, on
+invitations, and in emails, where the recipient's mail program fetches it with
+no session at all. Those remain open to anyone with the link, as they were.
+
+**Deleting a community now removes its uploaded files too.** Previously its
+records were deleted and its photographs stayed on the server indefinitely,
+with nothing left to say whose they had been. Deletion now clears both
+together.
+
+**Links already saved or sent keep working.** Addresses recorded in older
+emails, announcements and bookmarks resolve exactly as before -- nothing
+anybody has already received has stopped pointing at the right picture.
