@@ -54,6 +54,50 @@ export function isKnownTimeZone(zone: string): boolean {
 }
 
 /**
+ * Every canonical zone this runtime offers, read once.
+ *
+ * `UTC` is added because `supportedValuesOf` leaves it out — it is a link to
+ * `Etc/UTC` rather than a canonical zone — and it is a legitimate choice for a
+ * community that wants no local time at all.
+ */
+let selectableZones: Set<string> | null = null;
+function zoneCatalogue(): Set<string> | null {
+  if (selectableZones) return selectableZones;
+  const intl = Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] };
+  try {
+    const zones = intl.supportedValuesOf?.('timeZone');
+    if (!zones?.length) return null;
+    selectableZones = new Set([...zones, 'UTC']);
+    return selectableZones;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `zone` may be **stored** as a community's or a city's zone.
+ *
+ * Stricter than `isKnownTimeZone`, and the difference is the point.
+ * `Intl` also accepts the tz database's legacy fixed-offset names — `EST`,
+ * `MST`, `HST`, `EST5EDT` — and those are not what an admin choosing "EST"
+ * means. `EST` is UTC-5 *all year*: it reports EST in July, so every summer
+ * event would be an hour out with nothing on screen to explain it. The
+ * canonical list excludes them, which is also exactly the list the picker
+ * offers, so the server accepts precisely what the UI can produce.
+ *
+ * Reading is deliberately permissive by comparison: a value already in a
+ * column still renders through `isKnownTimeZone` rather than falling back, so
+ * tightening this never makes an existing community's events unviewable.
+ */
+export function isSelectableTimeZone(zone: string): boolean {
+  const catalogue = zoneCatalogue();
+  // A runtime too old to enumerate its own zones: fall back to "can we do
+  // arithmetic in it", which is where this check started.
+  if (!catalogue) return isKnownTimeZone(zone);
+  return catalogue.has(zone);
+}
+
+/**
  * The zone a community's times are in: the city's if it has one, else the
  * community's, else Eastern.
  *

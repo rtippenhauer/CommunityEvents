@@ -30,6 +30,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SetRoleDto } from './dto/set-role.dto';
+import { UpdateCommunityTimeZoneDto } from './dto/update-community-timezone.dto';
 import { SetMembershipDto } from './dto/set-membership.dto';
 import { UpdateEmailConfigDto } from './dto/update-email-config.dto';
 import { requireTenantId } from '../../common/tenant/tenant-store';
@@ -43,6 +44,15 @@ import {
 } from './email-config.view';
 import { quotaDayStart, resolveQuotaTimeZone } from '../../common/email/quota-day';
 import { UserRole } from '../../database/enums';
+import { CommunityTimeService } from '../../common/tenant/community-time.service';
+import { AuditService } from '../audit/audit.service';
+import {
+  DEFAULT_COMMUNITY_TIME_ZONE,
+  isKnownTimeZone,
+  isSelectableTimeZone,
+  zoneAbbreviation,
+} from '../../common/utils/timezone.util';
+import { BadRequestException } from '@nestjs/common';
 import type { users as User } from '@prisma/client';
 
 @Controller('admin')
@@ -59,7 +69,80 @@ export class AdminController {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly tenantResolution: TenantResolutionService,
+    private readonly communityTime: CommunityTimeService,
+    private readonly audit: AuditService,
   ) {}
+
+  /**
+   * The community's own timezone — the default every city inherits (v2-98).
+   *
+   * Reads `tenants.timezone` directly rather than through
+   * `CommunityTimeService`, which is the one place that may: the resolver
+   * answers "what zone do we render in", already folding in a city override
+   * and a fallback for an unusable value. This screen edits the stored
+   * setting, so it has to show what is stored.
+   */
+  @Get('community/timezone')
+  @Roles(UserRole.ADMIN)
+  async getCommunityTimeZone(): Promise<{
+    timezone: string;
+    label: string;
+    isDefault: boolean;
+  }> {
+    const tenantId = requireTenantId('community timezone read');
+    const tenant = await this.prisma.tenants.findUnique({
+      where: { id: tenantId },
+      select: { timezone: true },
+    });
+    const timezone = tenant?.timezone ?? DEFAULT_COMMUNITY_TIME_ZONE;
+    return {
+      timezone,
+      label: isKnownTimeZone(timezone) ? zoneAbbreviation(new Date(), timezone) : '',
+      isDefault: timezone === DEFAULT_COMMUNITY_TIME_ZONE,
+    };
+  }
+
+  /**
+   * Change the community's timezone.
+   *
+   * **This does not move any event.** `events.starts_at` is a stored instant,
+   * so a dinner keeps happening at the same moment and only the wall-clock it
+   * is *described* by changes — a 6:30 PM Eastern dinner reads as 3:30 PM
+   * after a move to Los Angeles. That is the honest behaviour for a community
+   * that has genuinely relocated, and the screen says so before saving.
+   */
+  @Patch('community/timezone')
+  @Roles(UserRole.ADMIN)
+  async setCommunityTimeZone(
+    @Body() body: UpdateCommunityTimeZoneDto,
+    @CurrentUser() actor: User,
+  ): Promise<{ timezone: string; label: string; isDefault: boolean }> {
+    if (!isSelectableTimeZone(body.timezone)) {
+      throw new BadRequestException(
+        `"${body.timezone}" is not a timezone this server knows. Use an IANA name such as America/New_York.`,
+      );
+    }
+    const tenantId = requireTenantId('community timezone write');
+    const before = await this.prisma.tenants.findUnique({
+      where: { id: tenantId },
+      select: { timezone: true },
+    });
+    await this.prisma.tenants.update({
+      where: { id: tenantId },
+      data: { timezone: body.timezone },
+    });
+    // The resolver caches for a minute, which would make a saved change look
+    // like it had not saved.
+    this.communityTime.invalidate();
+    await this.audit.log({
+      userId: actor.id,
+      action: 'community_timezone_changed',
+      entityType: 'tenant',
+      entityId: tenantId,
+      metadata: { from: before?.timezone ?? null, to: body.timezone },
+    });
+    return this.getCommunityTimeZone();
+  }
 
   @Get('users')
   @Roles(UserRole.ADMIN, UserRole.MODERATOR)

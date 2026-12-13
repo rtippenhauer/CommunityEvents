@@ -5,7 +5,7 @@ import { seedCity, seedLocation, seedUser, loginAs, enableCities } from './utils
 import { TEST_TENANT_ID } from './setup-env';
 import { PrismaService } from '../src/database/prisma/prisma.service';
 import type { cities as City, locations as Location } from '@prisma/client';
-import { UserRole } from '../src/database/enums';
+import { EventStatus, UserRole } from '../src/database/enums';
 import { CommunityTimeService } from '../src/common/tenant/community-time.service';
 import { wallClockToInstant } from '../src/common/utils/timezone.util';
 import {
@@ -480,6 +480,190 @@ describe('Events CRUD (e2e)', () => {
 
       // Pacific, not the community's Eastern: 18:30 PST is 02:30 UTC next day.
       expect(created.startsAt.toISOString()).toBe('2027-01-06T02:30:00.000Z');
+    });
+  });
+
+  // v2-98's last clause: "Every rendered time says which zone it is in."
+  //
+  // The label is what makes a community's zone defensible to a member reading
+  // from somewhere else -- an unlabelled 6:30 PM is a different claim to every
+  // viewer. Asserted on the wire rather than in the template because the
+  // frontend cannot compute it: the browser knows its OWN zone, not the
+  // community's.
+  describe('every event says which zone its time is in', () => {
+    it('labels the list and the detail endpoint with the community zone', async () => {
+      await prisma.tenants.update({
+        where: { id: TEST_TENANT_ID },
+        data: { timezone: 'America/New_York' },
+      });
+      app.get(CommunityTimeService).invalidate();
+
+      const created = await request(server)
+        .post('/api/v1/events')
+        .set('Cookie', adminCookie)
+        .send(validEventPayload({ eventDate: '2027-01-05', eventTime: '18:30' }))
+        .expect(201);
+
+      const detail = await request(server)
+        .get(`/api/v1/events/${created.body.id}`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+      expect(detail.body.timeZone).toBe('America/New_York');
+      expect(detail.body.timeZoneLabel).toBe('EST');
+
+      const list = await request(server)
+        .get('/api/v1/events')
+        .set('Cookie', adminCookie)
+        .expect(200);
+      for (const event of list.body) {
+        expect(event.timeZone).toBe('America/New_York');
+        expect(event.timeZoneLabel).toBeTruthy();
+      }
+    });
+
+    // The abbreviation is measured at the EVENT's instant, not at "now".
+    // Reading it from the current date would label a July dinner EST all
+    // winter and an identical January one EDT all summer -- a correct time
+    // wearing a wrong zone, which is worse than no label at all.
+    it('labels a summer event EDT and a winter one EST, whatever today is', async () => {
+      await prisma.tenants.update({
+        where: { id: TEST_TENANT_ID },
+        data: { timezone: 'America/New_York' },
+      });
+      app.get(CommunityTimeService).invalidate();
+
+      const winter = await request(server)
+        .post('/api/v1/events')
+        .set('Cookie', adminCookie)
+        .send(validEventPayload({ eventDate: '2027-01-05', eventTime: '18:30' }))
+        .expect(201);
+      const summer = await request(server)
+        .post('/api/v1/events')
+        .set('Cookie', adminCookie)
+        .send(validEventPayload({ eventDate: '2027-07-06', eventTime: '18:30' }))
+        .expect(201);
+
+      expect(winter.body.timeZoneLabel).toBe('EST');
+      expect(summer.body.timeZoneLabel).toBe('EDT');
+    });
+  });
+
+  /**
+   * A community spanning two zones, which is the case `cities.timezone`
+   * exists for (Rob, 2026-12-10: "I could see a community spanning multiple
+   * states").
+   *
+   * The list endpoint used to resolve ONE zone for the whole page and render
+   * every row in it, on the reasoning that every event belonged to the same
+   * community. That reasoning died when a city gained a zone: an Eastern
+   * community's Kansas dinner listed as Eastern, an hour wrong, with a label
+   * that agreed with the wrong time (Rob, 2026-12-13: "I don't think if the
+   * community was eastern, I would want my events that are in Central to be
+   * listed in eastern").
+   */
+  describe('a community spanning two zones', () => {
+    it('renders each event in its own city zone, in one list', async () => {
+      await prisma.tenants.update({
+        where: { id: TEST_TENANT_ID },
+        data: { timezone: 'America/New_York' },
+      });
+      const central = await seedCity(prisma, { name: 'Kansas City' });
+      await prisma.cities.update({
+        where: { id: central.id },
+        data: { timezone: 'America/Chicago' },
+      });
+      const centralLocation = await seedLocation(prisma, central.id);
+      app.get(CommunityTimeService).invalidate();
+
+      // The SAME instant, filed under two cities. Rendered correctly, the
+      // Eastern one reads 19:00 and the Central one 18:00 -- so a bug that
+      // renders both in one zone makes them equal, which is the assertion
+      // below that fails loudest.
+      const instant = new Date('2027-01-06T00:00:00.000Z');
+      const author = await prisma.users.findFirstOrThrow({ where: { email: 'admin@example.test' } });
+      const eastern = await prisma.events.create({
+        data: {
+          title: 'Eastern dinner',
+          startsAt: instant,
+          cityId: city.id,
+          locationId: location.id,
+          locationName: location.name,
+          locationAddress: location.address,
+          createdById: author.id,
+          status: EventStatus.PUBLISHED,
+        },
+      });
+      const kansas = await prisma.events.create({
+        data: {
+          title: 'Central dinner',
+          startsAt: instant,
+          cityId: central.id,
+          locationId: centralLocation.id,
+          locationName: centralLocation.name,
+          locationAddress: centralLocation.address,
+          createdById: author.id,
+          status: EventStatus.PUBLISHED,
+        },
+      });
+
+      const res = await request(server)
+        .get('/api/v1/events')
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      const byId = new Map(res.body.map((e: { id: number }) => [e.id, e]));
+      const e = byId.get(eastern.id) as { eventTime: string; timeZone: string; timeZoneLabel: string };
+      const k = byId.get(kansas.id) as { eventTime: string; timeZone: string; timeZoneLabel: string };
+
+      expect(e.eventTime).toBe('19:00:00');
+      expect(e.timeZone).toBe('America/New_York');
+      expect(e.timeZoneLabel).toBe('EST');
+
+      expect(k.eventTime).toBe('18:00:00');
+      expect(k.timeZone).toBe('America/Chicago');
+      expect(k.timeZoneLabel).toBe('CST');
+
+      // The label and the clock must move together. A list rendered in one
+      // zone would make these equal; a label bolted on without the per-city
+      // render would make the times equal and the labels differ, which is
+      // worse than no label because it is confidently wrong.
+      expect(e.eventTime).not.toBe(k.eventTime);
+    });
+
+    it('renders the detail page in the city zone too, not the community one', async () => {
+      await prisma.tenants.update({
+        where: { id: TEST_TENANT_ID },
+        data: { timezone: 'America/New_York' },
+      });
+      const central = await seedCity(prisma, { name: 'Wichita' });
+      await prisma.cities.update({
+        where: { id: central.id },
+        data: { timezone: 'America/Chicago' },
+      });
+      const centralLocation = await seedLocation(prisma, central.id);
+      app.get(CommunityTimeService).invalidate();
+
+      const author = await prisma.users.findFirstOrThrow({ where: { email: 'admin@example.test' } });
+      const created = await prisma.events.create({
+        data: {
+          title: 'Central dinner',
+          startsAt: new Date('2027-01-06T00:00:00.000Z'),
+          cityId: central.id,
+          locationId: centralLocation.id,
+          locationName: centralLocation.name,
+          locationAddress: centralLocation.address,
+          createdById: author.id,
+          status: EventStatus.PUBLISHED,
+        },
+      });
+
+      const res = await request(server)
+        .get(`/api/v1/events/${created.id}`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      expect(res.body.eventTime).toBe('18:00:00');
+      expect(res.body.timeZoneLabel).toBe('CST');
     });
   });
 

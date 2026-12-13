@@ -119,7 +119,7 @@ interface CityRow extends AdminCity {
 
               <div class="city-actions">
                 <button mat-button (click)="openEdit(city)">
-                  <mat-icon>edit</mat-icon> Rename
+                  <mat-icon>edit</mat-icon> Edit
                 </button>
                 @if (city.isActive && city.isDefault !== true) {
                   <button

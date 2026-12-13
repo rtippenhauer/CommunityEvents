@@ -847,4 +847,115 @@ describe('Cities (e2e)', () => {
         .expect(400);
     });
   });
+
+  /**
+   * Setting the zone, which is the half of `v2-98` that shipped without a way
+   * to use it: the columns and the resolver were there, and nothing but SQL
+   * could write either one.
+   *
+   * The community's zone is a `tenants` column rather than an `app_config`
+   * row, so it has its own endpoint -- `app_config` is served to
+   * unauthenticated visitors and is a different store with a different
+   * lifetime.
+   */
+  describe('setting a zone', () => {
+    it('reads back the community zone it was given', async () => {
+      await request(server)
+        .patch('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Denver' })
+        .expect(200);
+
+      const res = await request(server)
+        .get('/api/v1/admin/community/timezone')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      expect(res.body.timezone).toBe('America/Denver');
+      expect(res.body.isDefault).toBe(false);
+      expect(res.body.label).toBeTruthy();
+    });
+
+    // An offset or an abbreviation cannot express DST, and `EST` is ambiguous
+    // across countries. Rejecting them at the edge keeps an unusable value out
+    // of the column, where the resolver would have to fall back and every time
+    // the community renders would quietly be the wrong one.
+    it.each(['Mars/Olympus', 'EST', 'UTC+5', ''])(
+      'refuses %p rather than storing it',
+      async (bad) => {
+        await request(server)
+          .patch('/api/v1/admin/community/timezone')
+          .set('Host', TEST_TENANT_DOMAIN)
+          .set('Cookie', adminCookie)
+          .send({ timezone: bad })
+          .expect(400);
+      },
+    );
+
+    it('refuses a member and a moderator', async () => {
+      for (const cookie of [memberCookie, moderatorCookie]) {
+        await request(server)
+          .patch('/api/v1/admin/community/timezone')
+          .set('Host', TEST_TENANT_DOMAIN)
+          .set('Cookie', cookie)
+          .send({ timezone: 'America/Denver' })
+          .expect(403);
+      }
+    });
+
+    // Three states on the city override, which is the contract a stored
+    // credential uses: absent leaves it alone, null clears it, a string sets
+    // it. Without the middle one there is no way to stop overriding that is
+    // distinguishable from not touching the field.
+    it('sets, keeps and clears a city override', async () => {
+      await request(server)
+        .patch(`/api/v1/admin/cities/${homeCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'America/Los_Angeles' })
+        .expect(200);
+      expect(
+        (await inTenant(TEST_TENANT_ID, () =>
+          prisma.cities.findFirstOrThrow({ where: { id: homeCity.id } }),
+        )).timezone,
+      ).toBe('America/Los_Angeles');
+
+      // A rename that says nothing about the zone must not disturb it.
+      await request(server)
+        .patch(`/api/v1/admin/cities/${homeCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ name: 'Renamed Only' })
+        .expect(200);
+      expect(
+        (await inTenant(TEST_TENANT_ID, () =>
+          prisma.cities.findFirstOrThrow({ where: { id: homeCity.id } }),
+        )).timezone,
+      ).toBe('America/Los_Angeles');
+
+      await request(server)
+        .patch(`/api/v1/admin/cities/${homeCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: null })
+        .expect(200);
+      expect(
+        (await inTenant(TEST_TENANT_ID, () =>
+          prisma.cities.findFirstOrThrow({ where: { id: homeCity.id } }),
+        )).timezone,
+      ).toBeNull();
+    });
+
+    it('refuses an unusable city zone rather than storing it', async () => {
+      await request(server)
+        .patch(`/api/v1/admin/cities/${homeCity.id}`)
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Cookie', adminCookie)
+        .send({ timezone: 'Mars/Olympus' })
+        .expect(400);
+    });
+  });
+
 });

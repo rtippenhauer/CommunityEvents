@@ -1,4 +1,4 @@
-import { instantToWallClock } from './timezone.util';
+import { instantToWallClock, zoneAbbreviation } from './timezone.util';
 /**
  * Converts Prisma's Date objects back to the string forms the codebase works
  * in for DATE and TIME columns.
@@ -101,6 +101,8 @@ export function toTimeColumn(value: string): Date {
 export type EventDateStrings<T> = T & {
   eventDate: string;
   eventTime: string;
+  timeZone: string;
+  timeZoneLabel: string;
 };
 
 export function toEventDateStrings<T extends { startsAt: Date }>(
@@ -108,5 +110,14 @@ export function toEventDateStrings<T extends { startsAt: Date }>(
   zone: string,
 ): EventDateStrings<T> {
   const { date, time } = instantToWallClock(event.startsAt, zone);
-  return { ...event, eventDate: date, eventTime: time };
+  return {
+    ...event,
+    eventDate: date,
+    eventTime: time,
+    timeZone: zone,
+    // Measured at the event's own instant, not at "now": a dinner in January
+    // is EST and one in July is EDT, and labelling both with today's
+    // abbreviation is how a correct time acquires a wrong zone.
+    timeZoneLabel: zoneAbbreviation(event.startsAt, zone),
+  };
 }

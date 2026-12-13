@@ -6,6 +6,7 @@ import {
   resolveTimeZone,
   todayInZone,
   wallClockToInstant,
+  isSelectableTimeZone,
 } from './timezone.util';
 
 const NY = 'America/New_York';
@@ -162,5 +163,27 @@ describe('todayInZone', () => {
     const instant = new Date('2026-12-07T05:01:00Z');
     expect(todayInZone(NY, instant)).toBe('2026-12-07');
     expect(todayInZone(DENVER, instant)).toBe('2026-12-06');
+  });
+});
+
+describe('isSelectableTimeZone', () => {
+  it('accepts the canonical zones and UTC', () => {
+    for (const zone of ['America/New_York', 'America/Denver', 'Europe/Berlin', 'UTC']) {
+      expect(isSelectableTimeZone(zone)).toBe(true);
+    }
+  });
+
+  // The whole reason this is separate from `isKnownTimeZone`. `Intl` accepts
+  // these -- they are real tz database entries -- but they are FIXED offsets:
+  // `EST` reports EST in July. An admin choosing it means "US Eastern" and
+  // would get a community that never observes daylight saving, with nothing on
+  // screen to say so.
+  it.each(['EST', 'MST', 'HST', 'EST5EDT'])('refuses the legacy fixed-offset name %s', (zone) => {
+    expect(isKnownTimeZone(zone)).toBe(true);
+    expect(isSelectableTimeZone(zone)).toBe(false);
+  });
+
+  it.each(['Mars/Olympus', 'UTC+5', ''])('refuses %p, which is not a zone at all', (zone) => {
+    expect(isSelectableTimeZone(zone)).toBe(false);
   });
 });

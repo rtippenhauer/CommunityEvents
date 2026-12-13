@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
 
 export class UpdateCityDto {
   @IsString()
@@ -6,6 +6,25 @@ export class UpdateCityDto {
   @MaxLength(100)
   @IsOptional()
   name?: string;
+
+  /**
+   * This city's own timezone, overriding its community's (v2-98).
+   *
+   * **Three states, not two.** Omitted leaves it alone, an explicit `null`
+   * clears it back to inheriting the community's zone, and a string sets an
+   * override — the same contract a stored credential uses, and for the same
+   * reason: without it there is no way to express "stop overriding" that is
+   * distinguishable from "don't touch this".
+   *
+   * `ValidateIf` rather than `IsOptional`, because `IsOptional` skips
+   * validation for `null` as well as `undefined` and would let any null
+   * through unexamined while also accepting a nonsense string beside it.
+   */
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  timezone?: string | null;
 }
 
 /**

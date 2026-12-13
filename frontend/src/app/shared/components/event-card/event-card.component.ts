@@ -44,6 +44,7 @@ import { formatEventTime, initials as sharedInitials } from '../../utils/format-
       <div class="card-body">
         <div class="card-date">
           {{ event().eventDate | date: 'EEE, MMM d' }} &middot; {{ formatTime(event().eventTime) }}
+          <span class="tz-label">{{ event().timeZoneLabel }}</span>
         </div>
         @if (!compact() && event().city) {
           <div class="card-city">{{ event().city!.name }}</div>
@@ -203,6 +204,16 @@ import { formatEventTime, initials as sharedInitials } from '../../utils/format-
       }
 
       .card-date {
+        /* The zone every card carries, because a community can span two of
+           them: a Cincinnati dinner and a Kansas one in the same list are
+           Eastern and Central, so an unlabelled time is ambiguous ON THE SAME
+           PAGE, not merely to a traveller. Quieter than the time it
+           qualifies. */
+        .tz-label {
+          font-size: 0.85em;
+          font-weight: 600;
+          opacity: 0.7;
+        }
         font-size: 0.72rem;
         font-weight: 700;
         text-transform: uppercase;

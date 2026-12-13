@@ -5,16 +5,18 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AdminCity, CitiesAdminService } from '../../../core/services/cities-admin.service';
+import { CommunityTimeService } from '../../../core/services/community-time.service';
 
 export interface CityFormDialogData {
   city?: AdminCity;
 }
 
 /**
- * Add or rename a city.
+ * Add or edit a city.
  *
  * **The subdomain field is gone** (v2-24). A city is a row, not a hostname —
  * and the hint under that field composed its example host out of
@@ -36,11 +38,12 @@ export interface CityFormDialogData {
     MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
+    MatSelectModule,
     MatProgressSpinnerModule,
     MatSnackBarModule,
   ],
   template: `
-    <h2 mat-dialog-title>{{ data.city ? 'Rename' : 'Add' }} city</h2>
+    <h2 mat-dialog-title>{{ data.city ? 'Edit' : 'Add' }} city</h2>
 
     <mat-dialog-content>
       <form [formGroup]="form" class="city-form">
@@ -50,6 +53,22 @@ export interface CityFormDialogData {
           <mat-hint>Unique within this community</mat-hint>
           <mat-error>Name is required</mat-error>
         </mat-form-field>
+
+        @if (data.city) {
+          <mat-form-field appearance="outline">
+            <mat-label>Time zone</mat-label>
+            <mat-select formControlName="timezone">
+              <mat-option value="">Same as the community</mat-option>
+              @for (zone of zoneOptions; track zone) {
+                <mat-option [value]="zone">{{ zone }}</mat-option>
+              }
+            </mat-select>
+            <mat-hint>
+              Only set this if this city is in a different zone from the rest of the community.
+              Changing it does not move any event.
+            </mat-hint>
+          </mat-form-field>
+        }
       </form>
     </mat-dialog-content>
 
@@ -91,22 +110,35 @@ export class CityFormDialogComponent {
   private readonly dialogRef = inject(MatDialogRef<CityFormDialogComponent>);
   private readonly fb = inject(NonNullableFormBuilder);
   private readonly citiesAdminService = inject(CitiesAdminService);
+  private readonly communityTimeService = inject(CommunityTimeService);
   private readonly snackBar = inject(MatSnackBar);
 
   saving = false;
 
+  /** Read once; the browser's zone table does not change while a dialog is open. */
+  readonly zoneOptions = this.communityTimeService.availableZones();
+
   readonly form = this.fb.group({
     name: [this.data.city?.name ?? '', [Validators.required, Validators.maxLength(100)]],
+    // '' is "inherit the community's zone" in the picker and becomes an
+    // explicit null on the wire -- the API distinguishes "clear it" from
+    // "leave it alone", and an omitted field means the latter.
+    timezone: [this.data.city?.timezone ?? ''],
   });
 
   save(): void {
     if (this.form.invalid) return;
     this.saving = true;
-    const payload = this.form.getRawValue();
+    const { name, timezone } = this.form.getRawValue();
 
     const req$ = this.data.city
-      ? this.citiesAdminService.update(this.data.city.id, payload)
-      : this.citiesAdminService.create(payload);
+      ? this.citiesAdminService.update(this.data.city.id, {
+          name,
+          timezone: timezone === '' ? null : timezone,
+        })
+      : // A new city inherits the community's zone; the override is set by
+        // editing it, so there is one screen that can produce one.
+        this.citiesAdminService.create({ name });
 
     req$.subscribe({
       next: (city) => {

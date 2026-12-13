@@ -148,7 +148,8 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
             <mat-icon>event</mat-icon>
             <span
               >{{ event()!.eventDate + 'T12:00:00' | date: 'EEEE, MMMM d, y' }} at
-              {{ formatTime(event()!.eventTime) }}</span
+              {{ formatTime(event()!.eventTime) }}
+              <span class="tz-label">{{ event()!.timeZoneLabel }}</span></span
             >
             @if (event()!.status === 'published') {
               <button mat-stroked-button class="cal-add-btn" [matMenuTriggerFor]="calMenu">
@@ -353,7 +354,9 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
                     <div class="disclaimer-row">
                       <mat-icon class="disc-icon">schedule</mat-icon>
                       <span
-                        >RSVP deadline: <strong>{{ cutoffTimeLabel() }}</strong> day-of</span
+                        >RSVP deadline: <strong>{{ cutoffTimeLabel() }}</strong
+                        >&ngsp;<span class="tz-label">{{ event()!.timeZoneLabel }}</span>
+                        day-of</span
                       >
                     </div>
                   </div>
@@ -1440,6 +1443,14 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
         margin-bottom: 20px;
         mat-icon {
           color: var(--ce-primary);
+        }
+        /* Quieter than the time it qualifies: it is there to be found when a
+           member wonders which clock this is, not to compete with the time. */
+        .tz-label {
+          font-size: 0.8em;
+          font-weight: 600;
+          opacity: 0.75;
+          letter-spacing: 0.02em;
         }
       }
       .cal-add-btn {

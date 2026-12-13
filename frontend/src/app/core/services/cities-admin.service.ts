@@ -13,6 +13,11 @@ export interface AdminCity {
    * Compare with `=== true`.
    */
   isDefault?: boolean | null;
+  /**
+   * This city's own timezone, or null when it inherits the community's
+   * (v2-98). An IANA name such as `America/Denver`.
+   */
+  timezone?: string | null;
   createdAt: string;
 }
 
@@ -29,6 +34,12 @@ export interface CreateCityPayload {
 
 export interface UpdateCityPayload {
   name?: string;
+  /**
+   * Omit to leave the override alone, `null` to clear it back to inheriting
+   * the community's zone, a string to set it. Three states, so the field is
+   * deliberately nullable rather than optional-only.
+   */
+  timezone?: string | null;
 }
 
 /** What retiring a city would move, per table, before anybody commits to it. */

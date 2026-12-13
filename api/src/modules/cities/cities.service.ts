@@ -8,7 +8,7 @@ import type { cities as City } from '@prisma/client';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { AppConfigService } from '../app-config/app-config.service';
 import { CommunityTimeService } from '../../common/tenant/community-time.service';
-import { wallClockToInstant } from '../../common/utils/timezone.util';
+import { isSelectableTimeZone, wallClockToInstant } from '../../common/utils/timezone.util';
 import { CreateCityDto } from './dto/create-city.dto';
 import { UpdateCityDto } from './dto/update-city.dto';
 import { CITY_REFERENCES, CITY_RETIREMENT_MODELS } from './city-relations';
@@ -221,7 +221,28 @@ export class CitiesService {
     const city = await this.findById(id);
     const name = dto.name?.trim();
     if (name && name !== city.name) await this.assertNameAvailable(name, id);
-    return this.prisma.cities.update({ where: { id }, data: { ...(name ? { name } : {}) } });
+
+    // Three states: absent leaves the override alone, null clears it back to
+    // inheriting the community's zone, a string sets it (v2-98).
+    const timezone = dto.timezone;
+    if (typeof timezone === 'string' && !isSelectableTimeZone(timezone)) {
+      throw new BadRequestException(
+        `"${timezone}" is not a timezone this server knows. Use an IANA name such as America/Denver.`,
+      );
+    }
+
+    const updated = await this.prisma.cities.update({
+      where: { id },
+      data: {
+        ...(name ? { name } : {}),
+        ...(timezone === undefined ? {} : { timezone: timezone ?? null }),
+      },
+    });
+
+    // The resolver caches a city's zone for a minute, so without this the
+    // admin saves an override and sees the old times.
+    if (timezone !== undefined) this.communityTime.invalidate();
+    return updated;
   }
 
   /** Brings a retired city back into circulation. Moves nothing. */

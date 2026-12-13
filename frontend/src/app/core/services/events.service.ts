@@ -116,6 +116,17 @@ export interface Event {
   eventDate: string;
   eventTime: string;
   /**
+   * The community's IANA zone, and the abbreviation to show beside a time
+   * (v2-98).
+   *
+   * `timeZoneLabel` is measured at the EVENT's instant, not at now, so a
+   * January dinner reads EST and a July one EDT. Showing it is what makes the
+   * community's zone defensible to a member reading from somewhere else: an
+   * unlabelled 6:30 PM is a different claim to every viewer.
+   */
+  timeZone: string;
+  timeZoneLabel: string;
+  /**
    * The same moment as a real UTC instant.
    *
    * Added in `v2-98` alongside the pair above, which it is derived from
