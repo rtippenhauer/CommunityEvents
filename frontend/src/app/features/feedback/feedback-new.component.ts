@@ -555,6 +555,12 @@ export class FeedbackNewComponent {
       for (const item of Array.from(items)) {
         if (item.type.startsWith('image/')) {
           e.preventDefault();
+          // `preventDefault` stops the browser pasting the image into the
+          // editor; it does **not** stop the event bubbling to the
+          // `document:paste` listener below, which would upload the same
+          // screenshot a second time. One paste inside the editor attached two
+          // identical images, 183ms apart, until this line.
+          e.stopPropagation();
           const file = item.getAsFile();
           if (file) this.handleImageFile(file);
           break;
