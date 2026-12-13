@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { unlink } from 'fs/promises';
-import { join } from 'path';
+import { diskPathForStoredUrl } from '../../common/uploads/upload-paths';
 import type { users as User } from '@prisma/client';
 import { requireTenantId } from '../../common/tenant/tenant-store';
 import { CitiesService } from '../cities/cities.service';
@@ -329,11 +329,17 @@ export class UsersService {
 
     // Delete local photo from disk before nulling the path — the hard-delete cron
     // won't be able to find it once profilePhotoPath is cleared.
-    if (user.profilePhotoPath?.startsWith('/api/v1/uploads/profiles/')) {
-      const filename = user.profilePhotoPath.replace('/api/v1/uploads/profiles/', '');
-      const uploadPath = process.env.UPLOAD_PATH ?? '/app/uploads';
+    // The tenant comes from the row, not from the ambient context (v2-61):
+    // `diskPathForStoredUrl` is deliberately given it, because the sibling
+    // caller in `HardDeleteTask` sweeps users across communities under
+    // `runUnscoped` and there is no context there to read. It answers `null`
+    // for a path that is not one of ours -- an OAuth provider's avatar URL, or
+    // a `/avatars/bear-*.png` that ships in the frontend image -- which is what
+    // stops this unlinking a file it does not own.
+    const photoPath = diskPathForStoredUrl(user.profilePhotoPath, user.tenantId);
+    if (photoPath) {
       try {
-        await unlink(join(uploadPath, 'profiles', filename));
+        await unlink(photoPath);
       } catch {
         // Non-fatal — file may already be gone
       }

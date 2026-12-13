@@ -13,11 +13,12 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { tenantScopedStorage } from '../../common/uploads/upload-storage';
+import { storedUrlFor } from '../../common/uploads/upload-paths';
 import type { FileFilterCallback } from 'multer';
 import type { Request } from 'express';
-import { extname, join } from 'path';
-import { mkdirSync } from 'fs';
+import { extname } from 'path';
 import { SystemReportsService } from './system-reports.service';
 import { CreateSystemBugDto } from './dto/create-system-bug.dto';
 import { UpdateSystemBugDto } from './dto/update-system-bug.dto';
@@ -94,23 +95,19 @@ export class SystemBugsController {
   @Roles(UserRole.MEMBER, UserRole.MODERATOR, UserRole.ADMIN, UserRole.SYSTEM_ADMIN)
   @UseInterceptors(
     FileInterceptor('image', {
-      storage: diskStorage({
-        destination: (_req, _file, cb) => {
-          // A directory of its own, because only named subdirectories are
-          // served as static assets -- the uploads root deliberately is not,
-          // since profile photos sit there behind an auth guard. Writing to the
-          // root stored the file and returned a URL that 404s.
-          const dest = join(process.env.UPLOAD_PATH ?? '/app/uploads', 'reports');
-          mkdirSync(dest, { recursive: true });
-          cb(null, dest);
-        },
-        filename: (_req, file, cb) => {
-          const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-          // `report-` rather than `feedback-`: the two live in one directory
-          // and belong to different boards with different audiences.
-          cb(null, `report-${unique}${extname(file.originalname)}`);
-        },
-      }),
+      // **The one category not filed under a community** (v2-61), and the
+      // comment above is why: `system_reports` is in `GLOBAL_MODELS` because a
+      // report has to outlive the community that filed it and is read by every
+      // other community's admins. Filing the screenshot under the reporting
+      // tenant would be wrong twice over -- a purge would erase the directory
+      // while the report needing it survived, and the admins who are its
+      // audience could not resolve it.
+      //
+      // What it gets instead of partitioning is authentication: the serving
+      // route requires a signed-in user of any community, where this mount
+      // required nothing at all. See `upload-categories.ts` for the residual
+      // exposure that leaves, which is chosen rather than overlooked.
+      storage: tenantScopedStorage(UPLOAD_CATEGORIES.reports, 'report-'),
       limits: { fileSize: 5 * 1024 * 1024 },
       fileFilter: (_req, file, cb: FileFilterCallback) => {
         const okMime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(
@@ -129,7 +126,7 @@ export class SystemBugsController {
   )
   uploadImage(@UploadedFile() file: Express.Multer.File): { url: string } {
     if (!file) throw new BadRequestException('No image provided');
-    return { url: `/api/uploads/reports/${file.filename}` };
+    return { url: storedUrlFor(UPLOAD_CATEGORIES.reports, file.filename) };
   }
 
   /**

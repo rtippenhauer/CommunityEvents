@@ -1424,6 +1424,20 @@ cp -an /mnt/user/appdata/dinnerbears/uploads/.        /mnt/user/appdata/communit
 
 `-n` so a re-run cannot overwrite what another community has since uploaded.
 
+> **Superseded by `v2-61` (2026-12-13).** The copy above is flat because the
+> layout was: every category was one directory shared by every community. It is
+> now `<category>/<tenantId>/<name>`, which is what makes a file's owning
+> community recoverable without the database row and what makes the tenant
+> purge able to erase it. A flat copy still *lands*, but nothing serves it —
+> the route only ever looks inside a tenant directory — so an imported
+> community would read as entirely broken rather than half-migrated, which is
+> the same quiet failure as not copying at all.
+>
+> For a future import, copy into the destination community's own directories,
+> or copy flat and then run `npm run uploads:migrate` (in `api/`), which reads
+> the rows to work out whose each file is and moves it. Either way the stored
+> paths need no rewriting: `v2-61` deliberately left every upload URL alone.
+
 **Branding is not in the import either, and never was.** v1 bakes its whole
 brand into the frontend bundle -- it had one community, so it could. v2 makes
 all six brand images tenant data, so none of it is in either database and none

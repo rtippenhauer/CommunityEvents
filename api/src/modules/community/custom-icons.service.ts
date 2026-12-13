@@ -5,7 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { unlink } from 'fs/promises';
-import { join } from 'path';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import {
+  diskPathForStoredUrl,
+  parseUploadUrl,
+  storedUrlFor,
+} from '../../common/uploads/upload-paths';
 import type { custom_icons as CustomIcon } from '@prisma/client';
 import { PrismaService } from '../../database/prisma/prisma.service';
 
@@ -53,12 +58,17 @@ export class CustomIconsService {
   async reprocessImage(id: number, newFilename: string): Promise<CustomIcon> {
     const icon = await this.prisma.custom_icons.findUnique({ where: { id } });
     if (!icon) throw new NotFoundException('Icon not found');
-    if (!icon.imagePath.startsWith('/api/uploads/')) {
+    // `parseUploadUrl` accepts both stored prefixes (v2-61) -- rows written
+    // before this item carry `/api/uploads/`, rows written after it carry
+    // `/api/v1/uploads/` -- and answers null for anything that is not one of
+    // ours, which is the question this check is actually asking.
+    const oldUpload = parseUploadUrl(icon.imagePath);
+    if (!oldUpload) {
       throw new BadRequestException('Icon image is not stored locally');
     }
 
     const oldImagePath = icon.imagePath;
-    const newImagePath = `/api/uploads/custom-icons/${newFilename}`;
+    const newImagePath = storedUrlFor(UPLOAD_CATEGORIES['custom-icons'], newFilename);
 
     await this.prisma.achievements.updateMany({
       where: { icon: `img:${oldImagePath}` },
@@ -69,9 +79,11 @@ export class CustomIconsService {
       data: { imagePath: newImagePath },
     });
 
-    const uploadPath = process.env.UPLOAD_PATH ?? '/app/uploads';
+    // `icon.tenantId`, not the context: identical here, since this runs in a
+    // request, but the row is the authoritative answer and costs nothing.
+    const oldDiskPath = diskPathForStoredUrl(oldImagePath, icon.tenantId);
     try {
-      await unlink(join(uploadPath, oldImagePath.replace('/api/uploads/', '')));
+      if (oldDiskPath) await unlink(oldDiskPath);
     } catch {
       // Non-fatal — old file may already be gone
     }
@@ -93,11 +105,10 @@ export class CustomIconsService {
 
     await this.prisma.custom_icons.delete({ where: { id } });
 
-    if (icon.imagePath.startsWith('/api/uploads/')) {
-      const filename = icon.imagePath.replace('/api/uploads/', '');
-      const uploadPath = process.env.UPLOAD_PATH ?? '/app/uploads';
+    const diskPath = diskPathForStoredUrl(icon.imagePath, icon.tenantId);
+    if (diskPath) {
       try {
-        await unlink(join(uploadPath, filename));
+        await unlink(diskPath);
       } catch {
         // Non-fatal — file may already be gone
       }

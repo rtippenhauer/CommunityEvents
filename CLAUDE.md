@@ -145,8 +145,33 @@ the app even when a migration fails.
   `runUnscoped` is for *finding* rows across tenants, never for *rendering*.
 - **Deleting a community** passes three gates (never root, already suspended,
   caller retypes the domain) and the purge filters by `tenantId` explicitly.
+  **Rows are not all of a community** — every purge path must also call
+  `purgeTenantUploads`, outside the transaction, because the filesystem is not
+  transactional. Rows go first: a rolled-back transaction that had already
+  deleted files leaves a live community with every image broken.
   **System-admin actions on other communities are audited on the root tenant**,
   since `audit_log` is itself scoped.
+
+**Uploads** (`v2-61`). A file is stored at `<category>/<tenantId>/<name>`, so
+its owner survives the loss of the database row. **The tenant is in the path,
+never in the URL** — a request is answered out of the asking tenant's directory,
+so a cross-community link is a 404 by construction and nothing compares two ids.
+
+- **`common/uploads/upload-categories.ts` is the registry**, and it declares
+  partitioning and access as two separate things, because conflating them is how
+  the original bug read. `reports` is the one unpartitioned category: the row is
+  global and outlives the community that filed it.
+- **There are no static mounts.** `UploadsController` is the only route that
+  serves a file, and `/api/uploads/` is rewritten to `/api/v1/uploads/` for
+  links already sent — `useStaticAssets` bypassed the global prefix, which is
+  where the two prefixes came from. `test/utils/test-app.ts` hand-replicates
+  the bootstrap, so a change there needs applying twice.
+- **Never write an upload prefix as a literal** — `parseUploadUrl` and
+  `storedUrlFor` are the only places the shape is known. Two live bugs came
+  from hand-written prefixes, in `SetAvatarDto` and `toAnonSafeUser`.
+- **A members-only file is `private, no-store` with `sendFile(..., { cacheControl: false })`**
+  (`v2-71`): `sendFile`'s default let Cloudflare serve one member's photo to the
+  open web for fourteen hours.
 
 **Identity.** Roles are `non_validated`, `member`, `moderator`, `admin`,
 `system_admin`, `automation`, `disabled`. `SystemAdminGuard` requires the role

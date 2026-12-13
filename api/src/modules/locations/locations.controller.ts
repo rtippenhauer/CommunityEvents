@@ -16,10 +16,11 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { diskStorage, memoryStorage } from 'multer';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { tenantScopedStorage } from '../../common/uploads/upload-storage';
 import type { Request } from 'express';
 import type { FileFilterCallback } from 'multer';
-import { extname, join } from 'path';
-import { mkdirSync } from 'fs';
+import { extname } from 'path';
 import { CitiesService } from '../cities/cities.service';
 import { LocationsService } from './locations.service';
 import { RatingsService } from './ratings.service';
@@ -39,25 +40,8 @@ import { isElevatedRole } from '../../common/utils/roles.util';
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
 
-const photoStorage = diskStorage({
-  destination: (
-    _req: Request,
-    _file: Express.Multer.File,
-    cb: (err: Error | null, dest: string) => void,
-  ) => {
-    const dest = join(process.env.UPLOAD_PATH ?? '/app/uploads', 'locations');
-    mkdirSync(dest, { recursive: true });
-    cb(null, dest);
-  },
-  filename: (
-    _req: Request,
-    file: Express.Multer.File,
-    cb: (err: Error | null, name: string) => void,
-  ) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${extname(file.originalname)}`);
-  },
-});
+// Into the asking community's own `locations/<tenantId>/` (v2-61).
+const photoStorage = tenantScopedStorage(UPLOAD_CATEGORIES.locations);
 
 const photoFilter = (_req: Request, file: Express.Multer.File, cb: FileFilterCallback): void => {
   const ext = extname(file.originalname).toLowerCase();

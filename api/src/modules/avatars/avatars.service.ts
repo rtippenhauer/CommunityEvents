@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { join } from 'path';
 import { unlink } from 'fs/promises';
+import { diskPathForStoredUrl } from '../../common/uploads/upload-paths';
 import type { avatar as Avatar } from '@prisma/client';
 import { PrismaService } from '../../database/prisma/prisma.service';
 
@@ -9,8 +9,6 @@ export interface AvatarManifestEntry {
   path: string;
   label: string;
 }
-
-const UPLOADED_AVATAR_PREFIX = '/api/uploads/avatars/';
 
 @Injectable()
 export class AvatarsService {
@@ -50,10 +48,13 @@ export class AvatarsService {
     // /avatars/* assets ship in the image and are left alone. A member who had
     // this avatar selected keeps the now-dangling path; the frontend falls back
     // to a default when the image 404s.
-    if (avatar.path.startsWith(UPLOADED_AVATAR_PREFIX)) {
-      const uploadPath = process.env.UPLOAD_PATH ?? '/app/uploads';
-      const filename = avatar.path.slice(UPLOADED_AVATAR_PREFIX.length);
-      await unlink(join(uploadPath, 'avatars', filename)).catch(() => undefined);
+    // `parseUploadUrl` answers null for the `/avatars/bear-*.png` assets that
+    // ship in the frontend image, which is exactly the distinction the comment
+    // above draws -- and it recognises both stored prefixes, so an avatar
+    // uploaded before v2-61 is still cleaned up.
+    const diskPath = diskPathForStoredUrl(avatar.path, avatar.tenantId);
+    if (diskPath) {
+      await unlink(diskPath).catch(() => undefined);
     }
   }
 

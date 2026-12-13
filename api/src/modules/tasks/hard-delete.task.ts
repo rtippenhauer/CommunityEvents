@@ -1,15 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { unlink } from 'fs/promises';
-import { join } from 'path';
+import { diskPathForStoredUrl } from '../../common/uploads/upload-paths';
 import type { users as User } from '@prisma/client';
 import { runUnscoped } from '../../common/tenant/tenant-store';
 import { AUTO_DELETE_ELIGIBLE } from '../../common/utils/service-account.util';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { FacebookDeletionStatus, UserStatus } from '../../database/enums';
 import { AuditService } from '../audit/audit.service';
-
-const LOCAL_PHOTO_PREFIX = '/api/v1/uploads/profiles/';
 
 @Injectable()
 export class HardDeleteTask {
@@ -63,11 +61,15 @@ export class HardDeleteTask {
 
   private async processUser(user: User): Promise<void> {
     // Delete local photo from disk before nulling the path
-    if (user.profilePhotoPath?.startsWith(LOCAL_PHOTO_PREFIX)) {
-      const filename = user.profilePhotoPath.replace(LOCAL_PHOTO_PREFIX, '');
-      const uploadPath = process.env.UPLOAD_PATH ?? '/app/uploads';
+    // The tenant is taken from the user row, which is the only correct source
+    // here (v2-61): this sweep runs in a cron across every community under
+    // `runUnscoped`, so there is no ambient tenant to resolve a path from, and
+    // reading one would silently delete out of whichever community happened to
+    // be in context.
+    const photoPath = diskPathForStoredUrl(user.profilePhotoPath, user.tenantId);
+    if (photoPath) {
       try {
-        await unlink(join(uploadPath, 'profiles', filename));
+        await unlink(photoPath);
       } catch {
         // File may already be gone — not fatal
       }

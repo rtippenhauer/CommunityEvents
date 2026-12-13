@@ -3,6 +3,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage } from '@nestjs/throttler';
 import cookieParser from 'cookie-parser';
+import { useLegacyUploadPrefix } from '../../src/common/uploads/legacy-upload-prefix';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/database/prisma/prisma.service';
 import { GlobalExceptionFilter } from '../../src/common/filters/global-exception.filter';
@@ -27,6 +28,11 @@ export async function createTestApp(): Promise<TestApp> {
 
   app.setGlobalPrefix('api/v1');
   app.use(cookieParser());
+  // Shared with `main.ts` rather than copied (v2-61): every upload URL written
+  // before that item carries the `/api/uploads/` prefix the old static mounts
+  // answered on, and the rewrite is what keeps those resolving. Calling the
+  // same function the container calls is what lets an e2e test assert it.
+  useLegacyUploadPrefix(app);
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

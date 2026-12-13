@@ -13,11 +13,12 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { tenantScopedStorage } from '../../common/uploads/upload-storage';
+import { storedUrlFor } from '../../common/uploads/upload-paths';
 import type { FileFilterCallback } from 'multer';
 import type { Request } from 'express';
-import { extname, join } from 'path';
-import { mkdirSync } from 'fs';
+import { extname } from 'path';
 import { FeedbackService } from './feedback.service';
 import { CreateFeedbackDto } from './dto/create-feedback.dto';
 import { CreateNoteDto } from './dto/create-note.dto';
@@ -69,22 +70,16 @@ export class FeedbackController {
   @Post('images')
   @UseInterceptors(
     FileInterceptor('image', {
-      storage: diskStorage({
-        destination: (_req, _file, cb) => {
-          // `feedback/`, not the uploads root (2026-10-05). The root is not
-          // served as a static asset -- deliberately, since profile photos live
-          // there behind an auth guard -- so every image attached to a feedback
-          // ticket was stored correctly and rendered as a broken image. Found
-          // while fixing the same flaw in the reports board, which copied it.
-          const dest = join(process.env.UPLOAD_PATH ?? '/app/uploads', 'feedback');
-          mkdirSync(dest, { recursive: true });
-          cb(null, dest);
-        },
-        filename: (_req, file, cb) => {
-          const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-          cb(null, `feedback-${unique}${extname(file.originalname)}`);
-        },
-      }),
+      // Into the asking community's own `feedback/<tenantId>/`, and behind a
+      // guard that requires a signed-in member of that community (v2-61).
+      //
+      // This mount was `public` and flat, which made it the worst of the seven:
+      // these are pictures members took of their own screens, which is
+      // precisely the material most likely to show somebody else's name or
+      // address, and anyone holding the URL could fetch them without signing
+      // in at all. `v2-71` named this mount and the reports board as the two to
+      // audit first; the audit is this line.
+      storage: tenantScopedStorage(UPLOAD_CATEGORIES.feedback, 'feedback-'),
       limits: { fileSize: 8 * 1024 * 1024 },
       fileFilter: (_req: Request, file: Express.Multer.File, cb: FileFilterCallback) => {
         const ext = extname(file.originalname).toLowerCase();
@@ -104,7 +99,7 @@ export class FeedbackController {
       throw new ForbiddenException('Non-validated members cannot upload images');
     }
     if (!file) throw new BadRequestException('No image provided');
-    return { url: `/api/uploads/feedback/${file.filename}` };
+    return { url: storedUrlFor(UPLOAD_CATEGORIES.feedback, file.filename) };
   }
 
   @Get()

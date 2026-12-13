@@ -13,10 +13,11 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { tenantScopedStorage } from '../../common/uploads/upload-storage';
+import { storedUrlFor } from '../../common/uploads/upload-paths';
 import type { FileFilterCallback } from 'multer';
-import { extname, join } from 'path';
-import { mkdirSync } from 'fs';
+import { extname } from 'path';
 import { AvatarsService } from './avatars.service';
 import { UpdateAvatarLabelDto } from './dto/update-avatar.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -27,17 +28,10 @@ import { UserRole } from '../../database/enums';
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const ALLOWED_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 
-const avatarStorage = diskStorage({
-  destination: (_req, _file, cb) => {
-    const dest = join(process.env.UPLOAD_PATH ?? '/app/uploads', 'avatars');
-    mkdirSync(dest, { recursive: true });
-    cb(null, dest);
-  },
-  filename: (_req, file, cb) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${extname(file.originalname)}`);
-  },
-});
+// Into the asking community's own `avatars/<tenantId>/` (v2-61). `avatar` has
+// been a scoped model since v2-47 -- a community's picker is its own -- and
+// this is the storage catching up with the rows.
+const avatarStorage = tenantScopedStorage(UPLOAD_CATEGORIES.avatars);
 
 const imageFilter = (_req: any, file: Express.Multer.File, cb: FileFilterCallback): void => {
   const ext = extname(file.originalname).toLowerCase();
@@ -75,7 +69,7 @@ export class AvatarsAdminController {
   ) {
     if (!file) throw new BadRequestException('No image uploaded');
     const cleanLabel = (label ?? '').trim() || 'Avatar';
-    const path = `/api/uploads/avatars/${file.filename}`;
+    const path = storedUrlFor(UPLOAD_CATEGORIES.avatars, file.filename);
     return this.avatarsService.create(path, cleanLabel);
   }
 

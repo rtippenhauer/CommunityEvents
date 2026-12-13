@@ -23,6 +23,7 @@
     "credits:migrate": "ts-node -r tsconfig-paths/register src/migrate-feedback-credits.ts",
     "secrets:rewrap": "ts-node -r tsconfig-paths/register src/rewrap-secrets.ts",
     "secrets:reset": "ts-node -r tsconfig-paths/register src/reset-secrets.ts",
+    "uploads:migrate": "node dist/migrate-uploads-to-tenants.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",

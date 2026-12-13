@@ -140,7 +140,12 @@ describe('Uploads (e2e)', () => {
         .attach('photo', TINY_PNG, 'location.png')
         .expect(201);
 
-      expect(res.body.filePath).toMatch(/^\/api\/uploads\/locations\/.+\.png$/);
+      // `/api/v1/...` since v2-61: a new upload is recorded under the serving
+      // route's own path. The older `/api/uploads/...` shape is still in the
+      // database and still resolves -- deliberately, so the migration moves
+      // files and rewrites no rows -- which is asserted in
+      // `tenant-isolation.e2e-spec.ts` rather than here.
+      expect(res.body.filePath).toMatch(/^\/api\/v1\/uploads\/locations\/.+\.png$/);
       expect(res.body.locationId).toBe(location.id);
     });
 
@@ -227,7 +232,7 @@ describe('Uploads (e2e)', () => {
         .attach('image', TINY_PNG, 'achievement.png')
         .expect(201);
 
-      expect(res.body.imagePath).toMatch(/^\/api\/uploads\/achievements\/.+\.png$/);
+      expect(res.body.imagePath).toMatch(/^\/api\/v1\/uploads\/achievements\/.+\.png$/);
       const updated = await prisma.achievements.findFirst({ where: { id: achievement.id } });
       expect(updated!.imagePath).toBe(res.body.imagePath);
     });

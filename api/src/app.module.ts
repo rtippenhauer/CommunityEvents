@@ -15,6 +15,7 @@ import { CitiesModule } from './modules/cities/cities.module';
 import { InvitesModule } from './modules/invites/invites.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
+import { UploadsModule } from './common/uploads/uploads.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { LocationsModule } from './modules/locations/locations.module';
@@ -59,6 +60,9 @@ import { FacebookHeadcountModule } from './modules/facebook/facebook-headcount.m
     InvitesModule,
     AuthModule,
     UsersModule,
+    // Serves every uploaded file, tenant-scoped (v2-61). Replaces the seven
+    // `useStaticAssets` mounts that used to sit in `main.ts`.
+    UploadsModule,
     AuditModule,
     NotificationsModule,
     LocationsModule,

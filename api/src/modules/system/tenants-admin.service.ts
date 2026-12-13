@@ -24,6 +24,7 @@ import {
 } from '../../common/utils/service-account.util';
 import { AuditService } from '../audit/audit.service';
 import { purgeTenantRows } from '../../common/tenant/tenant-purge';
+import { purgeTenantUploads } from '../../common/uploads/tenant-upload-purge';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { DeleteTenantDto } from './dto/delete-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
@@ -526,6 +527,19 @@ export class TenantsAdminService {
       );
     });
 
+    // The community's uploaded files, now that its rows are gone (v2-61).
+    //
+    // **This is the half of the delete that used to be missing**, and it is
+    // what the whole item is for. Before the storage layout carried a tenant
+    // id, there was nothing to delete here: the rows just removed above were
+    // the only record of which files belonged to this community, so a
+    // deletion orphaned a member's photographs instead of erasing them -- left
+    // on disk, still fetchable, and no longer identifiable by anything.
+    //
+    // After the rows, not before, and it does not throw: see
+    // `purgeTenantUploads` for both arguments.
+    const uploads = await purgeTenantUploads(id);
+
     this.tenantResolution.clearCache();
     // Logged on the ROOT tenant deliberately: audit_log is itself scoped, so a
     // record written against the deleted community would have just been deleted
@@ -535,7 +549,17 @@ export class TenantsAdminService {
       action: 'tenant.delete',
       entityType: 'tenant',
       entityId: id,
-      metadata: { slug: existing.slug, domain: existing.domain, deleted },
+      metadata: {
+        slug: existing.slug,
+        domain: existing.domain,
+        deleted,
+        // Recorded even when empty, and the failures especially: a directory
+        // that could not be removed is the only orphan this path can still
+        // produce, and the audit entry is the one place an operator will find
+        // its path.
+        uploadsRemoved: uploads.removed,
+        ...(uploads.failed.length > 0 ? { uploadsFailed: uploads.failed } : {}),
+      },
     });
     this.logger.warn(
       `Tenant ${existing.domain} (id ${id}) deleted by user ${actorId}. ` +

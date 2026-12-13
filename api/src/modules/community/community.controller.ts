@@ -5,10 +5,11 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
-import { diskStorage } from 'multer';
-import { extname, join } from 'path';
-import { mkdirSync } from 'fs';
+import { extname } from 'path';
 import type { FileFilterCallback } from 'multer';
+import { UPLOAD_CATEGORIES } from '../../common/uploads/upload-categories';
+import { tenantScopedStorage } from '../../common/uploads/upload-storage';
+import { storedUrlFor } from '../../common/uploads/upload-paths';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -30,29 +31,11 @@ import { isElevatedRole } from '../../common/utils/roles.util';
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const ALLOWED_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 
-const achievementImageStorage = diskStorage({
-  destination: (_req, _file, cb) => {
-    const dest = join(process.env.UPLOAD_PATH ?? '/app/uploads', 'achievements');
-    mkdirSync(dest, { recursive: true });
-    cb(null, dest);
-  },
-  filename: (_req, file, cb) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${extname(file.originalname)}`);
-  },
-});
-
-const customIconStorage = diskStorage({
-  destination: (_req, _file, cb) => {
-    const dest = join(process.env.UPLOAD_PATH ?? '/app/uploads', 'custom-icons');
-    mkdirSync(dest, { recursive: true });
-    cb(null, dest);
-  },
-  filename: (_req, file, cb) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${extname(file.originalname)}`);
-  },
-});
+// Both write into the asking community's own directory (v2-61). They used to
+// write into a flat `achievements/` and `custom-icons/`, where nothing in the
+// path recorded which community a file belonged to.
+const achievementImageStorage = tenantScopedStorage(UPLOAD_CATEGORIES.achievements);
+const customIconStorage = tenantScopedStorage(UPLOAD_CATEGORIES['custom-icons']);
 
 const imageFilter = (_req: any, file: Express.Multer.File, cb: FileFilterCallback): void => {
   const ext = extname(file.originalname).toLowerCase();
@@ -339,7 +322,7 @@ export class CommunityController {
     @UploadedFile() file: Express.Multer.File,
   ) {
     if (!file) throw new BadRequestException('No image uploaded');
-    const imagePath = `/api/uploads/achievements/${file.filename}`;
+    const imagePath = storedUrlFor(UPLOAD_CATEGORIES.achievements, file.filename);
     await this.achievementsService.updateAchievementImage(id, imagePath);
     return { imagePath };
   }
@@ -369,7 +352,7 @@ export class CommunityController {
     @Request() req: any,
   ) {
     if (!file) throw new BadRequestException('No image uploaded');
-    const imagePath = `/api/uploads/custom-icons/${file.filename}`;
+    const imagePath = storedUrlFor(UPLOAD_CATEGORIES['custom-icons'], file.filename);
     const icon = await this.customIconsService.create(body.name.trim(), imagePath, req.user.id);
     return { ...icon, usageCount: 0 };
   }

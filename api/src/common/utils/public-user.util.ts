@@ -1,3 +1,6 @@
+import { UPLOAD_CATEGORIES } from '../uploads/upload-categories';
+import { parseUploadUrl } from '../uploads/upload-paths';
+
 /**
  * Structural, not tied to either ORM's user type. During the Prisma swap both
  * a TypeORM UserEntity and a Prisma `users` row get passed through here, and
@@ -29,18 +32,28 @@ export function toPublicUser(user: UserLike | null | undefined): PublicUser | nu
 
 /**
  * Same as toPublicUser, but for responses served to fully anonymous callers
- * (no login at all). Uploaded profile photos require a login to view
- * (ProfilePhotosController), so serving one here would just 401 in the
- * visitor's browser — this nulls it out instead. Preset avatars are safe to
- * show: the static bear set (/avatars/*) and admin-uploaded ones
- * (/api/uploads/avatars/*) are both served without an auth check.
+ * (no login at all). Uploaded profile photos require a login to view, so
+ * serving one here would just 401 in the visitor's browser — this nulls it out
+ * instead. Preset avatars are safe to show: the static bear set (/avatars/*)
+ * and admin-uploaded ones are both served without an auth check.
+ *
+ * **The category decides, not a prefix string** (v2-61). Asking
+ * `parseUploadUrl` which category a path names covers both stored prefixes,
+ * and keeps this answer tied to the registry entry that says `avatars` is
+ * public and `profiles` is not — the two facts that make this function
+ * correct. A hard-coded `/api/uploads/avatars/` test silently started nulling
+ * out newly uploaded avatars the moment new uploads were recorded under
+ * `/api/v1/uploads/`, which would have shown up as members losing their
+ * picture on the one page nobody is signed in to.
  */
 export function toAnonSafeUser(user: UserLike | null | undefined): PublicUser | null {
   const pub = toPublicUser(user);
   if (!pub) return null;
   const path = pub.profilePhotoPath;
+  const uploaded = parseUploadUrl(path);
   const isPresetAvatar =
-    (path?.startsWith('/avatars/') || path?.startsWith('/api/uploads/avatars/')) ?? false;
+    (path?.startsWith('/avatars/') ?? false) ||
+    uploaded?.category === UPLOAD_CATEGORIES.avatars;
   return { ...pub, profilePhotoPath: isPresetAvatar ? path : null };
 }
 

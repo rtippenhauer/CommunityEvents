@@ -32,6 +32,26 @@
  *    invited checks the constraint row by row, and fails depending on which the
  *    scan reaches first.
  *
+ * ## Rows are not all of a community (v2-61)
+ *
+ * This file deletes rows and **only** rows, and for a long time that was the
+ * whole of the delete -- which meant a community's uploaded files survived it.
+ * The rows deleted here were the only record of which file on disk belonged to
+ * the community being erased, so a deletion orphaned a member's photographs
+ * rather than erasing them: left on disk, still fetchable through the static
+ * mounts, and no longer identifiable by anything. A community erased at its
+ * own request still had its members' pictures on the server.
+ *
+ * **The files are now erased by `purgeTenantUploads`, and every caller of this
+ * function must call it.** It is a separate function rather than a step inside
+ * this one for a reason that is not cosmetic: this one takes a transaction
+ * client and has to stay inside the transaction, and the filesystem is not
+ * transactional. Deleting a directory cannot be rolled back, so it has to
+ * happen after the commit -- see `tenant-upload-purge.ts` for why that order
+ * is the safe one of the two. Putting an `rm -rf` inside a `$transaction`
+ * callback would mean a rolled-back delete left a live community with every
+ * image on every page broken and no way to put them back.
+ *
  * MySQL checks NO ACTION immediately (it is a synonym for RESTRICT there, not
  * the deferred check the SQL standard describes), so each of these is an error
  * 1451 at the moment the parent row goes, not something that resolves by the end
