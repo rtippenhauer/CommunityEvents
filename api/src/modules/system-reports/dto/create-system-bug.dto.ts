@@ -8,6 +8,8 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { UPLOAD_CATEGORIES } from '../../../common/uploads/upload-categories';
+import { attachmentPathPattern } from '../../../common/uploads/upload-paths';
 
 /**
  * The only shape a screenshot reference may take.
@@ -24,8 +26,12 @@ import {
  * served as static assets, so a file written to the uploads root stored fine
  * and then 404'd. Tightening the pattern with it means an old flat path is now
  * refused rather than silently accepted and broken.
+ *
+ * `attachmentPathPattern` owns the shape as of `v2-61`, and accepts both
+ * upload prefixes -- see its comment for why writing it out here broke this
+ * board the same way it broke the feedback one.
  */
-const SCREENSHOT_PATH = /^\/api\/uploads\/reports\/[A-Za-z0-9._-]+$/;
+const SCREENSHOT_PATH = attachmentPathPattern(UPLOAD_CATEGORIES.reports);
 
 /**
  * What a global report is (Rob, 2026-10-04).

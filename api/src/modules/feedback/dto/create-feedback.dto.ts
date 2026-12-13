@@ -18,9 +18,15 @@ import {
  * chosen image in front of a community's admins. Only a filename this module's
  * own upload route produced is accepted, and no slashes are allowed past the
  * fixed prefix, so it cannot be walked out of the uploads directory.
+ *
+ * `attachmentPathPattern` owns the shape, and accepts both upload prefixes --
+ * see its comment for why writing it out here broke this board.
  */
-const ATTACHMENT_PATH = /^\/api\/uploads\/feedback\/[A-Za-z0-9._-]+$/;
 import { FeedbackCategory } from '../../../database/enums';
+import { UPLOAD_CATEGORIES } from '../../../common/uploads/upload-categories';
+import { attachmentPathPattern } from '../../../common/uploads/upload-paths';
+
+const ATTACHMENT_PATH = attachmentPathPattern(UPLOAD_CATEGORIES.feedback);
 
 export class CreateFeedbackDto {
   @IsEnum(FeedbackCategory)
