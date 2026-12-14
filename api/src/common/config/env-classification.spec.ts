@@ -82,7 +82,6 @@ describe('env classification (REQ-TENANT-01.4)', () => {
     expect(envVarsIn('secret')).toEqual([
       'ANTHROPIC_API_KEY',
       'BREVO_API_KEY',
-      'BREVO_WEBHOOK_SECRET',
       'CLAUDE_AUTOMATION_SECRET',
       'CLOUDFLARE_EMAIL_SECRET',
       'GEOCODING_API_KEY',

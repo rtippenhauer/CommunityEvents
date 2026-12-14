@@ -309,21 +309,6 @@ export const ENV_CLASSIFICATION: Readonly<Record<string, EnvVarClassification>> 
       'since v2-7). This survives as the deployment-wide default, which is what ' +
       'keeps a community that has set none sending exactly as it did before.',
   },
-  BREVO_WEBHOOK_SECRET: {
-    cls: 'secret',
-    note:
-      'Superseded by a per-community token as of v2-9, and kept only as a ' +
-      'fallback. The deployment no longer authenticates callbacks with this: ' +
-      'each community has its own token, minted here, handed to Brevo through ' +
-      'their API and rotated monthly -- so there is nothing for an operator to ' +
-      'set. What this still does is honour webhooks registered BEFORE v2-9, ' +
-      'which carry it in the query string, until each community re-registers. ' +
-      'Removable once none does; losing bounce events in the meantime is the ' +
-      'outcome worth avoiding, since a bounce that never arrives is an address ' +
-      'the deployment keeps mailing. Note the handler stays runUnscoped either ' +
-      'way -- a bounce is a property of the address, not of whichever community ' +
-      'happened to send the message.',
-  },
   RESEND_API_KEY: { cls: 'secret', note: 'As BREVO_API_KEY.' },
   GMAIL_USER: {
     cls: 'secret',
