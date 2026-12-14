@@ -8611,12 +8611,25 @@ default was computed in UTC and tonight's dinner vanished from Muse's list at
 19:00 Eastern.
 
 **This is a breaking change to an integration this repo does not own.** Muse
-runs on Glitch and is the only consumer; if it omits `fromDate` today it starts
-getting 400s the moment this deploys, and the Facebook sync stops. **Muse has to
-send `fromDate` before this ships, not after.** Note also that Muse re-testing
-the sync after a deploy is the only check that reaches the real integration --
-nothing in this suite can see it -- so the verification is Rob's and it is by
-hand.
+runs on Glitch and is the only consumer; if it omits `fromDate` it gets 400s the
+moment this deploys and the Facebook sync stops. **Muse had to send `fromDate`
+before this shipped, not after** -- and it already does.
+
+**Muse was updated first, 2026-12-14, before any of this was built.** Rob told
+Glitch the parameter was about to become required; Glitch reports all six sync
+jobs changed to `events?fromDate=<today ET>` -- the 8am, 10am, noon, 4pm and
+10pm jobs on both their gate and step-1 calls, and the 8pm job on step 1 only,
+since it has no gate -- with no bare events-list URL left in any of them, and
+schedules otherwise untouched. Their CLIs also append `fromDate` if a call ever
+omits it, so there are two layers rather than one.
+
+**That removes the ordering risk; it does not remove the verification.** The
+jobs were changed and read back, not run, so what is established is that no call
+site omits the parameter -- not that a real sync completed against the new
+contract. Muse re-testing after the deploy is still the only check that reaches
+the real integration, nothing in this suite can see it, and it remains Rob's to
+run by hand. Deploy to stage first and let one scheduled job fire before
+promoting.
 
 #### Adding to an old event is a feature, not an oversight
 
@@ -8648,8 +8661,9 @@ records who said they were coming, which is not who came.
 - The RSVP cutoff still does not apply to an admin. This is about recording what
   happened, not about a member joining late -- that privilege is why the dialog
   exists.
-- `muse.service.ts` has no default window, and **Muse sends `fromDate` before
-  this deploys.**
+- `muse.service.ts` has no default window. **Muse already sends `fromDate`**
+  (done 2026-12-14, ahead of the code), so this no longer gates the item --
+  but a real sync still has to run against the new contract before production.
 - The three non-gate sites use `isPastUpcomingWindow`, so "past" means one thing
   across the codebase.
 
