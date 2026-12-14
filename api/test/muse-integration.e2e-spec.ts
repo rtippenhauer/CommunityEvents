@@ -699,7 +699,8 @@ describe('Muse integration (e2e)', () => {
       const event = await seedEventAt(location.id, false);
 
       const list = await request(server)
-        .get('/api/v1/muse/events')
+        // `fromDate` is required as of v2-97; these dinners are in 2099.
+        .get('/api/v1/muse/events?fromDate=2000-01-01')
         .set('Host', TEST_TENANT_DOMAIN)
         .set('Authorization', `Bearer ${token}`)
         .expect(200);
@@ -724,13 +725,84 @@ describe('Muse integration (e2e)', () => {
       );
     });
 
+    /**
+     * **`fromDate` is required (v2-97).**
+     *
+     * It used to default to the community's today -- the last calendar-day
+     * comparison in the codebase, and one that had already gone wrong once by
+     * being computed in UTC, which made tonight's dinner vanish from Muse's
+     * list from 19:00 Eastern. A window the caller states is one it can reason
+     * about; a window it inherits moves underneath it.
+     *
+     * Muse was updated first, on 2026-12-14, so by the time this shipped every
+     * sync job already sent the parameter. These cases are what no check on the
+     * Glitch side can give us: that the contract is actually enforced here, and
+     * that it rejects a date in the wrong shape rather than silently parsing
+     * it.
+     */
+    it('refuses a list call that names no window', async () => {
+      const account = await createAccount('Muse');
+      const token = await issueToken(account.id);
+
+      const res = await request(server)
+        .get('/api/v1/muse/events')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(400);
+
+      expect(JSON.stringify(res.body)).toContain('fromDate is required');
+    });
+
+    it('refuses a window that is not YYYY-MM-DD', async () => {
+      const account = await createAccount('Muse');
+      const token = await issueToken(account.id);
+
+      // The failure mode worth naming: a locale-formatted date looks right in a
+      // URL and is not. Every Muse job builds this string itself.
+      for (const bad of ['12/14/2026', '2026-12-14T00:00:00Z', 'today', '2026-1-4']) {
+        const res = await request(server)
+          .get(`/api/v1/muse/events?fromDate=${encodeURIComponent(bad)}`)
+          .set('Host', TEST_TENANT_DOMAIN)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(400);
+        expect(JSON.stringify(res.body)).toContain('fromDate');
+      }
+    });
+
+    it('still filters by the window it was given', async () => {
+      const account = await createAccount('Muse');
+      const token = await issueToken(account.id);
+      const location = await seedLocationWithPhotos();
+      const event = await seedEventAt(location.id, false);
+
+      const included = await request(server)
+        .get('/api/v1/muse/events?fromDate=2000-01-01')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      expect(included.body.some((e: { id: number }) => e.id === event.id)).toBe(true);
+
+      // Past the 2099 dinner, so the same token and the same data return an
+      // empty window rather than everything -- the parameter is read, not just
+      // validated.
+      const excluded = await request(server)
+        .get('/api/v1/muse/events?fromDate=2100-01-01')
+        .set('Host', TEST_TENANT_DOMAIN)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      expect(excluded.body.some((e: { id: number }) => e.id === event.id)).toBe(false);
+    });
+
     it('withholds a private venue photos and address, on both', async () => {
       const account = await createAccount('Muse');
       const token = await issueToken(account.id);
       const location = await seedLocationWithPhotos();
       const event = await seedEventAt(location.id, true);
 
-      for (const url of ['/api/v1/muse/events', `/api/v1/muse/events/${event.id}`]) {
+      for (const url of [
+        '/api/v1/muse/events?fromDate=2000-01-01',
+        `/api/v1/muse/events/${event.id}`,
+      ]) {
         const res = await request(server)
           .get(url)
           .set('Host', TEST_TENANT_DOMAIN)

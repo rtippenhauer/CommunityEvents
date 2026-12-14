@@ -38,7 +38,11 @@ import { CalendarService } from '../calendar/calendar.service';
 import { PointsService, SecretDinnerResync } from '../community/points.service';
 import { AchievementsService } from '../community/achievements.service';
 import { ConfigService } from '@nestjs/config';
-import { isPastRsvpCutoff, upcomingCutoffInstant } from '../../common/utils/rsvp-cutoff.util';
+import {
+  isPastRsvpCutoff,
+  isPastUpcomingWindow,
+  upcomingCutoffInstant,
+} from '../../common/utils/rsvp-cutoff.util';
 import { instantToWallClock, wallClockToInstant } from '../../common/utils/timezone.util';
 import { CommunityTimeService } from '../../common/tenant/community-time.service';
 import { toPublicUser } from '../../common/utils/public-user.util';
@@ -521,14 +525,17 @@ export class EventsService {
       event.locationAddress = location.address;
       event.locationLat = location.lat;
       event.locationLng = location.lng;
-    } else if (
-      event.locationId &&
-      (dto.eventDate ?? before.date) >= (await this.communityTime.today({ cityId: event.cityId }))
-    ) {
+    } else if (event.locationId && !isPastUpcomingWindow(event.startsAt)) {
       // Same location: still re-copy its current name/address, so a location
       // fixed after the event was created is picked up by saving the event.
       // Past events keep the details they had at the time. Not a location
       // change, so it sends no "details changed" email.
+      //
+      // "Past" is the Upcoming window, not a calendar day (v2-97) -- the same
+      // boundary the events list uses, so an event that has dropped off
+      // Upcoming is the one that stops being re-copied. The day comparison this
+      // replaces needed the community's zone to evaluate and sat anywhere from
+      // 0 to 24 hours away from the event depending on its start time.
       const location = await this.prisma.locations.findFirst({ where: { id: event.locationId } });
       if (location) {
         event.locationName = location.name;
@@ -963,14 +970,24 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     if (event.status !== EventStatus.PUBLISHED) {
       throw new BadRequestException('Can only add someone to a published event');
     }
-    // The community's day, not UTC's and not the server's (v2-93, now asked
-    // through the community's own zone). Comparing against the UTC date meant
-    // that from 19:00 Eastern an admin could not add anyone to tonight's
-    // dinner -- the exact thing the RSVP deadline leaves them for.
-    const { date: eventDay } = await this.eventDisplay(event);
-    if (eventDay < (await this.communityTime.today({ cityId: event.cityId }))) {
-      throw new BadRequestException('Cannot add someone to a past event');
-    }
+    // **No time limit, deliberately** (v2-97, Rob 2026-12-14: "I'm ok with
+    // being to add people to old events"). This is an admin or moderator
+    // recording who actually ate a dinner, which is knowable only afterwards
+    // and sometimes long afterwards -- a guest who had no account on the night,
+    // or somebody a Facebook RSVP never named because they came with a friend.
+    //
+    // It reads like a missing validation and is not one. `markAttendance` has
+    // never had a limit either, and it is an `updateMany` filtered on
+    // `status: GOING`: no Going row means that person cannot be marked attended
+    // at all, so a gate here does not inconvenience the attendance pass, it
+    // removes somebody from it. `addWalkin` creates the same row and has never
+    // been gated, so a gate here only decided whether a late correction got
+    // filed as a walk-in.
+    //
+    // There were day comparisons here and in `setRsvp` until v2-97. The only
+    // boundaries now are the two windows measured from `starts_at` --
+    // `RSVP_CUTOFF_MINUTES_BEFORE` and `UPCOMING_GRACE_MINUTES_AFTER` -- and
+    // neither applies to this route.
 
     const member = await this.prisma.users.findFirst({
       where: { id: userId },
@@ -1039,12 +1056,13 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
       throw new BadRequestException('Can only RSVP to published events');
     }
 
-    // Block RSVPs to events that have already passed, measured in the
-    // community's own day rather than a hardcoded Eastern one (v2-98).
-    const { date: eventDay } = await this.eventDisplay(event);
-    if (eventDay < (await this.communityTime.today({ cityId: event.cityId }))) {
-      throw new BadRequestException('Cannot RSVP to a past event');
-    }
+    // A day comparison stood here until v2-97, and it was redundant as well as
+    // the wrong shape: `isPastRsvpCutoff` below closes RSVPs 150 minutes before
+    // the start, which is always earlier than the day rolling over, so an
+    // ordinary member was never reaching this check first. What it did do was
+    // refuse an elevated role -- the one caller meant to be able to act after
+    // the fact. The cutoff is the only boundary now, and it already knows who
+    // may cross it.
 
     const existing = await this.prisma.event_rsvps.findFirst({ where: { eventId, userId } });
 

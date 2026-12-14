@@ -164,12 +164,20 @@ export class MuseService {
    * published -- it creates the Facebook event ahead of time. The sync itself
    * still refuses to attach attendees to a draft.
    */
-  async events(query: { cityId?: number; fromDate?: string }) {
-    // Eastern, not UTC (see `easternDateString`). From 19:00 Eastern the UTC
-    // date has rolled over, so the default window started tomorrow and
-    // tonight's dinner was simply absent from the list Muse works off.
+  async events(query: { cityId?: number; fromDate: string }) {
+    // **No default window** (v2-97). `fromDate` is required by the DTO, so a
+    // caller that omits it gets a 400 rather than a window this service chose
+    // for it. The default this replaces was the last calendar-day comparison
+    // in the codebase, and it had already gone wrong once: computed in UTC, it
+    // started tomorrow's window from 19:00 Eastern and tonight's dinner was
+    // absent from the list Muse works off.
+    //
+    // The zone is still needed, and for a different reason: `from` is a wall
+    // clock and the column is an instant, so the day has to be anchored
+    // somewhere. The community's zone is the right anchor because the dinner
+    // is in a restaurant there.
     const zone = await this.communityTime.zoneFor({ cityId: query.cityId ?? null });
-    const from = query.fromDate ?? (await this.communityTime.today({ cityId: query.cityId ?? null }));
+    const from = query.fromDate;
 
     const events = await this.prisma.events.findMany({
       where: {

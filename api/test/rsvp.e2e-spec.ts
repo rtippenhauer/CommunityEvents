@@ -582,6 +582,130 @@ describe('RSVP Lifecycle (e2e)', () => {
     });
   });
 
+  /**
+   * **The attendance pass has no deadline** (v2-97).
+   *
+   * Rob, 2026-12-14: "I'm ok with being to add people to old events, many
+   * times, I might need to do it if someone was a guest and I want to give them
+   * credit for showing up before betting added to the website. We do it for
+   * Facebook, but they might still not show up, like Jason comes with Greg, but
+   * never marks himself."
+   *
+   * A calendar-day gate on `addToGoing` used to refuse this, and because
+   * `markAttendance` is an `updateMany` filtered on `status: GOING`, refusing
+   * to create the Going row removed that person from the attendance pass
+   * entirely -- losing them the attendance point and the achievement progress
+   * for a dinner they actually ate. `addWalkin` was never gated, so the only
+   * thing the gate really decided was whether a late correction got filed as a
+   * walk-in.
+   *
+   * These are the cases that stop the gate being restored as a "missing
+   * validation".
+   */
+  describe('Adding to Going has no time limit (v2-97)', () => {
+    /** A published event whose start has already passed by `hoursAgo`. */
+    const pastEvent = async (hoursAgo: number): Promise<{ id: number }> => {
+      const event = await createPublishedEvent();
+      await prisma.events.updateMany({
+        where: { id: event.id },
+        data: { startsAt: new Date(Date.now() - hoursAgo * 3600_000) },
+      });
+      return event;
+    };
+
+    it('lets an admin add someone to Going the morning after', async () => {
+      const event = await pastEvent(14);
+
+      await request(server)
+        .post(`/api/v1/events/${event.id}/attendance/add-to-going`)
+        .set('Cookie', adminCookie)
+        .send({ userId: member.id })
+        .expect(200);
+
+      const rsvp = await prisma.event_rsvps.findFirst({
+        where: { eventId: event.id, userId: member.id },
+      });
+      expect(rsvp!.status).toBe(RsvpStatus.GOING);
+      // Not a walk-in. The gate used to force this correction through the one
+      // ungated route, which stamped `isWalkin` on a regular attendee.
+      expect(rsvp!.isWalkin).toBeFalsy();
+    });
+
+    it('lets a moderator do it months later, and the point still lands', async () => {
+      const event = await pastEvent(24 * 90);
+
+      await request(server)
+        .post(`/api/v1/events/${event.id}/attendance/add-to-going`)
+        .set('Cookie', moderatorCookie)
+        .send({ userId: member.id })
+        .expect(200);
+
+      await request(server)
+        .patch(`/api/v1/events/${event.id}/attendance`)
+        .set('Cookie', adminCookie)
+        .send({ attendances: [{ userId: member.id, attended: true }] })
+        .expect(200);
+
+      // The whole point of the item: the Going row is what makes the member
+      // reachable by `markAttendance`, and the attendance point follows.
+      const rsvp = await prisma.event_rsvps.findFirst({
+        where: { eventId: event.id, userId: member.id },
+      });
+      expect(rsvp!.attended).toBeTruthy();
+      const points = await prisma.member_points.findFirst({
+        where: { userId: member.id, pointType: PointType.ATTENDANCE, referenceId: event.id },
+      });
+      expect(points).toBeTruthy();
+    });
+
+    it('agrees with the walk-in route, which was never gated', async () => {
+      const event = await pastEvent(30);
+
+      await request(server)
+        .post(`/api/v1/events/${event.id}/attendance/walkin`)
+        .set('Cookie', adminCookie)
+        .send({ userId: member.id })
+        .expect(201);
+      await request(server)
+        .post(`/api/v1/events/${event.id}/attendance/add-to-going`)
+        .set('Cookie', adminCookie)
+        .send({ userId: member2.id })
+        .expect(200);
+
+      // Same row, same status, on the same past event. One cannot be open while
+      // the other is shut -- that asymmetry was the defect.
+      const walked = await prisma.event_rsvps.findFirst({
+        where: { eventId: event.id, userId: member.id },
+      });
+      const added = await prisma.event_rsvps.findFirst({
+        where: { eventId: event.id, userId: member2.id },
+      });
+      expect(walked!.status).toBe(RsvpStatus.GOING);
+      expect(added!.status).toBe(RsvpStatus.GOING);
+      expect(walked!.isWalkin).toBeTruthy();
+      expect(added!.isWalkin).toBeFalsy();
+    });
+
+    it('still refuses an ordinary member RSVPing to a dinner that has been and gone', async () => {
+      // Removing the day comparison did not open the member path: the
+      // 150-minute cutoff is the boundary, and it is earlier than the day
+      // rolling over, so an ordinary member was always stopped by it first.
+      //
+      // **403, not 400.** The deleted day gate answered BadRequest; the cutoff
+      // answers Forbidden, because past it an ordinary member may not change
+      // their RSVP at all and an elevated role may (v2-80). The status is the
+      // observable difference between "this request was malformed" and "you are
+      // not the one who may do this", so it is asserted rather than loosened.
+      const event = await pastEvent(14);
+
+      await request(server)
+        .post(`/api/v1/events/${event.id}/rsvp`)
+        .set('Cookie', memberCookie)
+        .send({ status: 'going' })
+        .expect(403);
+    });
+  });
+
   describe('Walk-ins: POST /events/:id/attendance/walkin', () => {
     it('creates a new attended Going RSVP for a member with no prior RSVP', async () => {
       const event = await createPublishedEvent();

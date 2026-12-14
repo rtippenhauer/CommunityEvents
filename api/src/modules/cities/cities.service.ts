@@ -13,7 +13,8 @@ import {
   type TimeZoneChangeImpact,
 } from '../../common/tenant/timezone-change.service';
 import { AuditService } from '../audit/audit.service';
-import { isSelectableTimeZone, wallClockToInstant } from '../../common/utils/timezone.util';
+import { isSelectableTimeZone } from '../../common/utils/timezone.util';
+import { upcomingCutoffInstant } from '../../common/utils/rsvp-cutoff.util';
 import { CreateCityDto } from './dto/create-city.dto';
 import { UpdateCityDto } from './dto/update-city.dto';
 import { CITY_REFERENCES, CITY_RETIREMENT_MODELS } from './city-relations';
@@ -458,13 +459,14 @@ export class CitiesService {
   private async retirementWhere(model: string, cityId: number): Promise<Record<string, unknown>> {
     const ref = CITY_REFERENCES[model];
     if (ref.policy === 'move-future' && ref.dateField) {
-      const zone = await this.communityTime.zoneFor({ cityId });
-      const startOfToday = wallClockToInstant(
-        await this.communityTime.today({ cityId }),
-        '00:00:00',
-        zone,
-      );
-      return { cityId, [ref.dateField]: { gte: startOfToday } };
+      // "Future" is the Upcoming window, not the community's calendar day
+      // (v2-97). `events` is the only move-future model and its `dateField` is
+      // `startsAt`, an instant, so this is the same comparison the events list
+      // makes -- a city being retired hands on exactly the events that were
+      // still showing as Upcoming, and leaves behind exactly those that were
+      // not. `gt`, matching `upcomingCutoffInstant`'s contract, so an event
+      // exactly 120 minutes past its start counts as past in both places.
+      return { cityId, [ref.dateField]: { gt: upcomingCutoffInstant() } };
     }
     return { cityId };
   }
