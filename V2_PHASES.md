@@ -7894,7 +7894,17 @@ than fixing separately.
 
 ### v2-90 — "All cities" shows only the member's cities
 
-**Status:** Not started
+**Status:** Complete. Fixed 2026-12-06 in `cd6b71c`, "All cities now means all
+cities", on `main`. **This said "Not started" until 2026-12-14**, when Rob read
+the backlog and recognised it as already done -- a stale status on finished
+work is how an item gets built twice, so the correction matters more than the
+item did. Both halves landed: the list sends the `'all'` sentinel rather than
+`undefined` (`events-list.component.ts:243`), and the calendar fetches with
+`cityId: 'all'` so its own `0` means every city in a set that was not already
+narrowed (`calendar.component.ts:481`). The server reads it at
+`events.controller.ts:90-94`, where a numeric id is the member's pick, `all` is
+them asking to see past their standing preference, and anything else falls back
+to that preference.
 **Found:** by Rob, 2026-12-06, on stage DinnerBears: "someone from Cincinnati
 who goes to the events site, it shows under cities, All Cities but only shows
 Cincinnati... I feel like it should show Cincinnati as filtered and moving to
@@ -8521,7 +8531,10 @@ they enter.
 
 ### v2-97 — The next-day attendance pass cannot add the person who showed up
 
-**Status:** Not started. Small, and independent of `v2-98`.
+**Status:** Not started. Independent of `v2-98`. **Widened 2026-12-14** from
+"let the next-day pass work" to "there are two time windows and nothing else" --
+see *The rule* below. Still small in code; the scope grew because Rob named the
+principle rather than the symptom.
 **Decided:** by Rob, 2026-12-07: "If I forgot to do attendance and realize it
 the next day, I should be able to do that."
 
@@ -8552,18 +8565,93 @@ because `markAttendance` is where `awardAttendance`, the coordinator award and
 `checkEventAchievement` fire, a member who cannot get a Going row silently
 loses attendance points and achievement progress for a dinner they ate.
 
+#### The rule: windows measured from `starts_at`, never calendar days
+
+**Stated by Rob, 2026-12-14:** "We should NEVER use a calendar day comparison.
+We should only use a window, 2.5 hours before blocking adding RSVP for standard
+users, 2 hours after event start to remove from the events page, but an Admin or
+moderator should be able to mark attendance at any time, and that will require
+supporting walk ins which I think is adding to going."
+
+**Both windows already exist and are already right.** `rsvp-cutoff.util.ts`
+holds `RSVP_CUTOFF_MINUTES_BEFORE = 150` and `UPCOMING_GRACE_MINUTES_AFTER =
+120`, stated together with a comment saying they are different boundaries on
+purpose. Nothing in this item changes either number. What it removes is the
+*third* kind of comparison that grew up beside them.
+
+**A calendar day is the wrong shape for every one of these questions.** It needs
+a timezone to evaluate, so it drags `CommunityTimeService` into call sites that
+otherwise need no zone at all; it is not indexable against `idx_city_starts_at`
+the way an instant compare is; and it sits anywhere from 0 to 24 hours away from
+the event depending on what time of day the event starts. `v2-93` and `v2-98`
+each corrected *which* day these comparisons used without questioning that they
+were day comparisons at all -- which is how a gate meant to stop RSVPs to last
+month's dinner ends up refusing an admin at 12:01am.
+
+**The five sites.** Two are gates and go; three are not gates and change shape.
+
+| Site | What it decides | Change |
+|---|---|---|
+| `events.service.ts:971` (`addToGoing`) | "Cannot add someone to a past event" | **Delete.** No limit for admin or moderator. |
+| `events.service.ts:1045` (member RSVP) | "Cannot RSVP to a past event" | **Delete.** Redundant -- `isPastRsvpCutoff` is checked five lines below it and always fires first, since 150 minutes before the start precedes the day rolling over. |
+| `events.service.ts:526` | whether saving an event re-copies its location's current name and address | Not a gate. "Past events keep the details they had" becomes `isPastUpcomingWindow(event.startsAt)`. |
+| `cities.service.ts:463` | which events move when a city is retired (`move-future`) | Not a gate. Same window, so "future" means one thing in both places. |
+| `muse.service.ts:172` | default `fromDate` when the sync supplies none | **No default.** See below. |
+
+#### Muse must say what window it wants
+
+**Decided by Rob, 2026-12-14:** on the Muse endpoint, "reply that a fromdate is
+required and error."
+
+`fromDate` is optional on `MuseEventsQueryDto` and defaults to the community's
+today. Making it required removes the last day comparison and makes the
+integration state its own window rather than inherit one that can move under it
+-- which is the defect the comment at that line already records, from when the
+default was computed in UTC and tonight's dinner vanished from Muse's list at
+19:00 Eastern.
+
+**This is a breaking change to an integration this repo does not own.** Muse
+runs on Glitch and is the only consumer; if it omits `fromDate` today it starts
+getting 400s the moment this deploys, and the Facebook sync stops. **Muse has to
+send `fromDate` before this ships, not after.** Note also that Muse re-testing
+the sync after a deploy is the only check that reaches the real integration --
+nothing in this suite can see it -- so the verification is Rob's and it is by
+hand.
+
+#### Adding to an old event is a feature, not an oversight
+
+**Rob, 2026-12-14:** "I'm ok with being to add people to old events, many times,
+I might need to do it if someone was a guest and I want to give them credit for
+showing up before betting added to the website. We do it for Facebook, but they
+might still not show up, like Jason comes with Greg, but never marks himself."
+
+Recorded because an unbounded write reads like a missing validation to anyone
+coming to it cold, and the obvious "fix" is to restore the gate. It is not
+missing. The case is a real person who ate a real dinner and whose account
+either did not exist yet or was never marked -- and `markAttendance` is where
+`awardAttendance`, the coordinator award and `checkEventAchievement` fire, so
+with no Going row they lose points and achievement progress for a dinner they
+actually attended. Facebook RSVPs make this ordinary rather than rare: the sync
+records who said they were coming, which is not who came.
+
 #### Definition of done
 
-- `addToGoing` loses the past-day gate, or keeps one generous enough for a
-  next-day pass. Rob considered "2.5 hours after the event" and rejected it:
-  "to be honest, I think there should not be a limit."
+- **No calendar-day comparison remains in a gate.** The two in
+  `events.service.ts` are gone; `markAttendance` never had one.
 - `addWalkin` and `addToGoing` agree. They create the same row and exist for
   the same reason, so one cannot be gated while the other is not.
 - `isWalkin` keeps meaning what it says. Today the only ungated route sets it,
   so the gate quietly turns next-day corrections into walk-ins.
-- The RSVP cutoff is untouched. This is about an admin recording what happened,
-  not about a member joining late -- `addToGoing` already skips the cutoff
-  deliberately, and that is the privilege the dialog exists for.
+- The two windows are untouched and remain the only boundaries that exist. A
+  member is still blocked 150 minutes before the start; an event still leaves
+  Upcoming 120 minutes after it.
+- The RSVP cutoff still does not apply to an admin. This is about recording what
+  happened, not about a member joining late -- that privilege is why the dialog
+  exists.
+- `muse.service.ts` has no default window, and **Muse sends `fromDate` before
+  this deploys.**
+- The three non-gate sites use `isPastUpcomingWindow`, so "past" means one thing
+  across the codebase.
 
 ---
 
