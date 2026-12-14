@@ -34,7 +34,6 @@ setDefault('BASE_DOMAIN', 'localhost');
 setDefault('UPLOAD_PATH', '/tmp/dinnerbears-test-uploads');
 setDefault('CLAUDE_AUTOMATION_SECRET', 'test-automation-secret-not-for-real-use');
 setDefault('CLOUDFLARE_EMAIL_SECRET', 'test-cloudflare-email-secret-not-for-real-use');
-setDefault('BREVO_WEBHOOK_SECRET', 'test-brevo-webhook-secret-not-for-real-use');
 // **The deployment has sending credentials, because almost every spec assumes a
 // community that can send** (v2-56). Nothing reaches Brevo: the specs that care
 // stub `BrevoService.send`. What these buy is that `isConfigured()` answers true,

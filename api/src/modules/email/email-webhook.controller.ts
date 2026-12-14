@@ -1,5 +1,4 @@
-import { Body, Controller, Headers, Logger, Post, Query, UnauthorizedException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Body, Controller, Headers, Logger, Post, UnauthorizedException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { PrismaService } from '../../database/prisma/prisma.service';
 import { EmailStatus, SuppressionReason } from '../../database/enums';
@@ -25,7 +24,6 @@ export class EmailWebhookController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
-    private readonly config: ConfigService,
     private readonly webhookRegistration: BrevoWebhookService,
     private readonly selfTest: MailSelfTestService,
   ) {}
@@ -40,28 +38,26 @@ export class EmailWebhookController {
    * `TenantMiddleware` before this runs — and compared after decryption, since
    * an encrypted column cannot be searched by value.
    *
-   * **The query-string form still works**, on the deployment-wide env secret
-   * only. A webhook registered before this change keeps delivering until its
-   * community re-registers, and losing events in the meantime is the outcome
-   * worth avoiding: a bounce that never arrives is an address the deployment
-   * keeps mailing.
+   * **The `?secret=` form is gone**, along with `BREVO_WEBHOOK_SECRET`. It was
+   * kept so that a webhook registered before v2-9 would keep delivering until
+   * its community re-registered -- but the variable was never set on either
+   * environment after the cutover, so the branch could not authorise anything
+   * and the events it was protecting were already being rejected. What it did
+   * still do was write a credential-shaped query string into every access log
+   * on each stale delivery attempt, which is the problem v2-9 set out to end.
+   * A token in a URL is now refused by construction rather than by configuration.
    */
   @Post('brevo')
   @Throttle({ default: { limit: 120, ttl: 60000 } })
   async brevoWebhook(
-    @Query('secret') secret: string | undefined,
     @Headers('authorization') authorization: string | undefined,
     @Body() events: BrevoWebhookEvent | BrevoWebhookEvent[],
   ): Promise<{ ok: boolean }> {
     const bearer = authorization?.startsWith('Bearer ')
       ? authorization.slice('Bearer '.length).trim()
       : undefined;
-    const legacySecret = this.config.get<string>('BREVO_WEBHOOK_SECRET', '');
-    const authorized =
-      (await this.webhookRegistration.verifyToken(bearer)) ||
-      Boolean(legacySecret && secret === legacySecret);
 
-    if (!authorized) {
+    if (!(await this.webhookRegistration.verifyToken(bearer))) {
       throw new UnauthorizedException('Invalid Brevo webhook secret');
     }
 

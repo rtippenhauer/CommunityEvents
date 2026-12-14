@@ -400,13 +400,34 @@ describe('Email/Push Dispatch (e2e)', () => {
     });
   });
 
-  describe('POST /email/webhook/brevo (public — Brevo delivery events)', () => {
+  describe('POST /email/webhook/brevo (Brevo delivery events)', () => {
+    // The community's own token, as `Register webhook` would have minted it.
+    // These used to pass the deployment-wide `?secret=` instead, which stopped
+    // being a credential anywhere the moment `BREVO_WEBHOOK_SECRET` was removed.
+    const TOKEN = 'push-spec-webhook-token-aaaaaaaaaaaaaaaaaaaa';
+
+    beforeEach(async () => {
+      await prisma.email_provider_config.create({
+        data: {
+          brevoEnabled: true,
+          resendOverflowEnabled: false,
+          brevoDailyLimit: 300,
+          resendDailyLimit: 1000,
+          brevoSentToday: 0,
+          resendSentToday: 0,
+          lastResetDate: new Date(),
+          webhookSecret: TOKEN,
+          webhookRotatedAt: new Date(),
+        },
+      });
+    });
+
     it('activates a pending user on a delivered event', async () => {
       const pending = await seedUser(prisma, city.id, { email: 'webhook-delivered@example.test', emailStatus: EmailStatus.PENDING });
 
       await request(server)
         .post('/api/v1/email/webhook/brevo')
-        .query({ secret: process.env.BREVO_WEBHOOK_SECRET })
+        .set('Authorization', `Bearer ${TOKEN}`)
         .send({ event: 'delivered', email: pending.email })
         .expect(201);
 
@@ -419,7 +440,7 @@ describe('Email/Push Dispatch (e2e)', () => {
 
       await request(server)
         .post('/api/v1/email/webhook/brevo')
-        .query({ secret: process.env.BREVO_WEBHOOK_SECRET })
+        .set('Authorization', `Bearer ${TOKEN}`)
         .send({ event: 'hard_bounce', email: user.email })
         .expect(201);
 
@@ -433,7 +454,7 @@ describe('Email/Push Dispatch (e2e)', () => {
 
       await request(server)
         .post('/api/v1/email/webhook/brevo')
-        .query({ secret: process.env.BREVO_WEBHOOK_SECRET })
+        .set('Authorization', `Bearer ${TOKEN}`)
         .send({ event: 'unsubscribed', email: user.email })
         .expect(201);
 
@@ -446,7 +467,7 @@ describe('Email/Push Dispatch (e2e)', () => {
 
       await request(server)
         .post('/api/v1/email/webhook/brevo')
-        .query({ secret: process.env.BREVO_WEBHOOK_SECRET })
+        .set('Authorization', `Bearer ${TOKEN}`)
         .send({ event: 'spam', email: user.email })
         .expect(201);
 
@@ -461,7 +482,7 @@ describe('Email/Push Dispatch (e2e)', () => {
 
       await request(server)
         .post('/api/v1/email/webhook/brevo')
-        .query({ secret: process.env.BREVO_WEBHOOK_SECRET })
+        .set('Authorization', `Bearer ${TOKEN}`)
         .send([
           { event: 'delivered', email: userA.email },
           { event: 'delivered', email: userB.email },
@@ -479,7 +500,7 @@ describe('Email/Push Dispatch (e2e)', () => {
     it('does not error for an unknown email address', async () => {
       await request(server)
         .post('/api/v1/email/webhook/brevo')
-        .query({ secret: process.env.BREVO_WEBHOOK_SECRET })
+        .set('Authorization', `Bearer ${TOKEN}`)
         .send({ event: 'delivered', email: 'nobody@example.test' })
         .expect(201);
     });

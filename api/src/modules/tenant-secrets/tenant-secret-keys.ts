@@ -31,15 +31,17 @@
  *    `tenants` columns, set at Admin -> Sign-in Providers, and a community
  *    without them offers email/password rather than falling back to a
  *    deployment-wide app -- so there was no deployment default left to keep.
- *  - `BREVO_API_KEY` / `RESEND_API_KEY` / `BREVO_WEBHOOK_SECRET` are all three
- *    per-community *in principle* -- the webhook secret included, since it
- *    authenticates callbacks from a particular Brevo account and a community
- *    with its own account has its own. They are here because `email_provider_config`
- *    is still one global row and one sending identity, not because any of them
- *    belongs to the deployment by nature. Per-community sending is a real
- *    future item and a larger one than a key: a provider rejects a From address
- *    on a domain it has not verified, so it needs a verified-domain flow rather
- *    than a text field, and all three move together when it lands.
+ *  - `BREVO_API_KEY` / `RESEND_API_KEY` are both per-community *in principle*.
+ *    They are here because `email_provider_config` is still one global row and
+ *    one sending identity, not because either belongs to the deployment by
+ *    nature. Per-community sending is a real future item and a larger one than
+ *    a key: a provider rejects a From address on a domain it has not verified,
+ *    so it needs a verified-domain flow rather than a text field, and both move
+ *    together when it lands. `BREVO_WEBHOOK_SECRET` used to sit beside them and
+ *    is gone: the per-community token it was a fallback for is minted here and
+ *    handed to Brevo through their API, so there was never anything for an
+ *    operator to set, and the variable's only remaining effect was to keep a
+ *    credential-shaped query string alive in the access logs.
  *  - `VAPID_PRIVATE_KEY` is half of a keypair whose public half is already held
  *    by every browser that has subscribed to push. Changing it per tenant
  *    invalidates those subscriptions with no way to re-establish them, so the

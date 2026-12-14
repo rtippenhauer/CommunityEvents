@@ -19,7 +19,10 @@ const inTenant = <T>(tenantId: number, fn: () => Promise<T>): Promise<T> =>
  * Brevo and here, and meant one community's webhook could report on another's.
  * As of v2-9 the token is per-community, travels in an Authorization header, and
  * is stored encrypted: so it cannot be looked up by value, and the tenant has to
- * come from the Host header first.
+ * come from the Host header first. The query-string form survived v2-9 as a
+ * fallback on the deployment-wide env secret and is now gone with it -- the
+ * variable was set on no environment after the cutover, so it had long since
+ * stopped admitting anything and only kept writing the secret into access logs.
  *
  * Forging one of these is not harmless — it suppresses an arbitrary address
  * across every community, which is a quiet way to cut somebody off from mail.
@@ -281,15 +284,25 @@ describe('Brevo webhook authentication (e2e)', () => {
     });
   });
 
-  it('keeps honouring the deployment-wide secret in the query string', async () => {
-    // A webhook registered before v2-9 keeps delivering until its community
-    // re-registers. Dropping the old form on upgrade would lose events in
-    // exactly the window where nobody is watching for them.
+  it('refuses a token in the query string, even the right one', async () => {
+    // The pre-v2-9 form, removed along with `BREVO_WEBHOOK_SECRET`. It was kept
+    // so a webhook registered before v2-9 kept delivering until its community
+    // re-registered -- but the variable was set on no environment after the
+    // cutover, so the branch authorised nothing and those events were already
+    // being rejected. All it still did was write a credential-shaped query
+    // string into the access log on every stale attempt. There is no spelling
+    // of this request that works now, which is the point: the token travels in
+    // a header or not at all.
     await configure({ webhookSecret: CURRENT, webhookRotatedAt: new Date() });
 
     await request(server)
-      .post(`/api/v1/email/webhook/brevo?secret=${process.env.BREVO_WEBHOOK_SECRET}`)
+      .post(`/api/v1/email/webhook/brevo?secret=${CURRENT}`)
       .send(bounceFor('member@example.test'))
-      .expect(201);
+      .expect(401);
+
+    const member = await inTenant(TEST_TENANT_ID, () =>
+      prisma.users.findFirst({ where: { email: 'member@example.test' } }),
+    );
+    expect(member!.emailStatus).not.toBe(EmailStatus.BOUNCED);
   });
 });

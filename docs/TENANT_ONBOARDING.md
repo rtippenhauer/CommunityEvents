@@ -321,10 +321,11 @@ flight during the swap is not rejected. Nothing to diary, nothing to re-enter.
 If registration fails, the screen says why. The usual cause is a revoked or
 mistyped API key, which is fixed in Brevo and then retried here.
 
-> Webhooks registered before v2-9 — the `?secret=<BREVO_WEBHOOK_SECRET>` form —
-> still work, on the deployment-wide env value. Press **Register webhook** to
-> move a community onto its own token; the old webhook in Brevo can then be
-> deleted by hand.
+> Webhooks registered before v2-9 — the `?secret=...` form — no longer
+> authenticate, and the variable behind them is gone. A community still on one
+> is receiving no delivery events: press **Register webhook** to mint its own
+> token, then delete the old webhook in Brevo by hand so it stops writing a
+> dead credential into the access log on every attempt.
 
 Without a working webhook the endpoint answers 401 and every bounce is silently
 discarded — which looks like nothing at all, until the sending reputation

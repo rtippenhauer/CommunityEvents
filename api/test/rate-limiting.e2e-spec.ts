@@ -184,25 +184,52 @@ describe('Rate Limiting (e2e)', () => {
     });
   });
 
-  describe('Brevo webhook secret gating', () => {
+  describe('Brevo webhook token gating', () => {
     const event = { event: 'delivered', email: 'test@example.test' };
+    const TOKEN = 'rate-limit-spec-webhook-token-aaaaaaaaaaaa';
 
-    it('rejects with 401 when the secret is missing', async () => {
+    beforeEach(async () => {
+      await prisma.email_provider_config.create({
+        data: {
+          brevoEnabled: true,
+          resendOverflowEnabled: false,
+          brevoDailyLimit: 300,
+          resendDailyLimit: 1000,
+          brevoSentToday: 0,
+          resendSentToday: 0,
+          lastResetDate: new Date(),
+          webhookSecret: TOKEN,
+          webhookRotatedAt: new Date(),
+        },
+      });
+    });
+
+    it('rejects with 401 when no token is presented', async () => {
       await request(server).post('/api/v1/email/webhook/brevo').send(event).expect(401);
     });
 
-    it('rejects with 401 when the secret is wrong', async () => {
+    it('rejects with 401 when the token is wrong', async () => {
       await request(server)
         .post('/api/v1/email/webhook/brevo')
-        .query({ secret: 'wrong-secret' })
+        .set('Authorization', 'Bearer wrong-token-aaaaaaaaaaaaaaaaaaaaaaaa')
         .send(event)
         .expect(401);
     });
 
-    it('accepts and processes the event with the correct secret', async () => {
+    it('rejects with 401 when the token is in the query string', async () => {
+      // The pre-v2-9 form. It is refused even when it carries the community's
+      // real token: a credential in a URL is a credential in an access log.
       await request(server)
         .post('/api/v1/email/webhook/brevo')
-        .query({ secret: process.env.BREVO_WEBHOOK_SECRET })
+        .query({ secret: TOKEN })
+        .send(event)
+        .expect(401);
+    });
+
+    it('accepts and processes the event with the community token', async () => {
+      await request(server)
+        .post('/api/v1/email/webhook/brevo')
+        .set('Authorization', `Bearer ${TOKEN}`)
         .send(event)
         .expect(201)
         .then((res) => {
