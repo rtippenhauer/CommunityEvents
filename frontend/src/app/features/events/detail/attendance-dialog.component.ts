@@ -44,124 +44,128 @@ export interface AttendanceDialogData {
     <mat-dialog-content>
       @if (attendanceLoading()) {
         <div class="att-loading"><mat-spinner diameter="24" /></div>
-      } @else if (attendanceList().length === 0) {
-        <p class="no-attendance">No Going RSVPs for this event.</p>
       } @else {
-        <div class="attendance-list">
-          @for (
-            entry of attendanceList();
-            track rowKey(entry)
-          ) {
-            <div
-              class="attendance-row"
-              [class.att-guest-row]="entry.type === 'guest'"
-              [class.att-facebook-row]="entry.type === 'facebook'"
-            >
-              <span class="att-name">
-                {{ entry.memberName }}
-                @if (entry.isWalkin) {
-                  <span class="walkin-badge">Walk-in</span>
-                }
-                @if (entry.type === 'guest') {
-                  <span class="guest-badge">Guest</span>
-                  @if (!entry.linkUsed) {
-                    <span class="guest-pending-badge">Link not used</span>
+        <!-- An empty list is the case that most needs Add Walk-in, not the
+             one that hides it (v2-97). Nobody RSVPed and five people turned
+             up is an ordinary evening; before this the dialog answered it
+             with a sentence and a Close button. The emptiness is a note
+             inside the panel now, so the search and the action survive it. -->
+        @if (attendanceList().length === 0) {
+          <p class="no-attendance">No Going RSVPs for this event — add a walk-in below.</p>
+        } @else {
+          <div class="attendance-list">
+            @for (entry of attendanceList(); track rowKey(entry)) {
+              <div
+                class="attendance-row"
+                [class.att-guest-row]="entry.type === 'guest'"
+                [class.att-facebook-row]="entry.type === 'facebook'"
+              >
+                <span class="att-name">
+                  {{ entry.memberName }}
+                  @if (entry.isWalkin) {
+                    <span class="walkin-badge">Walk-in</span>
                   }
-                }
-                <!-- v2-29. The source badge answers "why is this person
+                  @if (entry.type === 'guest') {
+                    <span class="guest-badge">Guest</span>
+                    @if (!entry.linkUsed) {
+                      <span class="guest-pending-badge">Link not used</span>
+                    }
+                  }
+                  <!-- v2-29. The source badge answers "why is this person
                      here", which is a real question once a mirror can add
                      somebody: a member marked Going by the sync never
                      pressed anything on the website. 'member' is the
                      ordinary case and is deliberately unbadged. -->
-                @if (entry.type === 'facebook') {
-                  <span class="fb-badge">Facebook</span>
-                  @if (entry.plusOnes) {
-                    <span class="att-plus-ones">+{{ entry.plusOnes }}</span>
+                  @if (entry.type === 'facebook') {
+                    <span class="fb-badge">Facebook</span>
+                    @if (entry.plusOnes) {
+                      <span class="att-plus-ones">+{{ entry.plusOnes }}</span>
+                    }
                   }
-                }
-                @if (entry.type === 'member' && entry.source === 'facebook_sync') {
-                  <span class="fb-badge" matTooltip="Marked Going by the Facebook sync">
-                    via Facebook
-                  </span>
-                }
-                @if (entry.type === 'member' && entry.source === 'admin') {
-                  <span class="guest-badge" matTooltip="An organizer added them">
-                    Added by organizer
-                  </span>
-                }
-              </span>
-              @if (entry.type === 'member') {
-                <label class="att-out-of-town">
-                  <input
-                    type="checkbox"
-                    [checked]="entry.fromOtherCity"
-                    (change)="setFromOtherCity(entry.userId!, $any($event.target).checked)"
-                  />
-                  Out of town
-                </label>
-                <div class="att-btns">
-                  <button
-                    mat-stroked-button
-                    [class.att-yes]="entry.attended === true"
-                    (click)="setAttended(entry.userId!, true)"
-                  >
-                    <mat-icon>check</mat-icon> Attended
-                  </button>
-                  <button
-                    mat-stroked-button
-                    [class.att-no]="entry.attended === false"
-                    (click)="setAttended(entry.userId!, false)"
-                  >
-                    <mat-icon>close</mat-icon> No-show
-                  </button>
-                </div>
-              } @else if (entry.type === 'facebook') {
-                <div class="att-btns">
-                  <button
-                    mat-stroked-button
-                    [class.att-yes]="entry.attended === true"
-                    (click)="setFacebookAttended(entry, true)"
-                  >
-                    <mat-icon>check</mat-icon> Attended
-                  </button>
-                  <button
-                    mat-stroked-button
-                    [class.att-no]="entry.attended === false"
-                    (click)="setFacebookAttended(entry, false)"
-                  >
-                    <mat-icon>close</mat-icon> No-show
-                  </button>
-                </div>
-              } @else {
-                <div class="att-btns">
-                  <button
-                    mat-stroked-button
-                    [class.att-yes]="entry.attended === true"
-                    (click)="setGuestAttended(entry.guestLinkId!, true)"
-                  >
-                    <mat-icon>check</mat-icon> Attended
-                  </button>
-                  <button
-                    mat-stroked-button
-                    [class.att-no]="entry.attended === false"
-                    (click)="setGuestAttended(entry.guestLinkId!, false)"
-                  >
-                    <mat-icon>close</mat-icon> No-show
-                  </button>
-                  @if (entry.recipientEmail) {
+                  @if (entry.type === 'member' && entry.source === 'facebook_sync') {
+                    <span class="fb-badge" matTooltip="Marked Going by the Facebook sync">
+                      via Facebook
+                    </span>
+                  }
+                  @if (entry.type === 'member' && entry.source === 'admin') {
+                    <span class="guest-badge" matTooltip="An organizer added them">
+                      Added by organizer
+                    </span>
+                  }
+                </span>
+                @if (entry.type === 'member') {
+                  <label class="att-out-of-town">
+                    <input
+                      type="checkbox"
+                      [checked]="entry.fromOtherCity"
+                      (change)="setFromOtherCity(entry.userId!, $any($event.target).checked)"
+                    />
+                    Out of town
+                  </label>
+                  <div class="att-btns">
                     <button
-                      mat-icon-button
-                      matTooltip="Resend invite email"
-                      (click)="resendGuestInvite(entry.guestLinkId!)"
+                      mat-stroked-button
+                      [class.att-yes]="entry.attended === true"
+                      (click)="setAttended(entry.userId!, true)"
                     >
-                      <mat-icon>send</mat-icon>
+                      <mat-icon>check</mat-icon> Attended
                     </button>
-                  }
-                </div>
-              }
-            </div>
-          }
-        </div>
+                    <button
+                      mat-stroked-button
+                      [class.att-no]="entry.attended === false"
+                      (click)="setAttended(entry.userId!, false)"
+                    >
+                      <mat-icon>close</mat-icon> No-show
+                    </button>
+                  </div>
+                } @else if (entry.type === 'facebook') {
+                  <div class="att-btns">
+                    <button
+                      mat-stroked-button
+                      [class.att-yes]="entry.attended === true"
+                      (click)="setFacebookAttended(entry, true)"
+                    >
+                      <mat-icon>check</mat-icon> Attended
+                    </button>
+                    <button
+                      mat-stroked-button
+                      [class.att-no]="entry.attended === false"
+                      (click)="setFacebookAttended(entry, false)"
+                    >
+                      <mat-icon>close</mat-icon> No-show
+                    </button>
+                  </div>
+                } @else {
+                  <div class="att-btns">
+                    <button
+                      mat-stroked-button
+                      [class.att-yes]="entry.attended === true"
+                      (click)="setGuestAttended(entry.guestLinkId!, true)"
+                    >
+                      <mat-icon>check</mat-icon> Attended
+                    </button>
+                    <button
+                      mat-stroked-button
+                      [class.att-no]="entry.attended === false"
+                      (click)="setGuestAttended(entry.guestLinkId!, false)"
+                    >
+                      <mat-icon>close</mat-icon> No-show
+                    </button>
+                    @if (entry.recipientEmail) {
+                      <button
+                        mat-icon-button
+                        matTooltip="Resend invite email"
+                        (click)="resendGuestInvite(entry.guestLinkId!)"
+                      >
+                        <mat-icon>send</mat-icon>
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        }
 
         @if (showWalkinForm()) {
           <div class="walkin-form" #walkinFormEl>
@@ -194,7 +198,7 @@ export interface AttendanceDialogData {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      @if (!attendanceLoading() && attendanceList().length > 0) {
+      @if (!attendanceLoading()) {
         <!-- One action, because there was only ever one reachable (v2-97).
              v2-29 put an "Add to Going" button beside this one, meant for
              recording that somebody is coming. But this dialog opens only
