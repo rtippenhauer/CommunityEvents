@@ -685,6 +685,57 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
 
                 <mat-divider class="rsvp-divider" />
 
+                <!--
+                  An organiser putting a member on the list BEFORE the dinner
+                  (v2-103). v2-29 built the route for this and gave it a
+                  button in the attendance dialog, which opens only once the
+                  event has started -- so the control for "they are coming"
+                  could not be pressed until after they had come. It lives
+                  here instead, and only while the event is still ahead:
+                  afterwards the honest action is Add Walk-in, which also
+                  marks them attended.
+                -->
+                @if (isAdminOrMod() && event()!.status === 'published' && !isPastEvent()) {
+                  <div class="organizer-add">
+                    @if (!showAddMember()) {
+                      <button mat-stroked-button class="organizer-add-btn" (click)="openAddMember()">
+                        <mat-icon>person_add</mat-icon> Add a member to Going
+                      </button>
+                    } @else {
+                      <div class="res-member-search">
+                        <mat-form-field appearance="outline" class="res-search-field">
+                          <mat-label>Add a member to Going — search</mat-label>
+                          <input
+                            matInput
+                            [value]="addMemberSearch()"
+                            (input)="onAddMemberSearch($any($event.target).value)"
+                            autocomplete="off"
+                          />
+                          <mat-icon matSuffix>search</mat-icon>
+                        </mat-form-field>
+                        @if (addMemberResults().length > 0) {
+                          <div class="res-member-results">
+                            @for (m of addMemberResults(); track m.id) {
+                              <button
+                                mat-button
+                                class="res-member-row"
+                                (click)="addMemberToGoing(m)"
+                                [disabled]="addMemberSaving()"
+                              >
+                                <mat-icon>person</mat-icon> {{ m.fullName }}
+                              </button>
+                            }
+                          </div>
+                        }
+                        <button mat-button (click)="showAddMember.set(false)">Cancel</button>
+                      </div>
+                    }
+                    <p class="organizer-add-hint">
+                      They are told an organizer added them, and it skips the RSVP deadline.
+                    </p>
+                  </div>
+                }
+
                 <!-- Attendee list -->
                 @if (
                   event()!.rsvps.length === 0 &&
@@ -757,6 +808,20 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
                             <span class="attendee-bringing">🍴 {{ r.bringingItem }}</span>
                           }
                         </div>
+                        <!-- v2-103: adding without unadding leaves an organiser
+                             who picked the wrong name from a search with no way
+                             back except the database. -->
+                        @if (isAdminOrMod() && !isPastEvent()) {
+                          <button
+                            mat-icon-button
+                            class="attendee-remove"
+                            [disabled]="removingRsvpFor() === r.user.id"
+                            [matTooltip]="'Remove ' + r.user.fullName + ' from this event'"
+                            (click)="removeMemberRsvp(r.user.id, r.user.fullName)"
+                          >
+                            <mat-icon>person_remove</mat-icon>
+                          </button>
+                        }
                       </li>
                     }
                     @for (p of event()!.publicRsvps; track p.id) {
@@ -1857,6 +1922,28 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
         align-items: center;
         gap: 10px;
       }
+      // v2-103. The organiser's add/remove pair.
+      .organizer-add {
+        margin: 0 0 14px;
+      }
+      .organizer-add-btn {
+        width: 100%;
+      }
+      .organizer-add-hint {
+        color: var(--ce-text-muted);
+        font-size: 0.78rem;
+        margin: 6px 0 0;
+      }
+      .attendee-remove {
+        margin-left: auto;
+        flex-shrink: 0;
+        color: var(--ce-text-muted);
+        .mat-icon {
+          font-size: 20px;
+          width: 20px;
+          height: 20px;
+        }
+      }
       .attendee-avatar {
         width: 36px;
         height: 36px;
@@ -2607,6 +2694,12 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
   readonly reservationMode = signal<'member' | 'contact'>('member');
   readonly reservationMemberSearch = signal('');
   readonly reservationMemberResults = signal<MemberSearchResult[]>([]);
+  /** An organiser adding a member to Going before the event (v2-103). */
+  readonly showAddMember = signal(false);
+  readonly addMemberSearch = signal('');
+  readonly addMemberResults = signal<MemberSearchResult[]>([]);
+  readonly addMemberSaving = signal(false);
+  readonly removingRsvpFor = signal<number | null>(null);
   readonly reservationContactName = signal('');
   readonly reservationContactEmail = signal('');
   readonly reservationSaving = signal(false);
@@ -2615,6 +2708,7 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
   readonly reservationConfirmNote = signal('');
   readonly showCoordinatorAssignForm = signal(false);
   private readonly reservationSearch$ = new Subject<string>();
+  private readonly addMemberSearch$ = new Subject<string>();
 
   // Event achievement (public badge display; admin management lives in AchievementAdminDialogComponent)
   readonly eventAchievement = signal<EventAchievement | null>(null);
@@ -2812,6 +2906,16 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
         switchMap((q) => this.commentsService.searchMembers(id, q, false)),
       )
       .subscribe((results) => this.reservationMemberResults.set(results));
+    // Excludes members already Going (v2-103): this list is who is NOT on it
+    // yet, and offering a name that is already there invites a press that
+    // does nothing visible.
+    this.addMemberSearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        switchMap((q) => this.commentsService.searchMembers(id, q, true)),
+      )
+      .subscribe((results) => this.addMemberResults.set(results));
     this.communityService.getEventAchievement(id).subscribe({
       next: (a) => this.eventAchievement.set(a),
       error: () => {},
@@ -3128,6 +3232,78 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
     const url = `${window.location.origin}/rsvp-guest?token=${token}`;
     this.clipboard.copy(url);
     this.snackBar.open('Link copied to clipboard!', 'OK', { duration: 2000 });
+  }
+
+  openAddMember(): void {
+    this.addMemberSearch.set('');
+    this.addMemberResults.set([]);
+    this.showAddMember.set(true);
+  }
+
+  onAddMemberSearch(value: string): void {
+    this.addMemberSearch.set(value);
+    this.addMemberSearch$.next(value);
+  }
+
+  /**
+   * Put a member on the Going list on their behalf (v2-103).
+   *
+   * Reloads rather than patching the list: the API decides the row's `source`,
+   * and a member who was already Maybe is MOVED to Going rather than given a
+   * second row, so guessing the result here would sometimes be wrong.
+   */
+  addMemberToGoing(member: MemberSearchResult): void {
+    const id = this.event()!.id;
+    this.addMemberSaving.set(true);
+    this.commentsService.addToGoing(id, member.id).subscribe({
+      next: () => {
+        this.addMemberSaving.set(false);
+        this.showAddMember.set(false);
+        this.addMemberSearch.set('');
+        this.addMemberResults.set([]);
+        this.snackBar.open(`${member.fullName} added to Going — they've been told`, 'OK', {
+          duration: 3000,
+        });
+        this.refreshEvent(id);
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.addMemberSaving.set(false);
+        this.snackBar.open(error.error?.message ?? 'Failed to add them', 'OK', { duration: 5000 });
+      },
+    });
+  }
+
+  /** Take a member off the list (v2-103). Asked, because it is somebody else's RSVP. */
+  removeMemberRsvp(userId: number, fullName: string): void {
+    const id = this.event()!.id;
+    this.dialog
+      .open(ConfirmDialogComponent, {
+        data: {
+          title: `Remove ${fullName}?`,
+          message:
+            `${fullName} will be taken off this event's list and the entry removed from their `
+            + 'calendar. They are not emailed about it. You can add them back.',
+          confirmLabel: 'Remove them',
+          confirmColor: 'warn',
+          dismissLabel: 'Keep them',
+        } satisfies ConfirmDialogData,
+      })
+      .afterClosed()
+      .subscribe((result?: ConfirmDialogResult) => {
+        if (!result) return;
+        this.removingRsvpFor.set(userId);
+        this.commentsService.removeMemberRsvp(id, userId).subscribe({
+          next: () => {
+            this.removingRsvpFor.set(null);
+            this.snackBar.open(`${fullName} removed`, 'OK', { duration: 3000 });
+            this.refreshEvent(id);
+          },
+          error: () => {
+            this.removingRsvpFor.set(null);
+            this.snackBar.open('Failed to remove them', 'OK', { duration: 3000 });
+          },
+        });
+      });
   }
 
   isAdminOrMod(): boolean {

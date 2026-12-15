@@ -1473,6 +1473,53 @@ ${emailFooterRows({ brandName, tagline, footerImageUrl, colors })}</table>
     }
   }
 
+  /**
+   * An organiser taking a member off the list (v2-103).
+   *
+   * The counterpart to `addToGoing`. Adding without unadding leaves an
+   * organiser who picked the wrong name from a search with no way back except
+   * the database, and the two Robs in that search are not hypothetical.
+   *
+   * Separate from `removeRsvp` rather than a flag on it, because they are
+   * different acts: that one is a member withdrawing and is bounded by the
+   * cutoff, this one is an organiser correcting the list and is not. Taking a
+   * `targetUserId` from the body of the route that already knows the caller
+   * would make the owner of the row ambiguous at the one call site where it
+   * must not be.
+   *
+   * No time limit, for the same reason `addToGoing` has none: a list being
+   * wrong is not something that stops mattering.
+   *
+   * **A `facebook_sync` row will come back.** Rule 8 lets the sync delete only
+   * its own RSVPs, but it recreates them from the comments it reads, so
+   * removing one here holds only until the next run. The member's Facebook
+   * comment is the thing to change. Left possible rather than blocked: an
+   * organiser clearing a list before an event should not have one name they
+   * cannot touch, and a row that returns is visible, where a refusal to try
+   * would not be.
+   */
+  async removeMemberRsvp(eventId: number, targetUserId: number, actorId: number): Promise<void> {
+    const event = await this.prisma.events.findFirst({ where: { id: eventId } });
+    if (!event) throw new NotFoundException(`Event ${eventId} not found`);
+
+    const rsvp = await this.prisma.event_rsvps.findFirst({
+      where: { eventId, userId: targetUserId },
+      select: { id: true, source: true },
+    });
+    if (rsvp === null) return;
+
+    await this.prisma.event_rsvps.delete({ where: { id: rsvp.id } });
+    this.calendarService.invalidateForUser(targetUserId);
+
+    await this.auditService.log({
+      userId: actorId,
+      action: 'rsvp.admin_remove',
+      entityType: 'event',
+      entityId: eventId,
+      metadata: { targetUserId, source: rsvp.source },
+    });
+  }
+
   async getGuestLink(token: string) {
     const link = await this.prisma.event_guest_links.findFirst({
       where: { token },

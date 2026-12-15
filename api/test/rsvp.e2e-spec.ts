@@ -706,6 +706,89 @@ describe('RSVP Lifecycle (e2e)', () => {
     });
   });
 
+  describe('An organiser taking a member off the list (v2-103)', () => {
+    it('removes another member\'s RSVP', async () => {
+      const event = await createPublishedEvent();
+      await request(server)
+        .post(`/api/v1/events/${event.id}/rsvp`)
+        .set('Cookie', memberCookie)
+        .send({ status: 'going', additionalGuests: 0 })
+        .expect(201);
+
+      await request(server)
+        .delete(`/api/v1/events/${event.id}/rsvp/member/${member.id}`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+
+      const rsvp = await prisma.event_rsvps.findFirst({
+        where: { eventId: event.id, userId: member.id },
+      });
+      expect(rsvp).toBeNull();
+    });
+
+    it('undoes an organiser add, which is what it is for', async () => {
+      const event = await createPublishedEvent();
+      await request(server)
+        .post(`/api/v1/events/${event.id}/attendance/add-to-going`)
+        .set('Cookie', adminCookie)
+        .send({ userId: member2.id })
+        .expect(200);
+
+      await request(server)
+        .delete(`/api/v1/events/${event.id}/rsvp/member/${member2.id}`)
+        .set('Cookie', moderatorCookie)
+        .expect(200);
+
+      expect(
+        await prisma.event_rsvps.findFirst({ where: { eventId: event.id, userId: member2.id } }),
+      ).toBeNull();
+    });
+
+    it('refuses an ordinary member', async () => {
+      const event = await createPublishedEvent();
+      await request(server)
+        .post(`/api/v1/events/${event.id}/rsvp`)
+        .set('Cookie', member2Cookie)
+        .send({ status: 'going', additionalGuests: 0 })
+        .expect(201);
+
+      await request(server)
+        .delete(`/api/v1/events/${event.id}/rsvp/member/${member2.id}`)
+        .set('Cookie', memberCookie)
+        .expect(403);
+
+      expect(
+        await prisma.event_rsvps.findFirst({ where: { eventId: event.id, userId: member2.id } }),
+      ).not.toBeNull();
+    });
+
+    it('is a no-op when there is nothing to remove', async () => {
+      const event = await createPublishedEvent();
+      await request(server)
+        .delete(`/api/v1/events/${event.id}/rsvp/member/${member.id}`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+    });
+
+    it('has no time limit -- a past event can still be corrected', async () => {
+      const event = await createPublishedEvent();
+      await request(server)
+        .post(`/api/v1/events/${event.id}/attendance/add-to-going`)
+        .set('Cookie', adminCookie)
+        .send({ userId: member.id })
+        .expect(200);
+      await prisma.events.updateMany({
+        where: { id: event.id },
+        data: { startsAt: new Date(Date.now() - 48 * 3600_000) },
+      });
+
+      await request(server)
+        .delete(`/api/v1/events/${event.id}/rsvp/member/${member.id}`)
+        .set('Cookie', adminCookie)
+        .expect(200);
+    });
+  });
+
   describe('Walk-ins: POST /events/:id/attendance/walkin', () => {
     it('creates a new attended Going RSVP for a member with no prior RSVP', async () => {
       const event = await createPublishedEvent();

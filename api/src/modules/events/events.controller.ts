@@ -335,6 +335,24 @@ export class EventsController {
     return this.eventsService.addToGoing(id, dto.userId, actor.id);
   }
 
+  /**
+   * An organiser taking a member off the list (v2-103).
+   *
+   * `DELETE :id/rsvp` is the member's own withdrawal and reads the caller from
+   * the session. This one names its target in the path, so the two can never
+   * be confused at a call site, and it is admin/moderator only.
+   */
+  @Delete(':id/rsvp/member/:userId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.MODERATOR)
+  removeMemberRsvp(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('userId', ParseIntPipe) userId: number,
+    @CurrentUser() actor: User,
+  ) {
+    return this.eventsService.removeMemberRsvp(id, userId, actor.id);
+  }
+
   @Post(':id/attendance/walkin')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.MODERATOR, UserRole.ADMIN)

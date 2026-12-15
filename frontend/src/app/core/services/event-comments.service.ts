@@ -90,13 +90,18 @@ export class EventCommentsService {
   /**
    * An organiser putting an existing member on the Going list (v2-29).
    *
-   * No caller as of `v2-97`: its one button lived in the attendance dialog,
-   * which opens only after the event has started, so it could never record
-   * that somebody *is* coming. Kept because the route is the right one for a
-   * pre-event "add a member" control on the event page.
+   * Called from the event page before the event (v2-103), not from the
+   * attendance dialog -- that dialog opens only once the event has started,
+   * so the button it used to hold could never record that somebody *is*
+   * coming, only that they had been expected.
    */
   addToGoing(eventId: number, userId: number): Observable<unknown> {
     return this.http.post(`/api/v1/events/${eventId}/attendance/add-to-going`, { userId });
+  }
+
+  /** An organiser taking a member off the list (v2-103). */
+  removeMemberRsvp(eventId: number, userId: number): Observable<void> {
+    return this.http.delete<void>(`/api/v1/events/${eventId}/rsvp/member/${userId}`);
   }
 
   getAttendance(eventId: number): Observable<AttendanceEntry[]> {

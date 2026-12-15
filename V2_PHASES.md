@@ -8715,8 +8715,9 @@ bump, so events never edited again keep the grey line whenever this lands.
 
 ### v2-103 — There is no way to put a member on the Going list before the dinner
 
-**Status:** Not started. Found while finishing `v2-97`, 2026-12-14.
-**The number is the next one free, not a claim about running order.**
+**Status:** Complete, built into `v2-97` rather than filed.
+**Decided:** by Rob, 2026-12-15: "Add the going item as part of this since we
+are removing it from attendance." Filed and built the same day.
 **Found:** by Rob, 2026-12-14: "unless I can add them to going BEFORE the
 event. But Attendance doesn't open up until after."
 
@@ -8728,31 +8729,46 @@ only from the admin menu's `isPastEvent()` branch. **So the one control for
 did the thing it was built for; it only ever recorded, after the fact, that
 somebody had been expected.
 
-`v2-97` removed the button rather than leave a door that opens on the wrong
-side. The route `POST /events/:id/attendance/add-to-going` stays, with its
-guards and its e2e coverage, because it is the right route for the control
-that is missing. `EventCommentsService.addToGoing` stays beside it, uncalled.
+`v2-97` removed that button. Leaving the capability unreachable in the same
+breath would have been a regression dressed as a cleanup, so the control was
+built where it belongs instead of being filed for later.
 
-**What is missing is a pre-event control on the event page**: an organiser
-searching members and adding one to Going while the dinner is still ahead.
+#### What was built
 
-#### Definition of done
+**Add a member to Going, on the event page, while the event is still ahead.**
+In the Who's coming card, admin and moderator only, gated on
+`status === 'published' && !isPastEvent()`. The same member search as the
+reservation coordinator's, excluding members already Going -- offering a name
+already on the list invites a press that does nothing visible. Afterwards the
+honest action is Add Walk-in, which also marks them attended, so the two
+controls divide at the event's start and never both apply.
 
-- An organiser can add a member to Going from the event page before the event,
-  without going near attendance.
-- It skips the RSVP cutoff, as the route already does -- that cutoff governs
-  what a member may do to their own RSVP, and this is an organiser acting.
-- The row reads as what it is. `source: 'admin'` already gives it the "Added by
-  organizer" badge; it must NOT be stamped `isWalkin`, which now means one
-  thing only -- an organiser pressed Add Walk-in because the person turned up.
-- The member finds out. Being put on a Going list by somebody else is a change
-  to their evening, and today the route sends nothing.
-- Removing them is possible from the same place. Adding without unadding leaves
-  an organiser editing the database to fix a mistyped name.
+**The member is told**, and already was: `addToGoing` has sent
+`sendRsvpConfirmation` with "An organizer added you to this event." since
+`v2-29`. Being put on a list by somebody else is a change to their evening.
 
-**Not urgent.** The workaround is to ask the member to RSVP, which is also the
-better outcome, and after `v2-97` the organiser can always put it right after
-the fact. This matters for the member who genuinely will not use the site.
+**`DELETE :id/rsvp/member/:userId`** -- `removeMemberRsvp`, admin and moderator.
+Adding without unadding leaves an organiser who picked the wrong name from a
+search with no way back except the database, and the two Robs in that search
+are not hypothetical. Deliberately a separate route from `DELETE :id/rsvp`,
+which is the member's own withdrawal and reads its target from the session:
+a `targetUserId` in the body of that route would make the owner of the row
+ambiguous at the one call site where it must not be. It is audited as
+`rsvp.admin_remove`, confirmed in the UI, and has no time limit -- a list being
+wrong is not something that stops mattering.
+
+**The row reads as what it is.** `source: 'admin'` gives it the "Added by
+organizer" badge; it is never stamped `isWalkin`, which after `v2-97` means one
+thing only -- an organiser pressed Add Walk-in because the person turned up.
+
+#### Known limit
+
+**A `facebook_sync` RSVP removed here comes back.** Rule 8 lets the sync delete
+only its own rows, but it recreates them from the comments it reads, so the
+removal holds until the next run; the member's Facebook comment is the thing to
+change. Left possible rather than blocked: an organiser clearing a list should
+not have one name they cannot touch, and a row that returns is visible, where a
+refusal to try would not be.
 
 ---
 
