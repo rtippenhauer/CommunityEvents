@@ -2692,17 +2692,20 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
     return e.rsvps.filter((r) => r.status === 'maybe').length;
   });
 
+  /**
+   * Has the event started? (v2-97)
+   *
+   * One compare against the instant. This used to build today's date as a
+   * string, compare it to `eventDate`, and then compare `getHours()` to
+   * `eventTime` -- both halves read the BROWSER's clock, so an organiser
+   * travelling saw the Attendance tool appear hours early or hours late, and
+   * a calendar-day compare is the pattern `v2-97` exists to remove. `startsAt`
+   * is the same moment everywhere, so no zone has to be resolved here at all.
+   */
   readonly isPastEvent = computed<boolean>(() => {
     const e = this.event();
     if (!e) return false;
-    const now = this.nowSignal();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    if (e.eventDate < todayStr) return true;
-    if (e.eventDate === todayStr) {
-      const [h, min] = e.eventTime.split(':').map(Number);
-      return now.getHours() * 60 + now.getMinutes() >= h * 60 + min;
-    }
-    return false;
+    return this.nowSignal().getTime() >= new Date(e.startsAt).getTime();
   });
 
   readonly isPastCutoff = computed<boolean>(() => {

@@ -166,9 +166,7 @@ export interface AttendanceDialogData {
         @if (showWalkinForm()) {
           <div class="walkin-form" #walkinFormEl>
             <mat-form-field appearance="outline" class="walkin-search-field">
-              <mat-label>
-                {{ addMode() === 'going' ? 'Add to Going — search' : 'Add walk-in — search' }}
-              </mat-label>
+              <mat-label>Add walk-in — search</mat-label>
               <input
                 matInput
                 [value]="walkinSearch()"
@@ -197,16 +195,18 @@ export interface AttendanceDialogData {
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       @if (!attendanceLoading() && attendanceList().length > 0) {
-        <button mat-stroked-button (click)="openWalkinForm('walkin')">
+        <!-- One action, because there was only ever one reachable (v2-97).
+             v2-29 put an "Add to Going" button beside this one, meant for
+             recording that somebody is coming. But this dialog opens only
+             after the event has started, so that button could never be
+             pressed before the thing it described -- it only ever recorded,
+             after the fact, that somebody had been expected. A walk-in is
+             what an organiser is actually doing here: the person turned up,
+             mark them attended and award the point in one press. The
+             pre-event version of this belongs on the event page and does not
+             exist yet; the POST /events/:id/going route stays for it. -->
+        <button mat-stroked-button (click)="toggleWalkinForm()">
           <mat-icon>person_add</mat-icon> Add Walk-in
-        </button>
-        <!-- v2-29. Same member search, different outcome: a walk-in is somebody
-             who turned up unannounced, while Add to Going records that they
-             are coming. It skips the RSVP cutoff and the membership gate,
-             because those govern what a member may do to their own RSVP and
-             this dialog is open precisely after the cutoff has passed. -->
-        <button mat-stroked-button (click)="openWalkinForm('going')">
-          <mat-icon>event_available</mat-icon> Add to Going
         </button>
       }
       <button mat-button mat-dialog-close>Close</button>
@@ -369,14 +369,6 @@ export class AttendanceDialogComponent {
   readonly walkinSearch = signal('');
   readonly walkinResults = signal<MemberSearchResult[]>([]);
   readonly addingWalkin = signal(false);
-  /**
-   * What the shared member search will do (v2-29).
-   *
-   * One search panel, two outcomes: a walk-in is somebody who turned up
-   * unannounced, Add to Going records that they are coming. Keeping one panel
-   * avoids two near-identical searches on a dialog that is already dense.
-   */
-  readonly addMode = signal<'walkin' | 'going'>('walkin');
   private readonly walkinSearch$ = new Subject<string>();
 
   private readonly walkinFormEl = viewChild<ElementRef<HTMLElement>>('walkinFormEl');
@@ -467,16 +459,8 @@ export class AttendanceDialogComponent {
     return 'f' + entry.facebookAccountId;
   }
 
-  openWalkinForm(mode: 'walkin' | 'going'): void {
-    // Re-pressing the same button closes the panel; pressing the other one
-    // switches mode and leaves it open, which is what somebody who picked the
-    // wrong button expects.
-    if (this.showWalkinForm() && this.addMode() === mode) {
-      this.showWalkinForm.set(false);
-      return;
-    }
-    this.addMode.set(mode);
-    this.showWalkinForm.set(true);
+  toggleWalkinForm(): void {
+    this.showWalkinForm.update((open) => !open);
   }
 
   /**
@@ -511,11 +495,6 @@ export class AttendanceDialogComponent {
   }
 
   selectWalkin(member: MemberSearchResult): void {
-    if (this.addMode() === 'going') {
-      this.addToGoing(member);
-      return;
-    }
-
     this.addingWalkin.set(true);
     this.commentsService.addWalkin(this.data.eventId, member.id).subscribe({
       next: (entry) => {
@@ -537,35 +516,6 @@ export class AttendanceDialogComponent {
       error: () => {
         this.addingWalkin.set(false);
         this.snackBar.open('Failed to add walk-in', 'OK', { duration: 3000 });
-      },
-    });
-  }
-
-  /**
-   * An organiser putting an existing member on the Going list (v2-29).
-   *
-   * Reloads rather than patching the list in place: the API decides the row's
-   * `source`, and an existing RSVP is moved to Going rather than replaced, so
-   * guessing the resulting row here would sometimes be wrong.
-   */
-  private addToGoing(member: MemberSearchResult): void {
-    this.addingWalkin.set(true);
-    this.commentsService.addToGoing(this.data.eventId, member.id).subscribe({
-      next: () => {
-        this.showWalkinForm.set(false);
-        this.walkinSearch.set('');
-        this.walkinResults.set([]);
-        this.addingWalkin.set(false);
-        this.snackBar.open(`${member.fullName} added to Going`, 'OK', { duration: 3000 });
-        this.loadAttendance();
-      },
-      error: (error: { error?: { message?: string } }) => {
-        this.addingWalkin.set(false);
-        this.snackBar.open(
-          error.error?.message ?? 'Failed to add them to Going',
-          'OK',
-          { duration: 5000 },
-        );
       },
     });
   }

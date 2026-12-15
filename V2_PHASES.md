@@ -8713,6 +8713,49 @@ bump, so events never edited again keep the grey line whenever this lands.
 
 ---
 
+### v2-103 — There is no way to put a member on the Going list before the dinner
+
+**Status:** Not started. Found while finishing `v2-97`, 2026-12-14.
+**The number is the next one free, not a claim about running order.**
+**Found:** by Rob, 2026-12-14: "unless I can add them to going BEFORE the
+event. But Attendance doesn't open up until after."
+
+`addToGoing` was added in `v2-29` so an organiser could record that a member is
+coming -- the person who says yes across the table and never opens the site.
+Its only button lived in the attendance dialog, and that dialog is reachable
+only from the admin menu's `isPastEvent()` branch. **So the one control for
+"they are coming" could not be pressed until after they had come.** It never
+did the thing it was built for; it only ever recorded, after the fact, that
+somebody had been expected.
+
+`v2-97` removed the button rather than leave a door that opens on the wrong
+side. The route `POST /events/:id/attendance/add-to-going` stays, with its
+guards and its e2e coverage, because it is the right route for the control
+that is missing. `EventCommentsService.addToGoing` stays beside it, uncalled.
+
+**What is missing is a pre-event control on the event page**: an organiser
+searching members and adding one to Going while the dinner is still ahead.
+
+#### Definition of done
+
+- An organiser can add a member to Going from the event page before the event,
+  without going near attendance.
+- It skips the RSVP cutoff, as the route already does -- that cutoff governs
+  what a member may do to their own RSVP, and this is an organiser acting.
+- The row reads as what it is. `source: 'admin'` already gives it the "Added by
+  organizer" badge; it must NOT be stamped `isWalkin`, which now means one
+  thing only -- an organiser pressed Add Walk-in because the person turned up.
+- The member finds out. Being put on a Going list by somebody else is a change
+  to their evening, and today the route sends nothing.
+- Removing them is possible from the same place. Adding without unadding leaves
+  an organiser editing the database to fix a mistyped name.
+
+**Not urgent.** The workaround is to ask the member to RSVP, which is also the
+better outcome, and after `v2-97` the organiser can always put it right after
+the fact. This matters for the member who genuinely will not use the site.
+
+---
+
 ### v2-99 — An event stays in Upcoming until midnight
 
 **Status:** Complete, with `v2-98`. On `v2-stage` as `8179840`. Upcoming is
