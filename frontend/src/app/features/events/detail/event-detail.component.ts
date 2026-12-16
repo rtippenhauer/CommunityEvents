@@ -727,12 +727,17 @@ import { hasAdminRights, isElevatedRole } from '../../../core/utils/roles.util';
                             }
                           </div>
                         }
+                        <!-- Inside the open panel, not beside the collapsed
+                             button: a permanent sentence here sat directly
+                             above "No RSVPs yet" and read as a remark about
+                             the empty list rather than about the button that
+                             had scrolled off the top of a phone. -->
+                        <p class="organizer-add-hint">
+                          They are told an organizer added them, and it skips the RSVP deadline.
+                        </p>
                         <button mat-button (click)="showAddMember.set(false)">Cancel</button>
                       </div>
                     }
-                    <p class="organizer-add-hint">
-                      They are told an organizer added them, and it skips the RSVP deadline.
-                    </p>
                   </div>
                 }
 
