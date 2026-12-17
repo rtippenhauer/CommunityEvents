@@ -186,3 +186,26 @@ body {
   padding: 0 !important;
   border-radius: 0 !important;
 }
+
+// iOS Safari zooms the whole page when a text input is focused whose
+// font-size is under 16px, and it does not zoom back out when the keyboard
+// closes: the page is left wider than the screen, scrolling left to right,
+// until the reader pinches it back by hand. A dozen fields across the app
+// set their own smaller size, so any of them does it -- the one that found
+// it was the event page's member search at 0.88rem, which zooms by exactly
+// 16 / 14.08 = 1.136.
+//
+// This floors the editable element only, never the label, the hint or the
+// card around it, so the fields keep their intended scale everywhere they
+// are read and grow only while being typed into. Phone widths alone: no
+// desktop layout changes, and no pointer there to zoom.
+@media (max-width: 599.98px) {
+  .mat-mdc-form-field input.mat-mdc-input-element,
+  .mat-mdc-form-field textarea.mat-mdc-input-element,
+  .mat-mdc-form-field .mat-mdc-select-value-text,
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
