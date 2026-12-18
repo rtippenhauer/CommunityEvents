@@ -111,6 +111,67 @@ export class PointsService {
     await this.achievementsService.checkRatingAchievements(userId);
   }
 
+  /**
+   * Undo an attendance (v2-97). An organiser correcting Attended to
+   * No-show is saying the dinner did not happen for this member, so
+   * everything that hung off it goes: the attendance point, the
+   * coordinator point if they were the one who booked, City Hopper,
+   * Secret Dinner, and any achievement the remaining count no longer
+   * reaches.
+   *
+   * The inviter's point is the one that reaches outside this member.
+   * It is awarded for their FIRST attendance, so it only comes back off
+   * when this revocation leaves them with none -- and the inviter's own
+   * ladder is re-evaluated, since their count has just dropped.
+   */
+  async revokeAttendance(userId: number, eventId: number): Promise<void> {
+    await this.prisma.member_points.deleteMany({
+      where: {
+        userId,
+        referenceId: eventId,
+        pointType: {
+          in: [
+            PointType.ATTENDANCE,
+            PointType.COORDINATOR,
+            PointType.NEW_LOCATION_COORDINATOR,
+            PointType.CITY_HOPPER,
+            PointType.SECRET_DINNER,
+          ],
+        },
+      },
+    });
+
+    const stillAttended = await this.prisma.member_points.count({
+      where: { userId, pointType: PointType.ATTENDANCE },
+    });
+    if (stillAttended === 0) {
+      const member = await this.prisma.users.findUnique({
+        where: { id: userId },
+        select: { invitedBy: true },
+      });
+      const inviterId = member?.invitedBy ?? null;
+      if (inviterId) {
+        await this.prisma.member_points.deleteMany({
+          where: { userId: inviterId, pointType: PointType.INVITE, referenceId: userId },
+        });
+        await this.achievementsService.revokeInviteAchievements(inviterId);
+      }
+    }
+
+    await this.achievementsService.revokeAttendanceAchievements(userId);
+    await this.achievementsService.revokeEventAchievement(userId, eventId);
+  }
+
+  /**
+   * City Hopper alone, for the case where the member did attend but the
+   * "out of town" tick was a slip: the dinner stands, the trip does not.
+   */
+  async revokeCityHopper(userId: number, eventId: number): Promise<void> {
+    await this.prisma.member_points.deleteMany({
+      where: { userId, referenceId: eventId, pointType: PointType.CITY_HOPPER },
+    });
+  }
+
   private async checkInvitePointForInviter(attendeeId: number): Promise<void> {
     // Only fire on first attended dinner
     const priorAttended = await this.prisma.member_points.count({

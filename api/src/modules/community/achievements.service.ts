@@ -42,6 +42,29 @@ export interface AchievementWithProgress {
   earnedAt: string | null;
 }
 
+/**
+ * The attendance and invite ladders, stated once (v2-97). They are read
+ * upwards when a point is awarded and downwards when one is taken back, so
+ * a threshold added here cannot be granted without also being revocable.
+ */
+const ATTENDANCE_THRESHOLDS = [
+  [1, 'first_dinner'],
+  [5, 'regular'],
+  [10, 'table_familiar'],
+  [25, 'veteran'],
+  [50, 'devoted_diner'],
+  [100, 'legend_of_the_table'],
+] as const;
+
+const INVITE_THRESHOLDS = [
+  [1, 'connector'],
+  [5, 'social_butterfly'],
+  [10, 'networker'],
+  [25, 'ambassador'],
+  [50, 'community_builder'],
+  [100, 'legendary_connector'],
+] as const;
+
 @Injectable()
 export class AchievementsService {
   private readonly patriotic2026Start: Date;
@@ -87,15 +110,75 @@ export class AchievementsService {
   }
 
   async checkAttendanceAchievements(userId: number): Promise<void> {
-    const count = await this.prisma.member_points.count({
-      where: { userId, pointType: PointType.ATTENDANCE },
+    await this.applyThresholds(userId, PointType.ATTENDANCE, ATTENDANCE_THRESHOLDS);
+  }
+
+  /**
+   * The same ladder read downwards (v2-97): an organiser correcting
+   * Attended to No-show takes the point back, so an achievement the member
+   * no longer reaches has to go with it, or the badge outlives the dinners
+   * that earned it.
+   */
+  async revokeAttendanceAchievements(userId: number): Promise<void> {
+    await this.applyThresholds(userId, PointType.ATTENDANCE, ATTENDANCE_THRESHOLDS);
+  }
+
+  async revokeInviteAchievements(userId: number): Promise<void> {
+    await this.applyThresholds(userId, PointType.INVITE, INVITE_THRESHOLDS);
+  }
+
+  /**
+   * Grants every threshold the member has reached and takes back every one
+   * they have not, so the ladder is stated once and both directions are
+   * always in step. grant and revokeAchievement are each no-ops when there
+   * is nothing to do.
+   */
+  private async applyThresholds(
+    userId: number,
+    pointType: PointType,
+    ladder: readonly (readonly [number, string])[],
+  ): Promise<void> {
+    const count = await this.prisma.member_points.count({ where: { userId, pointType } });
+    for (const [needed, key] of ladder) {
+      if (count >= needed) {
+        await this.grant(userId, key);
+      } else {
+        await this.revokeAchievement(userId, key);
+      }
+    }
+  }
+
+  /**
+   * The inverse of grant: the badge, the points it carried, and the title
+   * if the member happens to be wearing it -- otherwise they keep a title
+   * they can never choose again once they drop it.
+   */
+  private async revokeAchievement(userId: number, key: string): Promise<void> {
+    const achievement = await this.prisma.achievements.findFirst({ where: { key } });
+    if (!achievement) return;
+
+    const removed = await this.prisma.member_achievements.deleteMany({
+      where: { memberId: userId, achievementId: achievement.id },
     });
-    if (count >= 1)   await this.grant(userId, 'first_dinner');
-    if (count >= 5)   await this.grant(userId, 'regular');
-    if (count >= 10)  await this.grant(userId, 'table_familiar');
-    if (count >= 25)  await this.grant(userId, 'veteran');
-    if (count >= 50)  await this.grant(userId, 'devoted_diner');
-    if (count >= 100) await this.grant(userId, 'legend_of_the_table');
+    if (removed.count === 0) return;
+
+    await this.prisma.member_points.deleteMany({
+      where: { userId, pointType: PointType.ACHIEVEMENT, referenceId: achievement.id },
+    });
+    if (achievement.title) {
+      await this.prisma.users.updateMany({
+        where: { id: userId, selectedTitle: achievement.title },
+        data: { selectedTitle: null },
+      });
+    }
+  }
+
+  /** The event's own one-off badge, taken back with the attendance. */
+  async revokeEventAchievement(userId: number, eventId: number): Promise<void> {
+    const achievement = await this.prisma.achievements.findFirst({
+      where: { eventId, progressType: ProgressType.EVENT },
+    });
+    if (achievement) await this.revokeAchievement(userId, achievement.key);
   }
 
   async checkCoordinatorAchievements(userId: number): Promise<void> {
@@ -138,15 +221,7 @@ export class AchievementsService {
   }
 
   async checkInviteAchievements(userId: number): Promise<void> {
-    const count = await this.prisma.member_points.count({
-      where: { userId, pointType: PointType.INVITE },
-    });
-    if (count >= 1)   await this.grant(userId, 'connector');
-    if (count >= 5)   await this.grant(userId, 'social_butterfly');
-    if (count >= 10)  await this.grant(userId, 'networker');
-    if (count >= 25)  await this.grant(userId, 'ambassador');
-    if (count >= 50)  await this.grant(userId, 'community_builder');
-    if (count >= 100) await this.grant(userId, 'legendary_connector');
+    await this.applyThresholds(userId, PointType.INVITE, INVITE_THRESHOLDS);
   }
 
   async checkCityHopperAchievements(userId: number): Promise<void> {

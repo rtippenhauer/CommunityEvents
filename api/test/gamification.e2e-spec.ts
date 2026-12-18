@@ -121,6 +121,67 @@ describe('Gamification: Achievements, Points, Leaderboard (e2e)', () => {
     });
   });
 
+  describe('Revoking an attendance (v2-97)', () => {
+    it('takes back the point and the tier it unlocked', async () => {
+      const events = [];
+      for (let i = 0; i < 5; i += 1) {
+        const event = await seedEvent({ title: `Revoke ${i}` });
+        events.push(event);
+        await pointsService.awardAttendance(member.id, event.id);
+      }
+      expect(await hasEarned(member.id, 'regular')).toBe(true);
+
+      await pointsService.revokeAttendance(member.id, events[4].id);
+
+      const count = await prisma.member_points
+        .count({ where: { userId: member.id, pointType: PointType.ATTENDANCE } });
+      expect(count).toBe(4);
+      // Four dinners still clears first_dinner but no longer clears regular.
+      expect(await hasEarned(member.id, 'first_dinner')).toBe(true);
+      expect(await hasEarned(member.id, 'regular')).toBe(false);
+    });
+
+    it('leaves a tier the remaining attendances still reach', async () => {
+      const events = [];
+      for (let i = 0; i < 6; i += 1) {
+        const event = await seedEvent({ title: `Keep ${i}` });
+        events.push(event);
+        await pointsService.awardAttendance(member.id, event.id);
+      }
+
+      await pointsService.revokeAttendance(member.id, events[5].id);
+
+      expect(await hasEarned(member.id, 'regular')).toBe(true);
+    });
+
+    it('drops a title the member was wearing when its achievement goes', async () => {
+      const event = await seedEvent();
+      await pointsService.awardAttendance(member.id, event.id);
+      const first = await prisma.achievements.findFirst({ where: { key: 'first_dinner' } });
+      if (first?.title) {
+        await prisma.users.update({
+          where: { id: member.id },
+          data: { selectedTitle: first.title },
+        });
+      }
+
+      await pointsService.revokeAttendance(member.id, event.id);
+
+      const after = await prisma.users
+        .findUnique({ where: { id: member.id }, select: { selectedTitle: true } });
+      expect(after?.selectedTitle ?? null).toBeNull();
+    });
+
+    it('revoking an attendance that was never awarded changes nothing', async () => {
+      const event = await seedEvent();
+      await pointsService.revokeAttendance(member.id, event.id);
+
+      const count = await prisma.member_points
+        .count({ where: { userId: member.id, pointType: PointType.ATTENDANCE } });
+      expect(count).toBe(0);
+    });
+  });
+
   describe('Coordinator achievement tiers', () => {
     it('grants first_coordinator and scout after coordinating at a brand-new location', async () => {
       const event = await seedEvent();

@@ -2260,15 +2260,37 @@ ${emailFooterRows({
         }
         // Award event-specific one-time achievement if this event has one
         await this.achievementsService.checkEventAchievement(entry.userId, eventId).catch(() => {});
-        // City Hopper: mark as from another city
+        // City Hopper: mark as from another city, or take it back when the
+        // tick comes off while the attendance itself stands.
         if (entry.fromOtherCity) {
           await this.pointsService.awardCityHopper(entry.userId, eventId).catch(() => {});
+        } else if (entry.fromOtherCity === false) {
+          await this.revokeQuietly(() => this.pointsService.revokeCityHopper(entry.userId, eventId));
         }
         // Secret Dinner: award if this event is marked secret
         if (event.isSecret) {
           await this.pointsService.awardSecretDinner(entry.userId, eventId).catch(() => {});
         }
+      } else {
+        // No-show is a correction, not an absence of information (v2-97):
+        // the dinner did not happen for this member, so the points and the
+        // achievements that stood on it come back off.
+        await this.revokeQuietly(() => this.pointsService.revokeAttendance(entry.userId, eventId));
       }
+    }
+  }
+
+  /**
+   * Awards here are deliberately swallowed so one member's scoring cannot
+   * fail the whole pass, and a revocation is held to the same bargain --
+   * but silently, it would leave a point standing that the organiser has
+   * been told is gone, so it is logged.
+   */
+  private async revokeQuietly(run: () => Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch (err) {
+      this.logger.error(`Failed to revoke attendance scoring: ${String(err)}`);
     }
   }
 
