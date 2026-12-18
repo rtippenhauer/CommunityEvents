@@ -3717,11 +3717,18 @@ export class EventDetailComponent implements OnInit, OnDestroy, HasUnsavedChange
   }
 
   openAttendanceDialog(): void {
-    this.dialog.open(AttendanceDialogComponent, {
-      data: { eventId: this.event()!.id },
-      width: '520px',
-      maxWidth: '95vw',
-    });
+    const id = this.event()!.id;
+    this.dialog
+      .open(AttendanceDialogComponent, {
+        data: { eventId: id },
+        width: '520px',
+        maxWidth: '95vw',
+      })
+      // The dialog writes through on every press, including Add Walk-in,
+      // which adds a Going row -- so the list behind it is out of date by
+      // the time it closes.
+      .afterClosed()
+      .subscribe(() => this.refreshEvent(id));
   }
 
   openAchievementAdminDialog(): void {

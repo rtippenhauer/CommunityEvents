@@ -213,25 +213,29 @@ export interface AttendanceDialogData {
           <mat-icon>person_add</mat-icon> Add Walk-in
         </button>
       }
-      <button mat-button mat-dialog-close>Close</button>
-      @if (!attendanceLoading() && attendanceList().length > 0) {
-        <button
-          mat-raised-button
-          color="primary"
-          (click)="saveAttendance()"
-          [disabled]="savingAttendance()"
-        >
-          @if (savingAttendance()) {
-            <mat-spinner diameter="16" />
-          }
-          Save Attendance
-        </button>
-      }
+      <button mat-stroked-button mat-dialog-close>Close</button>
     </mat-dialog-actions>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
+      /* Material right-aligns the actions in a row and wraps what will not
+         fit, which on a phone dropped the last button onto a line of its
+         own under the others and read as though it belonged to something
+         below. Two full-width buttons in a column instead, Add Walk-in
+         first because it is the one with work behind it. */
+      @media (max-width: 599.98px) {
+        .mat-mdc-dialog-actions {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 8px;
+          button {
+            width: 100%;
+            margin: 0;
+          }
+        }
+      }
+
       mat-dialog-content {
         min-width: 320px;
       }
@@ -368,7 +372,6 @@ export class AttendanceDialogComponent {
 
   readonly attendanceList = signal<AttendanceEntry[]>([]);
   readonly attendanceLoading = signal(false);
-  readonly savingAttendance = signal(false);
   readonly showWalkinForm = signal(false);
   readonly walkinSearch = signal('');
   readonly walkinResults = signal<MemberSearchResult[]>([]);
@@ -415,15 +418,43 @@ export class AttendanceDialogComponent {
   }
 
   setAttended(userId: number, attended: boolean): void {
-    this.attendanceList.update((list) =>
-      list.map((e) => (e.userId === userId ? { ...e, attended } : e)),
-    );
+    this.patchMember(userId, { attended });
   }
 
   setFromOtherCity(userId: number, fromOtherCity: boolean): void {
-    this.attendanceList.update((list) =>
-      list.map((e) => (e.userId === userId ? { ...e, fromOtherCity } : e)),
-    );
+    this.patchMember(userId, { fromOtherCity });
+  }
+
+  /**
+   * Every press writes through (v2-97). The guest tick, the Facebook tick
+   * and Add Walk-in already did; only the member toggles were held back
+   * behind a Save, so a dialog dismissed without pressing it lost the lot
+   * without saying so. The server guards each award on
+   * (member, point type, event), so pressing Attended twice, or flipping
+   * back and forth, awards once.
+   *
+   * The row is updated first and rolled back if the write fails, because
+   * the organiser is going down a list of faces and a control that waits
+   * for a round trip before it moves is a control they press again.
+   */
+  private patchMember(userId: number, change: Partial<AttendanceEntry>): void {
+    const before = this.attendanceList();
+    const after = before.map((e) => (e.userId === userId ? { ...e, ...change } : e));
+    this.attendanceList.set(after);
+
+    const entry = after.find((e) => e.userId === userId);
+    if (!entry || entry.attended === null) return;
+
+    this.commentsService
+      .markAttendance(this.data.eventId, [
+        { userId, attended: entry.attended, fromOtherCity: entry.fromOtherCity },
+      ])
+      .subscribe({
+        error: () => {
+          this.attendanceList.set(before);
+          this.snackBar.open('Failed to save attendance', 'OK', { duration: 3000 });
+        },
+      });
   }
 
   setGuestAttended(guestLinkId: number, attended: boolean): void {
@@ -470,9 +501,9 @@ export class AttendanceDialogComponent {
   /**
    * Attendance for a Facebook-only person.
    *
-   * Written immediately rather than batched into Save: these rows are not part
-   * of the member/guest payload `saveAttendance` sends, and silently dropping
-   * them at save time would be worse than a round trip per tap.
+   * Written immediately, as every control in this dialog now is: these rows
+   * were never part of the member/guest save payload, so batching them was
+   * never on offer in the first place.
    */
   setFacebookAttended(entry: AttendanceEntry, attended: boolean): void {
     const accountId = entry.facebookAccountId;
@@ -524,24 +555,4 @@ export class AttendanceDialogComponent {
     });
   }
 
-  saveAttendance(): void {
-    const attendances = this.attendanceList()
-      .filter((e) => e.type === 'member' && e.attended !== null)
-      .map((e) => ({
-        userId: e.userId!,
-        attended: e.attended as boolean,
-        fromOtherCity: e.fromOtherCity,
-      }));
-    this.savingAttendance.set(true);
-    this.commentsService.markAttendance(this.data.eventId, attendances).subscribe({
-      next: () => {
-        this.savingAttendance.set(false);
-        this.snackBar.open('Attendance saved', 'OK', { duration: 2000 });
-      },
-      error: () => {
-        this.savingAttendance.set(false);
-        this.snackBar.open('Failed to save attendance', 'OK', { duration: 3000 });
-      },
-    });
-  }
 }
