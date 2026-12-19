@@ -15,7 +15,7 @@ load whole large files into context.**
 
 **Detail lives elsewhere and is not restated here.** `V2_PHASES.md` — per-item
 history, decisions, running order, status, deferred work. `docs/REQ-TENANT-01.md`
-(foundational) and `docs/REQ-{VALIDATE,CMS,CITIES,IMPORT,JOURNAL}-01.md`.
+(foundational) and `docs/REQ-{VALIDATE,CMS,CITIES,IMPORT,JOURNAL,APPS}-01.md`.
 `docs/CUTOVER_PLAN.md` — cutover, v1 drift, inbound mail. Also
 `docs/SECRETS.md`, `docs/TENANT_ONBOARDING.md`, `docs/DATABASE_SCHEMA.md`.
 
